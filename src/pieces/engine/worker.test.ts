@@ -387,14 +387,7 @@ test('a timer asks every REF_CHECK_MS whether the ref moved: a worktree’s refs
   const files = fixtureFiles()
   files.delete('sites')
   const commit = 'a'.repeat(40)
-  const other = 'b'.repeat(40)
-  const ref = new FakeRef(
-    { 'origin/main': commit, 'origin/other': other },
-    {
-      [commit]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_base</custom-cartridges></site>' },
-      [other]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_core:app_garden_base</custom-cartridges></site>' }
-    }
-  )
+  const ref = new FakeRef({ 'origin/main': commit }, { [commit]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_base</custom-cartridges></site>' } })
   const { ready, fire } = await mount(hostFor('w-shop', { metadataRef: 'origin/main' }), { 'C:/work/shop': files }, { git: () => ref })
   assert.deepEqual((await ready()).index?.storefronts.map((s) => s.cartridges), [['app_garden_base']])
   const before = ref.calls.length
