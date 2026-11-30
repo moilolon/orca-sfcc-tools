@@ -1,6 +1,5 @@
 // The signature of an error: a hash of what identifies it, with what varies between two
-// occurrences of it removed. Pure: no Orca import and no Node import beyond hashing, so the
-// command line of phase 4 runs it outside Orca.
+// occurrences of it removed. Pure: no Orca import and no Node import beyond hashing.
 //
 // What identifies an error, and is hashed:
 //   1. The text of its first line, as reader.ts takes it: after the thread (its pipe fields: site,
@@ -82,8 +81,7 @@
 //
 // What is not removed: free text. A name or a street a message writes in its own words
 // (`Address validation failed for Jane Doe, # Baker Street`) stays in the sample, which is kept
-// only in the plugin's local data folder, bounded, and shown in the panel; the morning report
-// quotes at most its first 160 characters. A change of these rules, or of what reader.ts takes as
+// only in the plugin's local data folder, bounded, and shown in the panel. A change of these rules, or of what reader.ts takes as
 // the text, changes the signature of the errors it touches: such an error reads as new once, and
 // a mark on its old signature no longer counts. Every signature changed that way when the secret
 // rules came in (messages that held one), and when the logger's context and brackets left the

@@ -94,7 +94,7 @@ Changing it needs the owner's yes.
       takes as the text, makes the errors it touches read as new once and drops their marks)
       and `seen.ts` (over a store it is given) are pure; `digest.ts` holds what
       one read becomes (its arguments, each entry's signature, the masked and normalised samples),
-      shared by the worker and the command line; `frames.ts` finds which stack frames are files
+      pure over the mask it is given; `frames.ts` finds which stack frames are files
       of a local cartridge (such a frame of a row carries its path in the workspace, for a
       breakpoint). **The seen list is not in Orca's storage** (spike S8: it is rewritten whole with
       no lock): it is `seen.json` in the plugin's data folder (`data-folder.ts`: `%APPDATA%`, that
@@ -144,28 +144,10 @@ Changing it needs the owner's yes.
       that `logs list`, run before each read, shows grew by more than 64 KB, whatever the level
       of its lines) and the view says "some entries may have been missed since <time>", never a
       notification.
-      The command line has the same limit, and says so per environment (`mayHaveMissed`).
-    - **The command line** (`bin/errors.ts`, a shim over `src/pieces/errors/cli.ts`, the report in
-      `report.ts`): `node bin/errors.ts --config-file <dw.json> --role <role>… [--json]
-      [--since <time>] [--lang en|es]`, for the bot `sfcc-tools` (its prompt is `docs/bot-prompt.md`).
-      It builds the plugin's own runner with the file given as its `configFile` setting and the
-      default suffixes, so `dw-config.ts` stays the only reader and values reach `b2c` only in
-      the child's environment; the path is never printed. It reads `seen.json` and never writes
-      it (recording there would count the panel's entries twice); its own cursor is
-      `report.json` beside it (`{ version: 1, roles: { <role>: { lastReportAt, reported,
-      counted } } }`, locked and atomic too), moved only after a report was printed whole and
-      only for a role read. `lastReportAt` is the newest entry's own time (GMT), never the
-      machine's clock and never past the run itself (a server stamping in the future cannot push
-      it ahead); before any entry it is the first window's start, kept. A report reads from five
-      minutes before it (an entry another server flushed late is still read) and skips what
-      `counted` (signature and time of every entry at or after that start) says the last report
-      already counted. It prints per role what is new since the last report and what is still unmarked:
-      short signature, count, first and last time, the masked normalised message, the logger,
-      the pipeline, controller or job, and the top frame's file and function; never a raw entry,
-      the rest of a stack, the site, a session or a host. Exit 0 with a report, 1 when a role, the seen list or the
-      last report could not be read, 2 on wrong arguments. It runs under plain Node 22.18 or
-      later: **every module it reaches imports with explicit `.ts` extensions** (a test walks
-      them; an `import type` needs none, since Node erases it). Orca loads nothing of `bin/`.
+    - **The weekly report is not the plugin's.** The bot `sfcc-tools` writes it each Monday from
+      an MCP server of the owner's, given to the bot as a tool of its own and no part of this
+      repository; `docs/bot-prompt.md` is its prompt, which names that server's tools and no
+      project. The plugin has no command line: nothing outside Orca reads `seen.json`.
     - `src/pieces/debugger/`: `dap-client.ts` (the debug adapter protocol's framing and
       request matching), `session.ts` (one `b2c debug` session: its states, driven by the
       adapter's events, never by its responses), `breakpoints.ts` (the single store of

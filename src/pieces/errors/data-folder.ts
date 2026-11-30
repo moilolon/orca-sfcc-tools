@@ -1,8 +1,7 @@
-// The plugin's own data folder, shared by every copy of the plugin and by the command line of
-// bin/errors.ts: the seen list (`seen.json`, written by the worker only) and the command line's
-// report cursor (`report.json`, written by the command line only). Orca's own storage cannot be
-// shared with a process outside Orca: it is rewritten whole with no lock, so an outside writer
-// loses updates and a half write wipes it (spike S8).
+// The plugin's own data folder, shared by every copy of the plugin: the seen list (`seen.json`,
+// written by the worker only). Orca's own storage cannot hold it: it is rewritten whole with no
+// lock, so two copies of the plugin lose each other's updates and a half write wipes it (spike
+// S8).
 //
 // A file here is a JSON object `{ version: 1, roles: { <role>: … } }`, read by anyone and written
 // only through `updateDataFile`:
@@ -23,8 +22,6 @@
 //      its breaker `<file>.lock.break`.
 // On Windows a rename over a file another process has open, and a read of a file being renamed,
 // can fail for a moment (EPERM, EBUSY, EACCES): both are retried.
-//
-// Imports explicit `.ts` files only: the command line loads it under plain Node.
 import { randomBytes } from 'node:crypto'
 import { link, mkdir, open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -34,7 +31,6 @@ import { dirname, join, posix, win32 } from 'node:path'
 export const DATA_FOLDER_ENV = 'ORCA_SFCC_TOOLS_DATA'
 export const APP_FOLDER = 'orca-sfcc-tools'
 export const SEEN_FILE = 'seen.json'
-export const REPORT_FILE = 'report.json'
 export const DATA_VERSION = 1
 
 /** How long a writer waits for the lock before it gives up (`lock_timeout`). */
@@ -52,7 +48,7 @@ export function underTestRunner(env: Record<string, string | undefined> = proces
 
 /**
  * The data folder, from the home folder only: the worker runs with a trimmed environment (no
- * `APPDATA`, maybe no `XDG_DATA_HOME`), and the worker and the command line must agree on it.
+ * `APPDATA`, maybe no `XDG_DATA_HOME`), and every process that reads the list must agree on it.
  * Windows `%APPDATA%\orca-sfcc-tools` as it is by default (`~\AppData\Roaming`), macOS
  * `~/Library/Application Support/orca-sfcc-tools`, Linux `~/.local/share/orca-sfcc-tools` (the
  * default `$XDG_DATA_HOME`). `ORCA_SFCC_TOOLS_DATA`, when set to an absolute folder, replaces it.
@@ -310,9 +306,9 @@ export async function updateDataFile<T>(
   }
 }
 
-/** `seen.json` and `report.json` in the data folder. */
-export function dataFiles(folder: string = dataFolder()): { seen: string; report: string } {
-  return { seen: join(folder, SEEN_FILE), report: join(folder, REPORT_FILE) }
+/** `seen.json` in the data folder. */
+export function dataFiles(folder: string = dataFolder()): { seen: string } {
+  return { seen: join(folder, SEEN_FILE) }
 }
 
 /** The key prefix of the seen list's store (`listKey` of seen.ts): `seen.<role>`. */

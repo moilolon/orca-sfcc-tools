@@ -6,7 +6,7 @@
 // Pure over the store it is given: no Orca or Node import. The worker gives it a store over
 // `seen.json` in the plugin's data folder (data-folder.ts), whose `update` changes one role's list
 // under the file's lock, so two workers (an old one still stopping, another copy of the plugin)
-// never lose each other's changes. The command line of bin/errors.ts only reads that file. What is kept per signature is its counters and a sample
+// never lose each other's changes. What is kept per signature is its counters and a sample
 // (the normalised first line, the logger and the top frames), each cut to a bound: never a raw
 // log entry. The caller masks the sample before it is recorded.
 

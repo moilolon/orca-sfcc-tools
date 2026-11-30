@@ -82,7 +82,6 @@ src/pieces/<piece>/
   i18n.ts                   its English and Spanish texts
   *.test.ts                 tests beside each module
 data/dw-api.json            the committed dw.* index
-bin/                        the error diff as a command line
 ```
 
 Pieces: `isml`, `sandbox`, `errors`, `debugger`, `engine`, `editor`.
@@ -180,7 +179,7 @@ None is open.
 | S7 | Can the state of the sandbox be read from what `dw.json` holds? | Yes, through `b2c sandbox list`, matching the entry whose host equals the configured one. `b2c sandbox get` cannot be trusted: where a deleted sandbox shares its identifier with the live one, it returns the deleted record. | Phase 2 reads the state from the list. Start and stop are fired without waiting on `b2c` and followed on the list; whether they work with these credentials is checked once, supervised, in phase 2's live run. If the list is refused for lack of permission, the state shows as unknown. |
 | S1 | Can a worker drive `b2c debug` over stdio? | Yes. It is a Debug Adapter Protocol adapter on stdin and stdout only, with nothing but protocol on stdout. Breakpoints take the absolute local path of a file inside a cartridge under the adapter's working folder. It uses the sandbox's user and access key. Killed without `disconnect`, it leaves a request halted on the instance for minutes. | Phase 5 frames the stream itself, always disconnects, runs a cleanup session after an unclean end, and passes its own debugger client id. |
 | S5 | Can hosted runners fetch the public Script API pages, and may short descriptions be committed? | No on both. The pages' CDN blocks hosted runners after about a hundred requests, and Salesforce's terms grant no right to reuse the text, only to link to it. The pages exist as Markdown, versioned in their index. | Rule 7 as it now reads: the index is built locally through `b2c docs`, holds facts of the interface and a link, and no description; the weekly workflow only reminds. |
-| S8 | Where can the seen list live so the plugin and a command line outside Orca share it, and how does a bot run that command line? | Not in the plugin's storage: it is one file per plugin, rewritten with no lock, so an outside writer loses updates and a half write wipes it. A bot run is an agent in its own folder, which can run a Node command from the main checkout. | The seen list moves to `seen.json` in the plugin's own data folder (`%APPDATA%\orca-sfcc-tools` on Windows), written by the worker only, under a lock and an atomic rename. The command line reads it and keeps its own cursor in `report.json`. It is given the `dw.json` path as an argument. |
+| S8 | Where can the seen list live so the plugin and a command line outside Orca share it, and how does a bot run that command line? | Not in the plugin's storage: it is one file per plugin, rewritten with no lock, so an outside writer loses updates and a half write wipes it. A bot run is an agent in its own folder, which can run a Node command from the main checkout. | The seen list moves to `seen.json` in the plugin's own data folder (`%APPDATA%\orca-sfcc-tools` on Windows), written by the worker only, under a lock and an atomic rename. The command line reads it and keeps its own cursor in `report.json`. It is given the `dw.json` path as an argument. The command line was later removed (phase 4); the seen list stays in that file. |
 | S3 | Can the open document be matched to its file? | Partly. The editor frame gets the text and the focused workspace, never a path. A hash of the text matched against the workspace's files finds a saved, unique file (3,000 files: 2.5 s cold, 0.6 s warm); identical copies are ambiguous; unsaved edits match nothing. `editor.save.before` gives the saved file's path relative to its workspace. | The editor identifies its file by hash, then by the last save's path, then by the path the plugin recorded when it opened the file itself. Identical copies: a picker, remembered per workspace. Not identified: the features that need only the text stay, the ones that cross files are off. |
 | S4 | Do `.js`, `.xml` and `.properties` open directly in a plugin editor? | `.isml`, `.xml` and `.properties` yes; `.js` no: Orca keeps it for its own editor whatever the manifest says. An editor is declared per extension for every project, with no condition on the project, and Orca tells a plugin nothing when a file is opened. All four open in the plugin's editor through `orca plugin open --editor`. | The owner's choice: `.isml` opens in the plugin's editor by default; `.js`, `.xml` and `.properties` are an alternative view (`.xml` and `.properties` are common outside SFCC). Every file the plugin itself opens (a problem, an error's or the debugger's frame, go to definition) opens in its editor, `.js` included, and a command with a shortcut opens the current file there. |
 | S9 | Is an editing surface written here good enough inside an editor frame? | Yes for typing and scrolling: inside Orca's frame, on a 3,000-line file, a key is painted in 12.3 ms median and 30.4 ms at worst, and scrolling drops no frame but on a fling. Real keys type `ñ`, `á` and `日`; an unsaved tab merges a change on disk. Undo of 100 edits, a 1,000-line selection, a 1 MB paste and dead-key accents passed in a browser but were not measured inside Orca. | The surface is written here, no library. What was not measured inside Orca is checked in phase 7's live run, with the owner typing. |
@@ -315,7 +314,7 @@ anywhere: notifications carry counts only.
 
 **Contract.** `errors.list { role }`, `errors.refresh { role }`, `errors.mark { role, signatures }`,
 `errors.forget { role, signature }`; event `errors.changed`. `signature.ts` and `seen.ts` are
-pure and are reused by phase 4. A signature is a hash of the entry with what varies removed:
+pure. A signature is a hash of the entry with what varies removed:
 timestamps, ids, numbers, quoted values, addresses, line numbers; and its top stack frames by
 file and function.
 
@@ -335,35 +334,36 @@ bounded sample per signature is kept.
 
 ### Phase 4. Bot
 
-**Scope.** The error diff as a command line that shares `signature.ts` and `seen.ts` with the
-piece and prints, per instance, what is new since the last report and what is still unmarked.
-A bot named `sfcc-tools` and an automation that runs every weekday morning over the four roles and leaves the
-result in the bot's chat. The repository holds the command line and the instructions; the bot
-and the automation are created on the owner's machine with the owner's approval.
+**Scope.** A bot named `sfcc-tools` and an automation that runs every Monday morning and leaves
+a weekly error report in the bot's chat. The repository holds only the bot's instructions
+(`docs/bot-prompt.md`); the bot and the automation are created on the owner's machine with the
+owner's approval.
 
-**Out.** Marking errors as seen from the bot. Reading anything but logs. Posting anywhere but
-the bot's own chat.
+**As delivered first, and why it changed.** The report was a command line of the plugin
+(`bin/errors.ts`) that shared `signature.ts` and `seen.ts` with the piece and ran every weekday
+morning. It could only see what `b2c logs get` returns at that moment: the last 64 KB of each log
+file and at most 200 entries, with nothing kept between runs, so a report a week apart would have
+been a picture of its last minutes. The command line, its cursor (`report.json`) and its tests
+were removed. The report now reads an MCP server of the owner's, given to the bot as a tool of its
+own and no part of this repository: a ledger of the shared environments' errors, kept by a job of
+its own every half hour, and each sandbox's log files over WebDAV, the archived days included.
 
-**Files.** `bin/errors.ts`, `src/pieces/errors/{report,data-folder,report.test}.ts`, a section
-of `README.md`. The seen list moves from the plugin's storage to `seen.json` in the plugin's data
-folder, migrated once.
+**Out.** Marking errors as seen from the bot. Reading anything but errors. Posting anywhere but
+the bot's own chat. Starting or stopping a sandbox. The plugin's seen list plays no part in the
+report.
 
-**Contract.** `node bin/errors.ts --role <role>… --config-file <dw.json> [--json]`; exit 0 with a
-report, non-zero when an instance could not be read (the report says which). It prints
-signatures, counts and normalized messages with values masked, never raw log entries. It reads
-`seen.json` and never writes it; its own "last report" cursor is `report.json`. The bot runs it
-from the main checkout with Node 22.18 or later.
+**Files.** `docs/bot-prompt.md`, a section of `README.md`. The seen list stays in `seen.json` in
+the plugin's data folder, where the first delivery moved it.
 
 **Accepted when.**
-- Tests: the report over invented fixtures, for text and JSON, including an unreachable
-  instance and an instance with nothing new.
-- A run by hand of the automation leaves one summary per environment in the bot's chat.
+- A run by hand of the automation leaves one section per environment and per sandbox in the
+  bot's chat.
 
 **Spikes.** S8, answered. **Depends on** phase 3.
 
-**Risks.** A module loaded both by Orca and by plain Node must import in a way both accept
-(explicit `.ts` extensions). What the bot is shown leaves the machine: the owner accepted
-signatures, counts and masked messages, production included.
+**Risks.** What the bot is shown leaves the machine. The ledger holds scrubbed signatures; a
+sandbox's log lines are raw, and the prompt, not code, keeps hosts, sites, users and ids out of
+the report: the owner accepted it. Whoever has no such server has no report.
 
 ### Phase 5. Debugger
 
@@ -536,9 +536,10 @@ unless told otherwise.
 5. **Descriptions in the committed index.** Decided after S5: none are committed; they are read
    at run time through `b2c docs read`.
 6. **What the bot sees.** A summary in a bot's chat sends its content to a model provider, and
-   production logs can hold personal data, which rule 6 keeps local. The command line prints
-   signatures, counts and normalized messages with values masked, never raw entries. The owner
-   accepted it, production included.
+   production logs can hold personal data, which rule 6 keeps local. The bot reads the shared
+   environments from a ledger of scrubbed signatures and counts, never raw entries; a sandbox's
+   log lines reach it raw, and its prompt keeps hosts, sites, users and ids out of the report.
+   The owner accepted it, production included.
 7. **The real run of phases 6 and 7** is on a real checkout, read-only, not on the sandbox,
    except for breakpoints in 7.3.
 8. **Deleting the version of a removed workspace** is deferred while that version is active.
