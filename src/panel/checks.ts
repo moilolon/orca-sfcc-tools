@@ -18,7 +18,7 @@ import { SUFFIXES_OPEN_KEY } from './views'
 const NO_INSTANCES: CoreStatus['instances'] = { sandbox: 'absent', development: 'absent', staging: 'absent', production: 'absent' }
 const { b2cPath: _machine, ...DEFAULT_VALUES } = DEFAULT_SETTINGS
 /** The settings as the worker gives them for a project with nothing kept. */
-const DEFAULT_SETTINGS_STATUS: NonNullable<CoreStatus['settings']> = { values: DEFAULT_VALUES, kept: true, b2cPath: '' }
+const DEFAULT_SETTINGS_STATUS: NonNullable<CoreStatus['settings']> = { values: DEFAULT_VALUES, kept: true, token: 'scenario-token', b2cPathSet: false }
 
 const CORE_SCENARIOS: PieceScenarios = {
   /** The real worker running the b2c installed on this machine. */

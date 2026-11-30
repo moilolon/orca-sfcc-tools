@@ -3,9 +3,9 @@
 // the active view under it, and a setup view that says that state and how to fix it, and holds the
 // plugin's own settings (src/core/settings.ts), kept per project by the worker. While no piece has
 // a view, the setup view is the whole panel and there is no bar. Every text comes from
-// src/core/i18n.ts or the piece's own table, in Orca's language. It never shows a host or a
-// credential, and no path but the b2c path the person set (the home folder as `~`); of dw.json,
-// only the names of the sandboxes its `configs` lists, to choose one.
+// src/core/i18n.ts or the piece's own table, in Orca's language. It never shows a host, a path or a
+// credential (of the b2c path set, only whether there is one); of dw.json, only the names of the
+// sandboxes its `configs` lists, to choose one.
 //
 // What the panel knows of a piece is its section (src/panel/sections.ts): the name, whether it is
 // delivered and has a view, what it listens to and what it draws. Nothing here names a piece.
@@ -39,7 +39,7 @@ import type { CoreStatus } from '../protocol'
 import { plugin } from './bridge'
 import { lastView } from './navigation'
 import { SECTIONS } from './sections'
-import { ErrorState, Group, LabelledRow, ListRow, Notice, NoticeLine, NOTICE_MAX_CHARS, StateBadge, TextField, TONES, type StateTone } from './ui'
+import { Actions, ErrorState, Group, LabelledRow, ListRow, Notice, NoticeLine, NOTICE_MAX_CHARS, StateBadge, TextField, TONES, type StateTone } from './ui'
 import { BAR_KEY, FAILED_VIEW_KEY, SETUP_VIEW, SUFFIXES_OPEN_KEY, viewBoxKey } from './views'
 
 const status = atom<CoreStatus | null>(null)
@@ -115,9 +115,12 @@ function without(record: Readonly<Record<string, string>>, key: string): Readonl
   return rest
 }
 
-/** Takes a new setup in: what was typed for another workspace's settings is dropped with them. */
+/**
+ * Takes a new setup in: what was typed for another project's settings (another scope's token,
+ * whatever the workspace is called) is dropped with them.
+ */
 function adopt(next: CoreStatus): void {
-  if (read(status)?.workspace?.name !== next.workspace?.name) {
+  if ((read(status)?.settings?.token ?? null) !== (next.settings?.token ?? null)) {
     set(drafts, {})
     set(settingErrors, {})
   }
@@ -142,11 +145,21 @@ async function load(): Promise<void> {
  */
 async function setSetting(key: string, value: string | number | boolean | string[]): Promise<void> {
   set(saving, key)
+  // The project whose values the view showed: the worker refuses the write for any other.
+  const token = read(status)?.settings?.token ?? ''
   try {
-    adopt(await plugin.request('core.setSetting', { key, value }, { timeoutMs: 60_000 }))
+    adopt(await plugin.request('core.setSetting', key === 'b2cPath' ? { key, value } : { key, value, token }, { timeoutMs: 60_000 }))
     set(settingErrors, without(read(settingErrors), key))
   } catch (error) {
-    set(settingErrors, { ...read(settingErrors), [key]: codeOf(error) })
+    const code = codeOf(error)
+    if (code === 'settings_scope_changed') {
+      // Another project is worked on now: the view shows its own settings, and nothing was kept.
+      set(drafts, {})
+      set(settingErrors, {})
+      await load()
+    } else {
+      set(settingErrors, { ...read(settingErrors), [key]: code })
+    }
   } finally {
     set(drafts, without(read(drafts), key))
     set(saving, null)
@@ -294,7 +307,7 @@ function Environments({ current, busy }: { current: CoreStatus; busy: boolean })
 }
 
 /** The settings typed in a text field. */
-type TextSettingKey = 'developmentSuffix' | 'stagingSuffix' | 'productionSuffix' | 'metadataRef' | 'codeVersionPrefix' | 'b2cPath'
+type TextSettingKey = 'developmentSuffix' | 'stagingSuffix' | 'productionSuffix' | 'metadataRef' | 'codeVersionPrefix'
 
 /**
  * A setting typed in a field: what is typed is kept only on Enter or *Save*, never on each key; the
@@ -330,7 +343,7 @@ function SettingError({ name }: { name: string }) {
 
 /** Whether the settings of the project cannot be changed now: kept nowhere, or something on its way. */
 function settingsDisabled(current: CoreStatus, busy: boolean): boolean {
-  return busy || read(saving) !== null || !current.settings?.kept
+  return busy || read(saving) !== null || !current.settings?.kept || current.settings.token === null
 }
 
 /** The suffix of each environment's keys of dw.json, folded away: rarely changed. */
@@ -390,6 +403,7 @@ function ErrorReads({ current, busy }: { current: CoreStatus; busy: boolean }) {
           <Checkbox
             key={file}
             label={text(`logFile.${file}` as CoreMessageKey)}
+            description={file}
             checked={files.includes(file)}
             disabled={disabled}
             onChange={(checked) => void setSetting('errorsFilter', checked ? [...files, file] : files.filter((other) => other !== file))}
@@ -508,7 +522,7 @@ const ACTIVE_REASONS = { uploading: 'activeUploading', focused: 'activeFocused',
  * that does not say leaves both out), and the source, in a word; its state; when it cannot be
  * used, how to fix it.
  */
-function ConfigFile({ config, busy, workspace, kept }: { config: ConfigState; busy: boolean; workspace: CoreStatus['workspace']; kept: boolean }) {
+function ConfigFile({ config, busy, workspace, kept, unknown }: { config: ConfigState; busy: boolean; workspace: CoreStatus['workspace']; kept: boolean; unknown: boolean }) {
   const recheck = { label: text('recheck'), icon: 'refresh' as const, disabled: busy, onPress: () => void load() }
   return (
     <Group title={text('configGroup')}>
@@ -519,16 +533,56 @@ function ConfigFile({ config, busy, workspace, kept }: { config: ConfigState; bu
       </LabelledRow>
       {config === 'invalid' ? <Notice tone="failed" title={text('configInvalidTitle')} detail={text('configInvalidFix')} action={recheck} /> : null}
       {config === 'missing' ? <Notice tone="attention" title={text('configMissingTitle')} detail={text('configMissingFix')} action={recheck} /> : null}
-      {kept ? null : <NoticeLine tone="off" text={text('settingsNotKept')} />}
+      {unknown ? <NoticeLine tone="attention" text={text('settingsUnknown')} action={{ label: text('recheck'), icon: 'refresh', disabled: busy, onPress: () => void load() }} /> : kept ? null : <NoticeLine tone="off" text={text('settingsNotKept')} />}
     </Group>
   )
 }
 
 /**
- * b2c found, with its version; or not found, why, and how to fix it: a field for its path, kept for
- * this machine. The field shows while b2c is not found, or while a path is set, so it can be cleared.
+ * The b2c path of this machine, never drawn: whether one is set, a field to type one (empty, kept
+ * on Enter or *Save*, then empty again; a refusal says why by its code, never with the value), and a
+ * button that removes a path set, back to `b2c` on PATH.
  */
-function B2cState({ value, busy, path }: { value: CoreStatus['b2c']; busy: boolean; path: string | null }) {
+function B2cPath({ pathSet, disabled }: { pathSet: boolean; disabled: boolean }) {
+  const draft = read(drafts).b2cPath ?? ''
+  const error = read(settingErrors).b2cPath
+  const save = (typed: string) => {
+    if (typed.trim()) void setSetting('b2cPath', typed)
+    else set(drafts, without(read(drafts), 'b2cPath'))
+  }
+  return (
+    <Stack gap="xs">
+      <LabelledRow label={text('b2cPath')}>
+        <StateBadge tone={pathSet ? 'ok' : 'off'}>{text(pathSet ? 'b2cPathSet' : 'b2cPathNotSet')}</StateBadge>
+      </LabelledRow>
+      <TextField
+        label={text('b2cPathNew')}
+        value={draft}
+        placeholder={text('b2cPathPlaceholder')}
+        error={error ? wordError(env.locale, error) : undefined}
+        maxLength={MAX_B2C_PATH}
+        disabled={disabled}
+        dirty={draft.trim() !== ''}
+        saveLabel={text('save')}
+        onChange={(typed) => set(drafts, { ...read(drafts), b2cPath: typed })}
+        onSave={save}
+      />
+      {pathSet ? (
+        <Actions>
+          <Button size="xs" variant="outline" icon="close" disabled={disabled} onPress={() => void setSetting('b2cPath', '')}>
+            {text('b2cPathRemove')}
+          </Button>
+        </Actions>
+      ) : null}
+    </Stack>
+  )
+}
+
+/**
+ * b2c found, with its version; or not found, why, and how to fix it: its path, kept for this
+ * machine (`B2cPath`), while b2c is not found, or while a path is set, so it can be removed.
+ */
+function B2cState({ value, busy, pathSet }: { value: CoreStatus['b2c']; busy: boolean; pathSet: boolean | null }) {
   const state = value.found ? (value.version ? text('b2cFound', { version: value.version }) : text('b2cFoundNoVersion')) : text('b2cMissing')
   return (
     <Group title={text('b2c')}>
@@ -543,7 +597,7 @@ function B2cState({ value, busy, path }: { value: CoreStatus['b2c']; busy: boole
           action={{ label: text('recheck'), icon: 'refresh', disabled: busy, onPress: () => void load() }}
         />
       )}
-      {path !== null && (!value.found || path !== '') ? <SettingText name="b2cPath" label={text('b2cPath')} kept={path} maxLength={MAX_B2C_PATH} disabled={busy || read(saving) !== null} /> : null}
+      {pathSet !== null && (!value.found || pathSet) ? <B2cPath pathSet={pathSet} disabled={busy || read(saving) !== null} /> : null}
     </Group>
   )
 }
@@ -580,8 +634,8 @@ function SetupView({ sections, failed, locale, busy }: { sections: readonly Pane
         <Stack gap="md">
           <Environments current={current} busy={busy} />
           <SandboxChoice current={current} busy={busy} />
-          <ConfigFile config={current.config} busy={busy} workspace={current.workspace} kept={current.settings?.kept ?? true} />
-          <B2cState value={current.b2c} busy={busy} path={current.settings?.b2cPath ?? null} />
+          <ConfigFile config={current.config} busy={busy} workspace={current.workspace} kept={current.settings?.kept ?? true} unknown={current.settings?.unknown === true} />
+          <B2cState value={current.b2c} busy={busy} pathSet={current.settings?.b2cPathSet ?? null} />
           <CodeVersions current={current} busy={busy} />
           <ErrorReads current={current} busy={busy} />
           <Metadata current={current} busy={busy} />
