@@ -162,7 +162,8 @@ thrown away; an answered spike moves to the second table with what follows from 
 
 | Id | Question | Before | If no |
 | --- | --- | --- | --- |
-| S10 | Once a setting is no longer declared in the manifest, can the plugin still read the value a person had stored for it, and remove it? And is a project (not a workspace) something the plugin can name stably, so a value kept per project survives its worktrees coming and going? | Phase 9 | The values are not carried over: each starts at its default and the pull request says so. Without a stable project, a value is kept per configuration file, as the sandbox choice is. |
+
+None is open.
 
 ### Answered
 
@@ -177,6 +178,7 @@ thrown away; an answered spike moves to the second table with what follows from 
 | S3 | Can the open document be matched to its file? | Partly. The editor frame gets the text and the focused workspace, never a path. A hash of the text matched against the workspace's files finds a saved, unique file (3,000 files: 2.5 s cold, 0.6 s warm); identical copies are ambiguous; unsaved edits match nothing. `editor.save.before` gives the saved file's path relative to its workspace. | The editor identifies its file by hash, then by the last save's path, then by the path the plugin recorded when it opened the file itself. Identical copies: a picker, remembered per workspace. Not identified: the features that need only the text stay, the ones that cross files are off. |
 | S4 | Do `.js`, `.xml` and `.properties` open directly in a plugin editor? | `.isml`, `.xml` and `.properties` yes; `.js` no: Orca keeps it for its own editor whatever the manifest says. An editor is declared per extension for every project, with no condition on the project, and Orca tells a plugin nothing when a file is opened. All four open in the plugin's editor through `orca plugin open --editor`. | The owner's choice: `.isml` opens in the plugin's editor by default; `.js`, `.xml` and `.properties` are an alternative view (`.xml` and `.properties` are common outside SFCC). Every file the plugin itself opens (a problem, an error's or the debugger's frame, go to definition) opens in its editor, `.js` included, and a command with a shortcut opens the current file there. |
 | S9 | Is an editing surface written here good enough inside an editor frame? | Yes for typing and scrolling: inside Orca's frame, on a 3,000-line file, a key is painted in 12.3 ms median and 30.4 ms at worst, and scrolling drops no frame but on a fling. Real keys type `ñ`, `á` and `日`; an unsaved tab merges a change on disk. Undo of 100 edits, a 1,000-line selection, a 1 MB paste and dead-key accents passed in a browser but were not measured inside Orca. | The surface is written here, no library. What was not measured inside Orca is checked in phase 7's live run, with the owner typing. |
+| S10 | Can the plugin still read, and remove, a setting the manifest no longer declares? Can a project be named stably? What do a panel's inputs give back, and what do they cost? | Read yes, remove no: the stored value is still returned, setting it to null stores a null, and Orca never prunes the file. A project has an id made when it is added to Orca, the same for every worktree and across restarts, updates and hiding; a new one after it is removed and added again, and none for a folder workspace. The panel has a checkbox, a switch, a select, a radio group, a text field and a slider; a text field reports every keystroke and commits on Enter only, and a control goes back to a value the panel does not adopt. Ten controls cost under 1% of a view's budget. | Phase 9 keeps each value under the project's id, and under the configuration file's folder for a workspace with no project. Nothing is carried over from Orca's settings: nobody had a value stored there when the phase was planned. `settings:own` stays in the access list, since removing it is a change of that list. |
 
 ### Points raised on the brief
 
@@ -594,15 +596,20 @@ workers where they read a setting, tests beside each, `CLAUDE.md`, `README.md`. 
 **Contract.**
 - `settings.ts` stays the one place a piece reads a value from, typed as today; where the value
   is kept changes under it. A piece learns of a change as it does today.
-- A value is kept per project in the plugin's storage; the path of `b2c` per machine. A project
-  with nothing kept reads the defaults, which are today's.
+- A value is kept per project in the plugin's storage, under the id Orca gives the project (the
+  same for all its worktrees), and under the folder of its configuration file for a workspace
+  with no project, as the sandbox choice is; the path of `b2c` per machine. A project with
+  nothing kept reads the defaults, which are today's; so does one removed from Orca and added
+  again, which gets a new id.
 - `core.status` gives the values of the project the plugin works on;
   `core.setSetting { key, value }` sets one, refused through the common bridge when the value is
   not one the setting takes (a ref `git.ts` would refuse, an empty prefix, a suffix with a
   character a key cannot hold).
-- The values a person had in Orca's settings are carried over once, to the project the plugin
-  works on at that moment, if S10 says they can be read; they are then removed from Orca's
-  settings if S10 says they can be.
+- Nothing is carried over from Orca's settings and the plugin stops reading them: nobody had a
+  value stored there when this phase was planned, and a stored value cannot be removed (S10).
+  `settings:own` stays in the access list.
+- A text field keeps its value on Enter and on a button beside it, never on each keystroke; a
+  value the worker refuses leaves the control on the value kept.
 - Nothing of `dw.json` is shown or kept by this phase: the setup view shows the plugin's own
   values only.
 - The setup view stays within the panel's size budget and the panel's look: what is rarely
@@ -610,18 +617,18 @@ workers where they read a setting, tests beside each, `CLAUDE.md`, `README.md`. 
 
 **Accepted when.**
 - Tests: each value read per project with its default; a change reaching the pieces that read
-  it; a refused value; the carry-over, once; `b2c` not found showing its field and a path set
-  there being used.
+  it; a refused value; a workspace with no project; `b2c` not found showing its field and a path
+  set there being used.
 - Captures of the setup view at the default width and at 300 px: the settings as they come,
   the folded group open, and `b2c` not found.
 - With the plugin loaded: a value changed in the setup view takes effect (the metadata ref
   switched off empties the storefronts; the prefix changes the next code version's name) and
   another project keeps its own.
 
-**Spikes.** S10. **Depends on** phase 8.
+**Spikes.** S10, answered. **Depends on** phase 8.
 
-**Risks.** A value lost in the carry-over: the pull request lists what a person must set again.
-The setup view growing past the panel's budget. An approval in Orca again, since the manifest
+**Risks.** A value someone set in Orca's settings is not carried over: the release note says
+the settings are now chosen in the setup view. The setup view growing past the panel's budget. An approval in Orca again, since the manifest
 changes.
 
 ## 7. Task graph
