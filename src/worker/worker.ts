@@ -65,17 +65,32 @@ export function createActivate(overrides: WorkerOverrides = {}) {
         return status()
       }),
       // The sandbox the sandbox role reads, in the file of the workspace the plugin works on.
+      // Only for the file whose names the view showed: `file` is that file's token (`core.status`).
       orca.panels.handle('core.chooseSandbox', async (input) => {
         const name = input?.name
-        if (name !== null && typeof name !== 'string') throw Object.assign(new Error('invalid_params'), { code: 'invalid_params' })
-        await b2c.chooseSandbox(name || null)
+        const file = input?.file
+        if ((name !== null && typeof name !== 'string') || typeof file !== 'string') throw Object.assign(new Error('invalid_params'), { code: 'invalid_params' })
+        await b2c.chooseSandbox(name || null, { file })
         return status()
       }),
       settings.onDidChange((key) => orca.panels.post('core.changed', { key })),
       // Each focus change, as it happens: a workspace with a file focused is the one kept, even
       // when nothing asks which workspace the plugin is on before the focus moves again.
-      orca.events.on('workspace.changed', (event) => void workspaces.focusMoved(event?.context?.workspaceId))
+      orca.events.on('workspace.changed', (event) => void workspaces.focusMoved(event?.context?.workspaceId).then(workspaceMoved))
     ]
+
+    /** The workspace the plugin works on, as the panel was last told it; undefined before it was. */
+    let shownWorkspace: string | null | undefined
+    /**
+     * After a focus change: when the workspace the plugin works on is another one, the panel reads
+     * the setup again (`core.changed`), so the sandboxes it lists are always those of that file.
+     */
+    async function workspaceMoved(): Promise<void> {
+      const now = (await workspaces.active?.().catch(() => null))?.workspace.id ?? null
+      if (shownWorkspace === undefined || now === shownWorkspace) return
+      shownWorkspace = now
+      orca.panels.post('core.changed', { key: 'workspace' })
+    }
     for (const disposable of handlers) owned.push({ owner: 'core', disposable })
 
     /** b2c counts as found once `--version` printed a version; never throws. */
@@ -93,7 +108,8 @@ export function createActivate(overrides: WorkerOverrides = {}) {
       const { config, instances, sandbox } = await b2c.instances()
       const active = await workspaces.active?.().catch(() => null)
       const workspace = active ? { name: active.workspace.name, reason: active.reason } : null
-      return { b2c: found, config, instances, pieces: [...PIECE_IDS], workspace, sandbox: sandbox ?? { names: [], chosen: null } }
+      shownWorkspace = active?.workspace.id ?? null
+      return { b2c: found, config, instances, pieces: [...PIECE_IDS], workspace, sandbox: sandbox ?? { names: [], chosen: null, file: null } }
     }
 
     for (const piece of pieces) {

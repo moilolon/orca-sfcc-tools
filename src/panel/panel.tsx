@@ -34,7 +34,7 @@ import type { PanelSection, PieceId } from '../core/piece'
 import type { CoreStatus } from '../protocol'
 import { lastView } from './navigation'
 import { SECTIONS } from './sections'
-import { ErrorState, Group, LabelledRow, ListRow, Notice, StateBadge, TONES, type StateTone } from './ui'
+import { ErrorState, Group, LabelledRow, ListRow, Notice, NOTICE_MAX_CHARS, StateBadge, TONES, type StateTone } from './ui'
 import { BAR_KEY, FAILED_VIEW_KEY, SETUP_VIEW, viewBoxKey } from './views'
 
 const status = atom<CoreStatus | null>(null)
@@ -124,11 +124,16 @@ async function load(): Promise<void> {
 /** Chooses the sandbox the sandbox role reads: a name of `configs`, or null for the plain keys. */
 async function chooseSandbox(name: string | null): Promise<void> {
   set(choosing, true)
+  // The file whose names were shown: the worker refuses the choice for any other.
+  const file = read(status)?.sandbox?.file ?? ''
   try {
-    set(status, await plugin.request('core.chooseSandbox', { name }, { timeoutMs: 60_000 }))
+    set(status, await plugin.request('core.chooseSandbox', { name, file }, { timeoutMs: 60_000 }))
     set(problem, null)
   } catch (error) {
-    set(problem, codeOf(error))
+    const code = codeOf(error)
+    // The workspace worked on changed since: the setup is read again, with its own file's names.
+    if (code === 'sandbox_file_changed') void load()
+    else set(problem, code)
   } finally {
     set(choosing, false)
   }
@@ -254,6 +259,17 @@ function Environments({ current, busy }: { current: CoreStatus; busy: boolean })
   )
 }
 
+/**
+ * The option of a name chosen that the file no longer lists, held to `NOTICE_MAX_CHARS` in any
+ * language: a name of up to `MAX_SANDBOX_NAME` characters is cut, with an ellipsis, to fit.
+ */
+export function sandboxNotListedLabel(locale: string, name: string): string {
+  const whole = t(CORE_MESSAGES, locale, 'sandboxNotListed', { name })
+  if (whole.length <= NOTICE_MAX_CHARS) return whole
+  const room = Math.max(1, NOTICE_MAX_CHARS - (whole.length - name.length) - 1)
+  return t(CORE_MESSAGES, locale, 'sandboxNotListed', { name: `${name.slice(0, room)}…` })
+}
+
 /** The values of the sandbox choice: the plain keys, or `name:` and an entry's name (never empty). */
 const PLAIN_KEYS_OPTION = 'keys'
 const NAME_OPTION = 'name:'
@@ -271,7 +287,7 @@ function SandboxChoice({ current, busy }: { current: CoreStatus; busy: boolean }
   const options = [
     { value: PLAIN_KEYS_OPTION, label: text('sandboxPlainKeys') },
     ...choice.names.map((name) => ({ value: `${NAME_OPTION}${name}`, label: name })),
-    ...(missing && choice.chosen !== null ? [{ value: `${NAME_OPTION}${choice.chosen}`, label: text('sandboxNotListed', { name: choice.chosen }), disabled: true }] : [])
+    ...(missing && choice.chosen !== null ? [{ value: `${NAME_OPTION}${choice.chosen}`, label: sandboxNotListedLabel(env.locale, choice.chosen), disabled: true }] : [])
   ]
   const onChange = (value: string) => {
     const name = value.startsWith(NAME_OPTION) ? value.slice(NAME_OPTION.length) : null

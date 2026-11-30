@@ -999,7 +999,7 @@ function hostChoosing(names: string[], chosen: string | null) {
     requests: {
       'core.status': () => current,
       'core.chooseSandbox': (input: { name: string | null }) => {
-        asked.push(input)
+        asked.push({ name: input.name })
         current = { ...current, instances: { ...current.instances, sandbox: 'ready' }, sandbox: { names, chosen: input.name } }
         return current
       }
@@ -1048,4 +1048,45 @@ test('the core scenarios of the sandbox choice draw the setup view with the choi
   }
   assert.equal((CHECKS.selectorEntry.requests?.['core.status'] as () => CoreStatus)().sandbox?.chosen, 'beta')
   assert.equal((CHECKS.selectorNotListed.requests?.['core.status'] as () => CoreStatus)().instances.sandbox, 'incomplete')
+})
+
+test('a name no longer listed, of the longest a file may hold, still fits two lines at 300 px in both languages', () => {
+  const longest = 'n'.repeat(64)
+  for (const locale of ['en', 'es']) {
+    const label = panelModule.sandboxNotListedLabel(locale, longest)
+    assert.ok(label.length <= 76, `${locale}: ${label.length} characters`)
+    assert.ok(label.startsWith('nnnn') && label.includes('…'), label)
+  }
+  // A short name is shown whole.
+  assert.equal(panelModule.sandboxNotListedLabel('en', 'gamma'), 'gamma (not listed)')
+})
+
+test('review fault 4: a choice the worker refuses as made for another file reads the setup again, with no error', async () => {
+  let file = 'token-of-shop'
+  let asked = 0
+  const host = mockHost({
+    capabilities: CAPABILITIES,
+    requests: {
+      'core.status': () => {
+        asked++
+        return { ...FOUND, sandbox: { names: ['alpha', 'beta'], chosen: null, file } }
+      },
+      'core.chooseSandbox': (input: { name: string | null; file: string }) => {
+        if (input.file !== file) throw Object.assign(new Error('sandbox_file_changed'), { code: 'sandbox_file_changed' })
+        return { ...FOUND, sandbox: { names: ['alpha', 'beta'], chosen: input.name, file } }
+      }
+    }
+  })
+  panel = await mount(CORE, { host, locale: 'en' })
+  const before = asked
+  // The workspace worked on changed since the names were shown.
+  file = 'token-of-fix'
+  await panel.select({ type: 'Select', label: 'Sandbox to use' }, 'name:alpha')
+  const sent = host.calls.filter((call) => call.method === 'plugin.request' && (call.params as { name?: string }).name === 'core.chooseSandbox')
+  assert.deepEqual((sent[0].params as { input: unknown }).input, { name: 'alpha', file: 'token-of-shop' })
+  assert.ok(asked > before, 'the setup was read again')
+  assert.ok(!panel.summary().join('\n').includes('Something went wrong'))
+  // Now with the fix's token: chosen.
+  await panel.select({ type: 'Select', label: 'Sandbox to use' }, 'name:alpha')
+  assert.deepEqual((host.calls.filter((call) => call.method === 'plugin.request' && (call.params as { name?: string }).name === 'core.chooseSandbox').at(-1)?.params as { input: unknown }).input, { name: 'alpha', file: 'token-of-fix' })
 })

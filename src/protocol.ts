@@ -34,7 +34,7 @@ export type CoreStatus = {
    * one the sandbox role reads: null for the file's plain keys. `chosen` may be a name the file no
    * longer lists. Absent from a stand-in: the plain keys, and no other.
    */
-  sandbox?: { names: string[]; chosen: string | null }
+  sandbox?: { names: string[]; chosen: string | null; file?: string | null }
 }
 
 declare module 'orca' {
@@ -46,9 +46,11 @@ declare module 'orca' {
     'core.status': { input: { locale?: string }; output: CoreStatus }
     /**
      * Chooses the sandbox of the workspace's dw.json: a name its `configs` lists, or null for its
-     * plain keys. Refused (`sandbox_not_found`) for any other name. Answers the setup after it.
+     * plain keys. Refused (`sandbox_not_found`) for any other name, and (`sandbox_file_changed`)
+     * when `file`, the token `core.status` gave with the names, is not the token of the file the
+     * choice would apply to now. Answers the setup after it.
      */
-    'core.chooseSandbox': { input: { name: string | null }; output: CoreStatus }
+    'core.chooseSandbox': { input: { name: string | null; file: string }; output: CoreStatus }
   }
   interface PluginPanelEvents {
     /** A setting changed: the panel asks for `core.status` again. */

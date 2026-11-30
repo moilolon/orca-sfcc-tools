@@ -53,9 +53,10 @@ test('core.status: b2c found, the state of dw.json and of each role, every piece
       pieces: ['isml', 'sandbox', 'errors', 'debugger', 'engine', 'editor'],
       // The workspace the plugin is on, by name, and why: never its path.
       workspace: { name: 'shop', reason: 'focused' },
-      // The file lists no other sandbox: its plain keys are the sandbox.
-      sandbox: { names: [], chosen: null }
+      // The file lists no other sandbox: its plain keys are the sandbox; the file has its token.
+      sandbox: { names: [], chosen: null, file: status.sandbox?.file ?? null }
     })
+    assert.match(status.sandbox?.file ?? '', /^[0-9a-f]{64}$/)
     // The status asks b2c for its version, once. A piece may have asked for something of its
     // own when it started: that is its business, and its own tests'.
     const version = calls.filter((call) => call.args[0] === '--version')
@@ -332,19 +333,69 @@ test('core.chooseSandbox chooses among the names the file lists, keeps the choic
   const root = makeWorkspace(JSON.stringify(INVENTED_DW_WITH_CONFIGS))
   try {
     const { worker } = await mount(root, (call) => call.child.finish(0, VERSION))
-    assert.deepEqual((await worker.request('core.status', {})).sandbox, { names: ['alpha', 'beta'], chosen: null })
-    const chosen = await worker.request('core.chooseSandbox', { name: 'beta' })
-    assert.deepEqual(chosen.sandbox, { names: ['alpha', 'beta'], chosen: 'beta' })
+    const shown = (await worker.request('core.status', {})).sandbox
+    assert.deepEqual([shown?.names, shown?.chosen], [['alpha', 'beta'], null])
+    const file = shown?.file ?? ''
+    assert.match(file, /^[0-9a-f]{64}$/, 'the file is named by a token, never by its path')
+    assert.ok(!file.includes(root))
+    const chosen = await worker.request('core.chooseSandbox', { name: 'beta', file })
+    assert.deepEqual(chosen.sandbox, { names: ['alpha', 'beta'], chosen: 'beta', file })
     assert.equal(chosen.instances.sandbox, 'ready')
     // Kept in core's storage, with the salt of the ids once one is asked; never a host or a secret.
     const storage = worker.host.data().storage
     assert.deepEqual(Object.values(storage['core.sandboxChoices'] as Record<string, string>), ['beta'])
     assertNoSecrets(JSON.stringify(storage), 'storage')
-    await assert.rejects(worker.request('core.chooseSandbox', { name: 'gamma' }), (error: unknown) => (error as { code?: string }).code === 'sandbox_not_found')
-    await assert.rejects(worker.request('core.chooseSandbox', { name: 42 as never }), (error: unknown) => (error as { code?: string }).code === 'invalid_params')
-    assert.deepEqual((await worker.request('core.chooseSandbox', { name: null })).sandbox, { names: ['alpha', 'beta'], chosen: null })
+    const code = (expected: string) => (error: unknown) => (error as { code?: string }).code === expected
+    await assert.rejects(worker.request('core.chooseSandbox', { name: 'gamma', file }), code('sandbox_not_found'))
+    await assert.rejects(worker.request('core.chooseSandbox', { name: 42 as never, file }), code('invalid_params'))
+    await assert.rejects(worker.request('core.chooseSandbox', { name: null } as never), code('invalid_params'))
+    assert.deepEqual((await worker.request('core.chooseSandbox', { name: null, file })).sandbox?.chosen, null)
     await worker.deactivate()
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('review fault 4: a choice made for one file never lands in another, and the panel is told when the workspace changes', async () => {
+  const shop = makeWorkspace(JSON.stringify(INVENTED_DW_WITH_CONFIGS))
+  const fix = makeWorkspace(JSON.stringify(INVENTED_DW_WITH_CONFIGS))
+  try {
+    const focus = (id: string) => ({ workspaceId: id, branch: '', displayName: id, terminals: [] })
+    const host = mockHost({
+      capabilities: CAPABILITIES,
+      results: {
+        'workspace.list': {
+          workspaces: [
+            { id: 'w-shop', kind: 'folder', name: 'shop', path: shop, branch: null, hostId: 'local' },
+            { id: 'w-fix', kind: 'folder', name: 'fix', path: fix, branch: null, hostId: 'local' }
+          ],
+          truncated: false
+        },
+        'workspace.readContext': focus('w-shop')
+      }
+    })
+    const spawn = fakeSpawner((call) => call.child.finish(0, VERSION))
+    const machine = { ...MACHINE, isFile: async (path: string) => path === '/fake/bin/b2c' || existsSync(path) }
+    const worker = await mountWorker({ default: createActivate({ ...machine, spawn: spawn.spawn, pieces: [] }), deactivate }, { host })
+    const onShop = await worker.request('core.status', {})
+    // The focus moves to the fix, whose file lists the same names, before the choice comes.
+    host.respond('workspace.readContext', focus('w-fix'))
+    await worker.emit('workspace.changed', { context: focus('w-fix') })
+    const told = () => worker.posts.some((post) => post.event === 'core.changed' && (post.payload as { key?: string }).key === 'workspace')
+    // The focus change is taken in after the event: it is waited for, within a bound.
+    for (let i = 0; i < 400 && !told(); i++) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.ok(told(), 'the panel is told to read the setup again')
+    await assert.rejects(worker.request('core.chooseSandbox', { name: 'alpha', file: onShop.sandbox?.file ?? '' }), (error: unknown) => (error as { code?: string }).code === 'sandbox_file_changed')
+    assert.equal(worker.host.data().storage['core.sandboxChoices'], undefined, 'nothing was chosen in either file')
+    // The setup read again gives the fix's own token, with which the choice is made there.
+    const onFix = await worker.request('core.status', {})
+    assert.notEqual(onFix.sandbox?.file, onShop.sandbox?.file)
+    assert.equal((await worker.request('core.chooseSandbox', { name: 'alpha', file: onFix.sandbox?.file ?? '' })).sandbox?.chosen, 'alpha')
+    host.respond('workspace.readContext', focus('w-shop'))
+    assert.equal((await worker.request('core.status', {})).sandbox?.chosen, null, 'the shop’s file kept its own choice')
+    await worker.deactivate()
+  } finally {
+    rmSync(shop, { recursive: true, force: true })
+    rmSync(fix, { recursive: true, force: true })
   }
 })
