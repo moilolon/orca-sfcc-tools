@@ -1,6 +1,7 @@
 // The plugin's worker: builds what src/core offers, answers `core.status`, then starts every piece
 // listed in src/worker/pieces.ts with its own context. On deactivation it waits for every piece to
 // stop, each within its own bound, then stops its own handlers.
+import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createB2c, B2cError, type B2cDeps } from '../core/b2c'
@@ -8,7 +9,7 @@ import { translator } from '../core/i18n'
 import { PIECE_IDS, type Disposable, type PieceContext, type PieceId, type WorkerPiece } from '../core/piece'
 import { bridgedOrca } from '../core/bridge'
 import { createSandboxChoices } from '../core/sandbox-choice'
-import { createSettings, createSettingsScope, fromHome, toHome } from '../core/settings'
+import { createSettings, createSettingsScope, fromHome } from '../core/settings'
 import { createStore } from '../core/store'
 import { createWorkspaces, isLocal } from '../core/workspaces'
 import type { CoreStatus } from '../protocol'
@@ -47,26 +48,23 @@ export function createActivate(overrides: WorkerOverrides = {}) {
     disposeBoundMs = overrides.disposeBoundMs ?? DISPOSE_BOUND_MS
     const coreStore = createStore(orca.storage, 'core')
     // `b2c` is made below and asked only once a call runs: whether a folder has a file reads none.
+    const platform = overrides.platform ?? process.platform
+    const home = overrides.homedir ?? homedir()
     const workspaces = createWorkspaces(orca.host, coreStore, {
       hasConfig: (root) => b2c.hasConfig(root),
       // Picking or releasing a workspace may move the plugin to another one, and another project.
-      onUploadingChanged: () => void workspaceMoved()
+      onUploadingChanged: () => void workspaceMoved(),
+      configFolder: (root) => b2c.configFolder(root),
+      platform
     })
-    const platform = overrides.platform ?? process.platform
-    const home = overrides.homedir ?? homedir()
     // The plugin's own settings, kept per project in core's storage (src/core/settings.ts): those of
-    // the project of the workspace worked on, else of its configuration file's folder.
+    // the project of the folder a call names, else of the workspace worked on; a workspace with no
+    // project keeps them by its configuration file's folder. A write carries the token of the scope
+    // the view showed: a salted hash, never the scope (it may hold a path).
     const settings = createSettings({
       store: coreStore,
-      scope: createSettingsScope({
-        active: async () => {
-          const workspace = (await workspaces.active?.())?.workspace
-          return workspace ? { id: workspace.id, path: workspace.path, local: isLocal(workspace) } : null
-        },
-        projectOf: (id) => workspaces.projectOf(id),
-        configFolder: (root) => b2c.configFolder(root),
-        platform
-      })
+      scope: createSettingsScope({ locate: (target) => workspaces.locate(target), configFolder: (root) => b2c.configFolder(root), platform }),
+      token: async (scope) => createHash('sha256').update(`${await choices.salt()}\nsettings\n${scope}`).digest('hex')
     })
     let locale = await coreStore.get<string>('locale', 'en')
     const log = (message: string) => orca.log(message)
@@ -106,9 +104,11 @@ export function createActivate(overrides: WorkerOverrides = {}) {
       // every refusal is: thrown, and carried to the panel by the bridge.
       orca.panels.handle('core.setSetting', async (input) => {
         const key = input?.key
-        if (typeof key !== 'string') throw Object.assign(new Error('invalid_params'), { code: 'invalid_params' })
+        const token = input?.token
+        if (typeof key !== 'string' || (key !== 'b2cPath' && typeof token !== 'string')) throw Object.assign(new Error('invalid_params'), { code: 'invalid_params' })
         const value = key === 'b2cPath' && typeof input?.value === 'string' ? fromHome(input.value.trim(), home) : input?.value
-        await settings.set(key, value)
+        // Refused (`settings_scope_changed`) when the view showed another project's values.
+        await settings.set(key, value, key === 'b2cPath' ? {} : { token: token as string })
         return status()
       }),
       // The keys a write, or a move to another project, changed together are one post: the panel
@@ -158,7 +158,7 @@ export function createActivate(overrides: WorkerOverrides = {}) {
       const active = await workspaces.active?.().catch(() => null)
       const workspace = active ? { name: active.workspace.name, reason: active.reason } : null
       shownWorkspace = active?.workspace.id ?? null
-      const { scope, values, b2cPathSet } = await settings.state()
+      const { scope, values, b2cPathSet, token, unknown } = await settings.state()
       const { b2cPath: _machine, ...own } = values
       return {
         b2c: found,
@@ -167,7 +167,8 @@ export function createActivate(overrides: WorkerOverrides = {}) {
         pieces: [...PIECE_IDS],
         workspace,
         sandbox: sandbox ?? { names: [], chosen: null, file: null, plain: null },
-        settings: { values: own, kept: scope !== null, b2cPath: toHome(b2cPathSet, home, platform) }
+        // Whether a b2c path is set, never the path: no view shows one.
+        settings: { values: own, kept: scope !== null, token, ...(unknown ? { unknown: true } : {}), b2cPathSet }
       }
     }
 

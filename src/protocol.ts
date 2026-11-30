@@ -42,7 +42,19 @@ export type CoreStatus = {
    * none, so they are the defaults and cannot be set); and the b2c path set for this machine, with
    * the home folder as `~`, empty when none is. Nothing of dw.json. Absent from a stand-in.
    */
-  settings?: { values: ProjectValues; kept: boolean; b2cPath: string }
+  settings?: {
+    values: ProjectValues
+    kept: boolean
+    /**
+     * The token of the scope the values came from (a salted hash, never the scope), which a write
+     * carries back; null when nothing of the project can be set now.
+     */
+    token?: string | null
+    /** True when the project could not be told now and never was: the values are the defaults, unread. */
+    unknown?: boolean
+    /** Whether a b2c path is set for this machine. Never the path: the panel shows none. */
+    b2cPathSet: boolean
+  }
 }
 
 declare module 'orca' {
@@ -65,9 +77,12 @@ declare module 'orca' {
      * leading `~` is the home folder). Answers the setup after it. Refused, with nothing kept, when
      * the value is not one the setting takes (`suffix_invalid`, `ref_invalid`, `prefix_invalid`,
      * `interval_invalid`, `log_files_invalid`, `b2c_path_invalid`, `setting_invalid`), the key is
-     * none (`setting_unknown`) or there is nowhere to keep it (`settings_no_project`).
+     * none (`setting_unknown`), there is nowhere to keep it (`settings_no_project`), the project
+     * cannot be told now (`settings_unavailable`), or `token`, the one `core.status` gave with the
+     * values, is not the token of the scope it would be kept under (`settings_scope_changed`). A
+     * project's value must carry its token; the machine's b2c path needs none.
      */
-    'core.setSetting': { input: { key: string; value: string | number | boolean | string[] }; output: CoreStatus }
+    'core.setSetting': { input: { key: string; value: string | number | boolean | string[]; token?: string }; output: CoreStatus }
   }
   interface PluginPanelEvents {
     /** A setting changed, or the workspace worked on: the panel asks for `core.status` again. */

@@ -307,13 +307,67 @@ test('a kept workspace whose file is gone is let go: the focused one, labelled a
   assert.deepEqual(await machine.where(), { root: '/home/notes', id: 'w-notes', reason: 'focused' }, 'not taken back until focused again')
 })
 
-test('the project of a workspace is the id Orca gives it; a folder workspace has none', async () => {
-  const workspaces = workspacesOver([{ ...LOCAL, projectId: 'p-shop' } as Listed, REMOTE], 'w1')
-  assert.equal(await workspaces.projectOf('w1'), 'p-shop')
-  assert.equal(await workspaces.projectOf('w2'), null)
-  assert.equal(await workspaces.projectOf('gone'), null)
+/** Workspaces over a list that can fail, come back cut short, or change, as Orca's can. */
+function locating(rows: (Listed & { projectId?: string | null })[], focusedId: string | null, options: WorkspacesOptions = {}) {
+  const state = { rows, focusedId, truncated: false, fails: false }
+  const host = {
+    call: async (method: string) => {
+      if (method === 'workspace.list') {
+        if (state.fails) throw new Error('unavailable')
+        return { workspaces: state.rows, truncated: state.truncated }
+      }
+      if (method === 'workspace.readContext') return state.focusedId ? { workspaceId: state.focusedId, branch: '', displayName: '', terminals: [] } : null
+      throw new Error(`unexpected host call: ${method}`)
+    }
+  } as unknown as OrcaWorkerApi['host']
+  const data = new Map<string, unknown>()
+  const store = createStore(
+    {
+      get: async (key) => (data.get(key) ?? null) as string | null,
+      set: async (key, value) => void data.set(key, value),
+      delete: async (key) => void data.delete(key),
+      keys: async () => [...data.keys()]
+    },
+    'core'
+  )
+  return { state, workspaces: createWorkspaces(host, store, { platform: 'linux', ...options }) }
+}
+
+test('review fault 1: the project of the workspace worked on comes from the very list that decided it; no project only from a whole list', async () => {
+  const { state, workspaces } = locating([{ ...LOCAL, projectId: 'p-shop' }, { ...REMOTE, projectId: null }], 'w1')
+  assert.deepEqual(await workspaces.locate({}), { kind: 'project', projectId: 'p-shop', workspaceId: 'w1', root: '/work/shop' })
+  // A row naming its project is enough, even in a list cut short.
+  state.truncated = true
+  assert.deepEqual(await workspaces.locate({}), { kind: 'project', projectId: 'p-shop', workspaceId: 'w1', root: '/work/shop' })
+  // A list that fails tells nothing; it never throws.
+  state.fails = true
+  assert.deepEqual(await workspaces.locate({}), { kind: 'unknown' })
+  assert.deepEqual(await workspaces.locate({ workspaceId: 'w1' }), { kind: 'unknown' })
+  assert.deepEqual(await workspaces.locate({ configRoot: '/work/shop' }), { kind: 'unknown' })
+  state.fails = false
+  // A workspace with no project: only a whole list that shows it says so.
+  state.rows = [{ ...LOCAL, projectId: null }]
+  assert.deepEqual(await workspaces.locate({}), { kind: 'unknown' }, 'cut short: unknown')
+  state.truncated = false
+  assert.deepEqual(await workspaces.locate({}), { kind: 'folder', root: '/work/shop', workspaceId: 'w1' })
+  // Missing from a whole list (a hidden project) is not "no project" either.
+  assert.deepEqual(await workspaces.locate({ workspaceId: 'gone' }), { kind: 'unknown' })
+  // A remote workspace with no project keeps nothing; none worked on is none.
+  state.rows = [{ ...REMOTE, projectId: null }]
+  assert.deepEqual(await workspaces.locate({ workspaceId: 'w2' }), { kind: 'nowhere', workspaceId: 'w2' })
+  state.focusedId = null
+  assert.deepEqual(await workspaces.locate({}), { kind: 'none' })
+  assert.deepEqual(await workspaces.locate({ configRoot: null }), { kind: 'none' })
+})
+
+test('review fault 2: a folder named is located by its own workspaces, or by those whose file is in it (a main checkout)', async () => {
+  const worktree = { ...LOCAL, id: 'w-fix', path: '/work/shop-fix', projectId: 'p-shop' }
+  const { workspaces } = locating([worktree, { ...REMOTE, projectId: 'p-remote' }], null, { configFolder: async (root) => (root === '/work/shop-fix' ? '/work/shop' : root) })
+  assert.deepEqual(await workspaces.locate({ configRoot: '/work/shop-fix/' }), { kind: 'project', projectId: 'p-shop', workspaceId: 'w-fix', root: '/work/shop-fix' })
+  assert.deepEqual(await workspaces.locate({ configRoot: '/work/shop' }), { kind: 'project', projectId: 'p-shop', workspaceId: 'w-fix', root: '/work/shop-fix' }, 'the main checkout its worktree reads')
+  assert.deepEqual(await workspaces.locate({ configRoot: '/srv/shop' }), { kind: 'unknown' }, 'a remote path is never a folder of this machine')
   // The project is never part of a workspace as the pieces see it.
-  assert.deepEqual(await workspaces.list(), [LOCAL, REMOTE])
+  assert.ok((await workspaces.list()).every((workspace) => !('projectId' in workspace)))
 })
 
 test('picking or releasing the uploading workspace is told, so the settings of its project are read', async () => {

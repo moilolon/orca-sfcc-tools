@@ -15,7 +15,7 @@ import {
   PROJECT_SETTING_KEYS,
   PROJECTS_KEY,
   projectScope,
-  toHome,
+  type Located,
   type SettingKey
 } from './settings'
 
@@ -36,7 +36,7 @@ function memoryStore(initial: Record<string, JsonValue> = {}) {
 function over(initial: Record<string, JsonValue> = {}, scope: string | null = projectScope('p-shop')) {
   const memory = memoryStore(initial)
   const where = { scope }
-  const settings = createSettings({ store: memory.store, scope: async () => where.scope })
+  const settings = createSettings({ store: memory.store, scope: async () => ({ scope: where.scope, sure: true }) })
   const heard: SettingKey[] = []
   settings.onDidChange((key) => heard.push(key))
   return { settings, where, heard, data: memory.data }
@@ -176,29 +176,29 @@ test('a change is told once per key, set or another project taken', async () => 
 })
 
 test('a workspace with no project keeps its values under its configuration file’s folder', async () => {
-  const listed: Record<string, { project: string | null; path: string; local: boolean }> = {
-    shop: { project: 'p-shop', path: 'C:\\work\\shop', local: true },
-    folder: { project: null, path: 'C:\\Work\\Loose\\', local: true },
-    bare: { project: null, path: 'C:\\work\\bare', local: true },
-    remote: { project: null, path: '/srv/shop', local: false }
+  const located: Record<string, Located> = {
+    shop: { kind: 'project', projectId: 'p-shop', workspaceId: 'shop', root: 'C:\\work\\shop' },
+    folder: { kind: 'folder', root: 'C:\\Work\\Loose\\', workspaceId: 'folder' },
+    bare: { kind: 'folder', root: 'C:\\work\\bare', workspaceId: 'bare' },
+    remote: { kind: 'nowhere', workspaceId: 'remote' }
   }
   let active: string | null = 'shop'
   const scope = createSettingsScope({
-    active: async () => (active ? { id: active, path: listed[active].path, local: listed[active].local } : null),
-    projectOf: async (id) => listed[id].project,
+    locate: async () => (active ? located[active] : { kind: 'none' }),
     configFolder: async (root) => (root.includes('Loose') ? root : null),
     platform: 'win32'
   })
-  assert.equal(await scope(), 'project:p-shop')
+  assert.deepEqual(await scope(), { scope: 'project:p-shop', sure: true })
   active = 'folder'
-  assert.equal(await scope(), 'folder:c:/work/loose', 'the folder, compared as the sandbox choice compares it')
+  assert.deepEqual(await scope(), { scope: 'folder:c:/work/loose', sure: true }, 'the folder, compared as the sandbox choice compares it')
   assert.equal(folderScope('/home/me/Loose/', 'linux'), 'folder:/home/me/Loose')
   active = 'bare'
-  assert.equal(await scope(), null, 'no project and no dw.json: nowhere')
+  assert.deepEqual(await scope(), { scope: null, sure: true }, 'no project and no dw.json: nowhere')
   active = 'remote'
-  assert.equal(await scope(), null, 'a remote folder is never read')
+  assert.deepEqual(await scope(), { scope: null, sure: true }, 'a remote folder is never read')
   active = null
-  assert.equal(await scope(), null)
+  assert.deepEqual(await scope(), { scope: null, sure: true })
+  assert.deepEqual(await scope({ configRoot: null }), { scope: null, sure: true }, 'no folder named: nowhere')
 
   // Nowhere: the defaults are read and a project's value cannot be set; the b2c path still can.
   const { settings } = over({}, null)
@@ -209,25 +209,76 @@ test('a workspace with no project keeps its values under its configuration file�
   assert.equal((await settings.state()).scope, null)
 })
 
-test('a scope that cannot be read is none, never a throw', async () => {
-  const scope = createSettingsScope({
-    active: async () => {
-      throw new Error('host down')
-    },
-    projectOf: async () => null,
-    configFolder: async () => null,
-    platform: 'linux'
+test('review fault 1: a failed, cut or silent list never moves a project to another scope: the last one told is kept, nothing is told, nothing is written', async () => {
+  let located: Located | 'throw' = { kind: 'project', projectId: 'p-shop', workspaceId: 'w-shop', root: 'C:\\work\\shop' }
+  const memory = memoryStore({ [PROJECTS_KEY]: { 'project:p-shop': { codeVersionPrefix: 'shop_', developmentSuffix: '_qa' } } })
+  const settings = createSettings({
+    store: memory.store,
+    scope: createSettingsScope({
+      locate: async () => {
+        if (located === 'throw') throw new Error('workspace.list failed')
+        return located
+      },
+      // The folder the probe of the review found: a fall back to it is the fault.
+      configFolder: async (root) => root,
+      platform: 'win32'
+    })
   })
-  assert.equal(await scope(), null)
+  const heard: SettingKey[] = []
+  settings.onDidChange((key) => heard.push(key))
+  assert.equal((await settings.read()).codeVersionPrefix, 'shop_')
+  for (const failure of ['throw', { kind: 'unknown' }] as const) {
+    located = failure
+    const values = await settings.read()
+    assert.deepEqual([values.codeVersionPrefix, values.developmentSuffix], ['shop_', '_qa'], `the project's values, not the defaults (${JSON.stringify(failure)})`)
+    assert.deepEqual(await settings.suffixes({ configRoot: 'C:\\work\\shop' }), { development: '_qa', staging: '-stg', production: '-prd' }, 'its folder too')
+    const state = await settings.state()
+    assert.deepEqual([state.scope, state.sure, state.token], ['project:p-shop', false, null])
+    await assert.rejects(settings.set('codeVersionPrefix', 'typed_'), (error: unknown) => (error as { code?: string }).code === 'settings_unavailable')
+  }
+  assert.deepEqual(heard, [], 'no change was told')
+  assert.deepEqual(memory.data.get(PROJECTS_KEY), { 'project:p-shop': { codeVersionPrefix: 'shop_', developmentSuffix: '_qa' } }, 'nothing kept under another key')
+
+  // Never told at all: the read is refused rather than answered with the defaults.
+  const fresh = createSettings({ store: memoryStore().store, scope: createSettingsScope({ locate: async () => ({ kind: 'unknown' }), configFolder: async () => null, platform: 'linux' }) })
+  await assert.rejects(fresh.read(), (error: unknown) => (error as { code?: string }).code === 'settings_unavailable')
+  await assert.rejects(fresh.read({ workspaceId: 'w-any' }), (error: unknown) => (error as { code?: string }).code === 'settings_unavailable')
+  assert.equal((await fresh.state()).unknown, true)
 })
 
-test('the setup view shows the b2c path with the home folder as ~, and takes ~ back', () => {
-  assert.equal(toHome('C:\\Users\\Ana\\tools\\b2c.cmd', 'C:\\Users\\Ana', 'win32'), '~\\tools\\b2c.cmd')
-  assert.equal(toHome('c:\\users\\ana\\b2c.cmd', 'C:\\Users\\Ana\\', 'win32'), '~\\b2c.cmd', 'letter case is one on Windows')
-  assert.equal(toHome('/home/ana/bin/b2c', '/home/ana', 'linux'), '~/bin/b2c')
-  assert.equal(toHome('/home/anabel/b2c', '/home/ana', 'linux'), '/home/anabel/b2c', 'only the whole folder')
-  assert.equal(toHome('/Home/ana/b2c', '/home/ana', 'linux'), '/Home/ana/b2c')
-  assert.equal(toHome('', '/home/ana', 'linux'), '')
+test('review fault 3: a write carries the token of the scope the view showed, and is refused for another', async () => {
+  const { settings, where, data } = over()
+  const shown = await settings.state()
+  assert.equal(typeof shown.token, 'string')
+  await settings.set('codeVersionPrefix', 'shop_', { token: shown.token as string })
+  where.scope = projectScope('p-outlet')
+  await assert.rejects(settings.set('codeVersionPrefix', 'late_', { token: shown.token as string }), (error: unknown) => (error as { code?: string }).code === 'settings_scope_changed')
+  assert.deepEqual(data.get(PROJECTS_KEY), { 'project:p-shop': { codeVersionPrefix: 'shop_' } }, 'nothing written to the other project')
+  const now = await settings.state()
+  assert.notEqual(now.token, shown.token)
+  await settings.set('codeVersionPrefix', 'outlet_', { token: now.token as string })
+  assert.equal((await settings.read()).codeVersionPrefix, 'outlet_')
+})
+
+test('review fault 2: a read for a folder or a workspace takes that project’s values, whatever project is worked on', async () => {
+  const memory = memoryStore({ [PROJECTS_KEY]: { 'project:p-shop': { developmentSuffix: '_shop' }, 'project:p-outlet': { developmentSuffix: '_outlet' } } })
+  const settings = createSettings({
+    store: memory.store,
+    scope: createSettingsScope({
+      locate: async (target) => {
+        if (target.configRoot === '/work/shop' || target.workspaceId === 'w-shop') return { kind: 'project', projectId: 'p-shop' }
+        return { kind: 'project', projectId: 'p-outlet', workspaceId: 'w-outlet', root: '/work/outlet' }
+      },
+      configFolder: async () => null,
+      platform: 'linux'
+    })
+  })
+  assert.equal((await settings.suffixes()).development, '_outlet', 'the project worked on')
+  assert.equal((await settings.suffixes({ configRoot: '/work/shop' })).development, '_shop', 'the folder named')
+  assert.equal((await settings.read({ workspaceId: 'w-shop' })).developmentSuffix, '_shop', 'the workspace named')
+})
+
+test('a b2c path typed with ~ means the home folder', () => {
   assert.equal(fromHome('~/bin/b2c', '/home/ana/'), '/home/ana/bin/b2c')
   assert.equal(fromHome('~\\tools\\b2c.cmd', 'C:\\Users\\Ana'), 'C:\\Users\\Ana\\tools\\b2c.cmd')
   assert.equal(fromHome('~', '/home/ana'), '/home/ana')

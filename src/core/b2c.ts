@@ -23,7 +23,7 @@ import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { extname, posix, resolve as resolvePath, win32 } from 'node:path'
 import { AUTH_METHOD_VARIABLE, configFolderOf, DW_KEYS, hasConfigFile, loadConfig, mainCheckoutOf, type B2cEnvironment, type ClientAuthMethod, type FileSystem, type LoadedConfig } from './dw-config.ts'
-import { commandOf, guard, isRole, refusedFlag, ROLES, topicOf, type ConfigState, type Role, type RoleState } from './instances.ts'
+import { commandOf, guard, isRole, refusedFlag, ROLES, topicOf, type ConfigState, type Role, type RoleState, type Suffixes } from './instances.ts'
 import type { Disposable, Logger } from './piece.ts'
 import { memoryChoices, type SandboxChoices } from './sandbox-choice.ts'
 import type { Settings } from './settings.ts'
@@ -47,6 +47,7 @@ export type B2cErrorCode =
   | 'sandbox_not_found'
   | 'sandbox_changed'
   | 'sandbox_file_changed'
+  | 'settings_unavailable'
 
 /**
  * Its message is its code and nothing else. `detail` is b2c's own error text when it gave one,
@@ -1071,7 +1072,16 @@ export function createB2c(deps: B2cDeps): B2c {
     const root = choice.configRoot !== undefined ? choice.configRoot : await deps.configRoot()
     // The sandbox chosen for that file, kept by its folder: the worktrees that share a file share it.
     const sandbox = (folder: string) => choices.get(folderKey(folder))
-    const config = await loadConfig({ root, suffixes: await deps.settings.suffixes(), sandbox }, deps.fs)
+    // The suffixes of the project that folder belongs to, never of the one worked on now: a call
+    // that names a folder reads that project's keys, whatever the focus did since the operation
+    // began. A project that cannot be told reads nothing (`settings_unavailable`).
+    let suffixes: Suffixes
+    try {
+      suffixes = await deps.settings.suffixes({ configRoot: root })
+    } catch {
+      throw new B2cError('settings_unavailable')
+    }
+    const config = await loadConfig({ root, suffixes, sandbox }, deps.fs)
     for (const vars of varsOf(config)) masker.remember(vars)
     everRead = true
     return config

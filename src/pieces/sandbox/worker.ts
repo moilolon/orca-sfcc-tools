@@ -5,7 +5,7 @@
 // nothing.
 import type { Disposable, PieceContext, WorkerPiece } from '../../core/piece'
 import { activeWorkspace, hiddenProjects, isLocal, listWorkspaces } from '../../core/workspaces'
-import { DEFAULT_PREFIX, prefixOf } from './code-version'
+import { prefixOf } from './code-version'
 import { messages } from './i18n'
 import { checkable, HOST_TIMEOUT_MS, Ownership, type Listing, type Notice } from './ownership'
 import type { SandboxAction, SandboxStatus } from './protocol'
@@ -93,12 +93,10 @@ export function startSandbox(ctx: PieceContext, timers: Timers = REAL_TIMERS, li
     workspaces,
     listing: list,
     timers,
-    async prefix() {
-      try {
-        return prefixOf((await ctx.settings.read()).codeVersionPrefix)
-      } catch {
-        return DEFAULT_PREFIX
-      }
+    // The prefix of the project the workspace named belongs to, never of the one worked on now. A
+    // project that cannot be told names nothing (`settings_unavailable`): never a guessed prefix.
+    async prefix(workspace) {
+      return prefixOf((await ctx.settings.read({ workspaceId: workspace.id })).codeVersionPrefix)
     },
     onChange: () => changed(),
     onProblem,

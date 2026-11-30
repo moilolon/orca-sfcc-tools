@@ -5,6 +5,7 @@ import { assert, test } from 'orca/testing'
 import { checkSetting, DEFAULT_SETTINGS, validRef } from '../../../core/settings'
 import { CheckoutIndex, DEFAULT_METADATA_REF, GitError, type CheckoutOptions } from './checkout'
 import type { CheckoutFiles } from './files'
+import { validRef as coreValidRef } from '../../../core/git-ref'
 import { validRef as gitValidRef } from './git'
 import { FakeRef, fixtureFiles } from './testing'
 
@@ -65,12 +66,11 @@ test('the default of metadataRef the setup view offers is the one the code falls
   assert.equal(DEFAULT_SETTINGS.metadataRef, DEFAULT_METADATA_REF)
 })
 
-test('the setup view refuses exactly the refs git.ts refuses', () => {
-  const samples = ['origin/data/metadata', 'origin/main', 'v1.2.3', 'feature/a_b-c', 'HEAD', '', '-x', '/a', 'a/', 'a..b', 'a@{1}', 'a b', 'a~1', 'a^', 'a:b', 'x'.repeat(200), 'x'.repeat(201), 'ñ']
-  for (const ref of samples) {
-    assert.equal(validRef(ref), gitValidRef(ref), ref)
-    assert.equal(checkSetting('metadataRef', ref).ok, gitValidRef(ref), ref)
-  }
+test('review fault 6: the setup view refuses a ref by git.ts’s own rule, not a copy of it', () => {
+  // One function, core's (src/core/git-ref.ts): git.ts and the settings take it as it is.
+  assert.equal(gitValidRef, coreValidRef)
+  assert.equal(validRef, coreValidRef)
+  for (const ref of ['origin/data/metadata', 'origin/main', '', '-x', 'a..b', 'a@{1}', 'a b', 'x'.repeat(201)]) assert.equal(checkSetting('metadataRef', ref).ok, gitValidRef(ref), ref)
 })
 
 test('review round 10: one failed check of the default ref keeps its last good paths and metadata, quietly, as a typed ref keeps its own', async () => {

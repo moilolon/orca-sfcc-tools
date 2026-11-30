@@ -34,7 +34,8 @@ import { B2C_COMMANDS, B2C_VERSION } from './b2c-commands-fixture'
 import type { FileSystem } from './dw-config'
 import { ALLOWED_FLAGS, type Role } from './instances'
 import { CHOICES_KEY, createSandboxChoices, SALT_KEY } from './sandbox-choice'
-import { assertNoSecrets, fakeSpawner, INVENTED_CONFIGS, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace, plainSettings } from './test-support'
+import { assertNoSecrets, fakeSpawner, INVENTED_CONFIGS, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace, memoryStorage, plainSettings, storedSettings } from './test-support'
+import { SettingRefusedError } from './settings'
 
 const POSIX = {
   platform: 'linux',
@@ -2485,5 +2486,39 @@ test('client-auth-method: a value b2c does not know refuses the role with auth_m
       },
       { ...INVENTED_DW, 'client-auth-method': bad }
     )
+  }
+})
+
+test('review fault 2: a call that names a folder reads the suffixes of that folder’s project, whatever project is worked on', async () => {
+  const shop = makeWorkspace()
+  const outlet = makeWorkspace({ hostname: 'outlet-01.example.com', 'client-id': 'invented-outlet-id', 'client-secret': 'invented-outlet-secret' })
+  try {
+    // The shop names its development keys `-dev`; the outlet, worked on now, `-qa`.
+    const projects: Record<string, string> = { [shop]: 'project:shop', [outlet]: 'project:outlet' }
+    const settings = storedSettings(memoryStorage({ 'core.settings': { 'project:shop': { developmentSuffix: '-dev' }, 'project:outlet': { developmentSuffix: '-qa' } } }), (target) =>
+      typeof target.configRoot === 'string' ? (projects[target.configRoot] ?? null) : 'project:outlet'
+    )
+    const { b2c, calls } = runner(outlet, fakeSpawner(), { settings, knownRoots: async () => [shop, outlet] })
+    assert.equal((await b2c.instances({ configRoot: shop })).instances.development, 'ready', 'the shop’s file, with the shop’s suffix')
+    assert.equal((await b2c.instances()).instances.development, 'absent', 'the outlet’s file, with the outlet’s suffix')
+    // A read of the shop's development log: its own instance's keys, whatever is worked on.
+    await b2c.run(['logs', 'get'], { role: 'development', configRoot: shop })
+    assert.equal(calls.at(-1)?.options.env?.SFCC_SERVER, INVENTED_DW['hostname-dev'])
+  } finally {
+    rmSync(shop, { recursive: true, force: true })
+    rmSync(outlet, { recursive: true, force: true })
+  }
+})
+
+test('review fault 1: a folder whose project cannot be told reads nothing, rather than another project’s keys', async () => {
+  const shop = makeWorkspace()
+  try {
+    const unavailable = () => Promise.reject(new SettingRefusedError('settings_unavailable'))
+    const { b2c, calls } = runner(shop, fakeSpawner(), { settings: { suffixes: unavailable, b2cPath: async () => 'b2c' } })
+    await assert.rejects(b2c.instances(), (error: unknown) => (error as { code?: string }).code === 'settings_unavailable')
+    await assert.rejects(b2c.run(['logs', 'get'], { role: 'development' }), (error: unknown) => (error as { code?: string }).code === 'settings_unavailable')
+    assert.equal(calls.length, 0, 'nothing was started')
+  } finally {
+    rmSync(shop, { recursive: true, force: true })
   }
 })

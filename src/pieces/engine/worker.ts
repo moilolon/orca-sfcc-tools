@@ -189,8 +189,10 @@ type Entry = {
   built: boolean
   /** Its folder is gone: it is looked for again, and the index rebuilt once it is back. */
   missing: boolean
-  /** A setting changed while the folder was gone: applied when it is back. */
+  /** A setting changed while the folder was gone, or while it was kept: applied when it is back. */
   reconfigure: boolean
+  /** The settings its index was built or last configured with: its own project's. */
+  applied: Required<CheckoutSettings>
   /** The problems of the checkout, kept per file; a pass runs after each build and update. */
   problems: CheckoutProblems
   /** The pass asked for and not started yet, and whether one runs. */
@@ -291,12 +293,25 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
        */
       const failed = new Map<string, { code: string; at: number }>()
 
-      async function settings(): Promise<Required<CheckoutSettings>> {
+      /**
+       * The settings of the project `workspace` belongs to, never of the one worked on now: each
+       * index is built with its own project's ref. While its project cannot be told, what its index
+       * has (`kept`), else the default.
+       */
+      async function settingsFor(workspace: Workspace, kept?: Required<CheckoutSettings>): Promise<Required<CheckoutSettings>> {
         try {
-          return settingsOf(await ctx.settings.read())
+          return settingsOf(await ctx.settings.read({ workspaceId: workspace.id }))
         } catch {
-          return { metadataRef: DEFAULT_METADATA_REF }
+          return kept ?? { metadataRef: DEFAULT_METADATA_REF }
         }
+      }
+
+      /** Configures `entry` with its project's settings when they are not the ones it has. */
+      async function applySettings(entry: Entry): Promise<void> {
+        const values = await settingsFor(entry.workspace, entry.applied)
+        if (values.metadataRef === entry.applied.metadataRef) return
+        entry.applied = values
+        await entry.index.configure(values)
       }
 
       /**
@@ -414,7 +429,7 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
         return entry.analysedAt === null ? 'analysing' : 'ready'
       }
 
-      function newEntry(workspace: Workspace, index: CheckoutIndex, checkout: CheckoutFiles): Entry {
+      function newEntry(workspace: Workspace, index: CheckoutIndex, checkout: CheckoutFiles, applied: Required<CheckoutSettings>): Entry {
         const entry: Entry = {
           workspace,
           index,
@@ -423,6 +438,7 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
           built: false,
           missing: false,
           reconfigure: false,
+          applied,
           problems: new CheckoutProblems(index, checkout, () => dwApi, {
             now,
             pause: () => (disposed || entry.dropped ? Promise.reject(new Error('disposed')) : pause())
@@ -548,7 +564,7 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
         run(
           entry,
           async () => {
-            if (reconfigure) await entry.index.configure(await settings())
+            if (reconfigure) await applySettings(entry)
             await entry.index.build()
           },
           true,
@@ -599,11 +615,14 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
         let entry: Entry
         if (at !== -1) {
           entry = entries.splice(at, 1)[0]
+          // Its project's settings may have changed while it was kept: applied before it builds.
+          if ((await settingsFor(entry.workspace, entry.applied)).metadataRef !== entry.applied.metadataRef) entry.reconfigure = true
         } else {
           dw ??= dwLoader()
           const lookup = await dw
           const checkout = files(workspace.path)
-          entry = newEntry(workspace, new CheckoutIndex(checkout, { ...(await settings()), git: git(workspace.path), dw: lookup }), checkout)
+          const applied = await settingsFor(workspace)
+          entry = newEntry(workspace, new CheckoutIndex(checkout, { ...applied, git: git(workspace.path), dw: lookup }), checkout, applied)
         }
         entries.unshift(entry)
         trimEntries()
@@ -943,12 +962,21 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
         }),
         ctx.settings.onDidChange((key) => {
           if (!METADATA_SETTINGS.includes(key)) return
-          // Kept indexes would start with the old settings: drop them.
-          for (const entry of entries.splice(current ? 1 : 0)) entry.dropped = true
+          // Only an index whose own project's settings changed is configured again: a change heard
+          // because the plugin moved to another project leaves the outgoing index as it is, and a
+          // kept index is checked when it is the target again.
           const entry = current
-          // A folder that is gone is not read: the settings are applied once it is back.
-          if (entry?.missing) entry.reconfigure = true
-          else if (entry) void settings().then((values) => run(entry, () => entry.index.configure(values), false, FULL))
+          if (!entry) return
+          void settingsFor(entry.workspace, entry.applied).then((values) => {
+            if (entry !== current || values.metadataRef === entry.applied.metadataRef) return
+            // A folder that is gone is not read: the settings are applied once it is back.
+            if (entry.missing) {
+              entry.reconfigure = true
+              return
+            }
+            entry.applied = values
+            run(entry, () => entry.index.configure(values), false, FULL)
+          })
         })
       ]
 

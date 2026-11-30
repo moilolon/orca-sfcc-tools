@@ -10,6 +10,7 @@
 // keeps the environments, the errors and the engine's index on the last SFCC one.
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { ActiveReason, ActiveWorkspace, Workspace, Workspaces } from './piece'
+import { folderKey, type Located, type ScopeTarget } from './settings'
 import type { Store } from './store'
 
 export type { ActiveReason, ActiveWorkspace, Workspace, Workspaces }
@@ -84,6 +85,13 @@ export type WorkspacesOptions = {
    * plugin works on may be another one now.
    */
   onUploadingChanged?: () => void
+  /**
+   * The folder whose configuration file a call naming `root` reads (`b2c.configFolder`): what
+   * `locate` matches a named folder against when no workspace has that path (a main checkout).
+   */
+  configFolder?: (root: string) => Promise<string | null>
+  /** The platform, for comparing folders (one letter case on Windows). Default: this machine's. */
+  platform?: string
 }
 
 /** How long a focus change waits for Orca's list before it lets that change go. */
@@ -98,8 +106,14 @@ export type CoreWorkspaces = Workspaces & {
    * came, so a slow check never keeps an older workspace over a newer one. Never throws.
    */
   focusMoved(workspaceId: string | null | undefined): Promise<void>
-  /** The id Orca gives the project of a workspace it lists; null for none (a folder workspace). */
-  projectOf(workspaceId: string): Promise<string | null>
+  /**
+   * What the list says of a target's project (src/core/settings.ts, `Located`): from the very list
+   * `active()` decides the workspace worked on by, a row of the workspace named, or the rows of the
+   * folder named (its workspaces, else those whose configuration file is in it). A row naming its
+   * project is enough; no project is told only by a whole list that shows the workspace; a failed,
+   * cut or silent list tells nothing (`unknown`). Never throws.
+   */
+  locate(target: ScopeTarget): Promise<Located>
 }
 
 export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, options: WorkspacesOptions = {}): CoreWorkspaces {
@@ -142,34 +156,81 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
   async function keep(workspaceId: string): Promise<void> {
     if ((await store.get<string | null>(KEPT_KEY, null)) !== workspaceId) await store.set(KEPT_KEY, workspaceId)
   }
-  async function active(): Promise<ActiveWorkspace | null> {
+  /** The workspace worked on, with the list it was decided by (none asked when nothing could be one). */
+  async function resolveActive(): Promise<{ active: ActiveWorkspace | null; listed: ListedWorkspace[]; complete: boolean }> {
     // A focus change still being taken in is seen first (each is bounded).
     await moves
     const uploadId = await store.get<string | null>(UPLOADING_KEY, null)
     const focusId = uploadId ? null : await focusedId()
     const keptId = await store.get<string | null>(KEPT_KEY, null)
     // Nothing uploads, is focused or is kept: no workspace, and nothing to ask Orca.
-    if (!uploadId && !focusId && !keptId) return null
+    if (!uploadId && !focusId && !keptId) return { active: null, listed: [], complete: true }
     const { workspaces: listed, complete } = await listWorkspaces(host)
+    const done = (active: ActiveWorkspace | null) => ({ active, listed, complete })
     const find = (id: string | null | undefined) => {
       const found = id ? listed.find((workspace) => workspace.id === id) : undefined
       return found ? strip(found) : null
     }
     const upload = find(uploadId)
-    if (upload) return { workspace: upload, reason: 'uploading' }
+    if (upload) return done({ workspace: upload, reason: 'uploading' })
     const focus = find(uploadId ? await focusedId() : focusId)
     if (focus && (await hasConfig(focus))) {
       await keep(focus.id)
-      return { workspace: focus, reason: 'focused' }
+      return done({ workspace: focus, reason: 'focused' })
     }
     if (keptId) {
       const kept = find(keptId)
       // Still listed, local and with a file (the focused one was just found to have none).
-      if (kept && kept.id !== focus?.id && (await hasConfig(kept))) return { workspace: kept, reason: 'kept' }
+      if (kept && kept.id !== focus?.id && (await hasConfig(kept))) return done({ workspace: kept, reason: 'kept' })
       // Removed (only a whole list can say so), no longer on this machine, or its file gone: let go.
       if (kept || complete) await store.delete(KEPT_KEY)
     }
-    return focus ? { workspace: focus, reason: 'focused' } : null
+    return done(focus ? { workspace: focus, reason: 'focused' } : null)
+  }
+  async function active(): Promise<ActiveWorkspace | null> {
+    return (await resolveActive()).active
+  }
+  const platform = options.platform ?? process.platform
+  const sameFolder = (a: string, b: string) => folderKey(a, platform) === folderKey(b, platform)
+  /** What `rows` (the rows of one workspace, or of one folder) say of its project, by a list that is whole or not. */
+  function verdict(rows: ListedWorkspace[], complete: boolean, root: string | null): Located {
+    const named = rows.find((row) => row.projectId)
+    const workspaceId = rows.length === 1 ? rows[0].id : undefined
+    if (named?.projectId) return { kind: 'project', projectId: named.projectId, workspaceId: named.id, root: isLocal(named) ? named.path : root }
+    // No project is a fact only of a whole list that shows it.
+    if (rows.length === 0 || !complete) return { kind: 'unknown' }
+    const local = root ?? rows.find(isLocal)?.path ?? null
+    return local ? { kind: 'folder', root: local, workspaceId } : { kind: 'nowhere', workspaceId }
+  }
+  async function locate(target: ScopeTarget): Promise<Located> {
+    try {
+      if (target.configRoot === null) return { kind: 'none' }
+      if (typeof target.configRoot === 'string') {
+        const root = target.configRoot
+        const { workspaces: listed, complete } = await listWorkspaces(host)
+        const local = listed.filter(isLocal)
+        let rows = local.filter((row) => sameFolder(row.path, root))
+        if (rows.length === 0 && options.configFolder) {
+          // A main checkout whose file its worktrees read.
+          for (const row of local) {
+            const folder = await options.configFolder(row.path).catch(() => null)
+            if (folder && sameFolder(folder, root)) rows.push(row)
+          }
+        }
+        return verdict(rows, complete, root)
+      }
+      if (target.workspaceId) {
+        const { workspaces: listed, complete } = await listWorkspaces(host)
+        const row = listed.find((workspace) => workspace.id === target.workspaceId)
+        return verdict(row ? [row] : [], complete, row && isLocal(row) ? row.path : null)
+      }
+      const { active, listed, complete } = await resolveActive()
+      if (!active) return complete ? { kind: 'none' } : { kind: 'unknown' }
+      const row = listed.find((workspace) => workspace.id === active.workspace.id)
+      return verdict(row ? [row] : [], complete, row && isLocal(row) ? row.path : null)
+    } catch {
+      return { kind: 'unknown' }
+    }
   }
   function focusMoved(workspaceId: string | null | undefined): Promise<void> {
     const id = typeof workspaceId === 'string' && workspaceId ? workspaceId : null
@@ -191,9 +252,7 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
     uploading,
     active,
     focusMoved,
-    async projectOf(workspaceId) {
-      return (await listWorkspaces(host)).workspaces.find((workspace) => workspace.id === workspaceId)?.projectId ?? null
-    },
+    locate,
     async upload() {
       const workspace = await uploading()
       const codeVersion = await store.get<string | null>(UPLOADING_VERSION_KEY, null)

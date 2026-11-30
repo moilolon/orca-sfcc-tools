@@ -118,8 +118,8 @@ export type OwnershipDeps = {
   /** The list; `signal` is aborted when the step stops waiting for it. */
   listing(signal?: AbortSignal): Promise<Listing>
   timers: Timers
-  /** The prefix of new code version names, from the setting. */
-  prefix(): Promise<string>
+  /** The prefix of new code version names: the setting of the project `workspace` belongs to. */
+  prefix(workspace: Workspace): Promise<string>
   onChange(): void
   onProblem(action: SandboxAction, code: string | null): void
   onNotice?(notice: Notice): void
@@ -555,7 +555,7 @@ export class Ownership {
   private async renameOn(live: Live, workspace: Workspace, sandbox: string, existing: string[]): Promise<string> {
     const kept = this.versions[workspace.id]
     const { [workspace.id]: _old, ...others } = this.versions
-    const derived = versionFor(others, workspace, await live(this.deps.prefix()), [...this.pending, ...existing, ...(kept ? [kept] : [])])
+    const derived = versionFor(others, workspace, await live(this.deps.prefix(workspace)), [...this.pending, ...existing, ...(kept ? [kept] : [])])
     this.versions = derived.names
     this.checked = { ...this.checked, [workspace.id]: [sandbox] }
     await live(this.deps.store.set(KEYS.versions, { ...this.versions }))

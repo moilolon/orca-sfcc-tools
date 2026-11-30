@@ -7,8 +7,8 @@ import { bridgedOrca } from '../../core/bridge'
 import { translator } from '../../core/i18n'
 import { acrossOrca, answered } from '../../core/refusal'
 import type { PieceContext } from '../../core/piece'
-import { checkSetting, DEFAULT_SETTINGS, MAX_PREFIX as SETTINGS_MAX_PREFIX, memorySettings, type SettingsValues } from '../../core/settings'
-import { plainSettings } from '../../core/test-support'
+import { checkSetting, DEFAULT_SETTINGS, MAX_PREFIX as SETTINGS_MAX_PREFIX, memorySettings, type Settings, type SettingsValues } from '../../core/settings'
+import { memoryStorage as coreStorage, plainSettings, storedSettings } from '../../core/test-support'
 import type { SandboxStatus } from './protocol'
 import { STATUS_ITEM, UPLOAD_ITEM } from './status-bar'
 import { coded, FakeB2c, FakeTimers, FIX, fakeWorkspaces, memoryStorage, pieceStore, REMOTE, SANDBOX_HOST, settle, SHOP, type Listed } from './testing'
@@ -86,7 +86,7 @@ function fakeOrca() {
  * gives each folder's dw.json (its sandbox host): b2c then reads the one `configRoot()` names.
  */
 async function start(
-  options: { b2c?: FakeB2c; settings?: Partial<SettingsValues>; locale?: string; listed?: Listed[]; focused?: string; files?: Record<string, string> } = {}
+  options: { b2c?: FakeB2c; settings?: Partial<SettingsValues>; projects?: Settings; locale?: string; listed?: Listed[]; focused?: string; files?: Record<string, string> } = {}
 ) {
   const b2c = options.b2c ?? new FakeB2c()
   const storage = memoryStorage()
@@ -94,7 +94,7 @@ async function start(
   host.state.focused = options.focused ?? null
   if (options.files) b2c.files = { configRoot: () => host.workspaces.configRoot(), hosts: options.files }
   const fake = fakeOrca()
-  const settings = plainSettings(options.settings)
+  const settings = options.projects ?? plainSettings(options.settings)
   const timers = new FakeTimers()
   const ctx: PieceContext = {
     // The `orca` core gives every piece: its handlers cross the bridge.
@@ -529,5 +529,25 @@ test('review round 5: a pick answers within its own bound with the state as it i
   b2c.release(b2c.held.map((held) => held.args.join(' ')).lastIndexOf('code list'), 'b2c_failed')
   await settle()
   assert.deepEqual((await fake.request('sandbox.status')).problem, { action: 'pick', code: 'b2c_failed' })
+  sandbox.dispose()
+})
+
+test('a project switch: a code version is named with the prefix of the picked workspace’s project, not of the one worked on', async () => {
+  // The shop, worked on, names its versions `shop_`; the fix, of another project, `fix_`.
+  const projects = storedSettings(coreStorage({ 'core.settings': { 'project:shop': { codeVersionPrefix: 'shop_' }, 'project:fix': { codeVersionPrefix: 'fix_' } } }), (target) =>
+    target.workspaceId === FIX.id ? 'project:fix' : 'project:shop'
+  )
+  const { fake, host, sandbox } = await start({ projects })
+  host.state.focused = SHOP.id
+  const picked = await fake.request('sandbox.pick', { workspaceId: FIX.id })
+  assert.equal(picked.upload.codeVersion, 'fix_checkout-fix')
+  sandbox.dispose()
+})
+
+test('review fault 1: a workspace whose project cannot be told gets no code version, never one with a guessed prefix', async () => {
+  const projects = storedSettings(coreStorage(), (target) => (target.workspaceId === FIX.id ? undefined : 'project:shop'))
+  const { b2c, fake, sandbox } = await start({ projects })
+  await assert.rejects(fake.request('sandbox.pick', { workspaceId: FIX.id }), (error: unknown) => (error as { code?: string }).code === 'settings_unavailable')
+  assert.ok(!b2c.commands().some((command) => command === 'code deploy'), 'nothing deployed')
   sandbox.dispose()
 })

@@ -22,16 +22,14 @@
 import { spawn as nodeSpawn } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import { posix, win32 } from 'node:path'
+import { REF_PATTERN, validRef } from '../../../core/git-ref'
 import { GitError, type GitFailure, type RefReader } from './checkout'
 
-export const REF_PATTERN = /^[A-Za-z0-9/._-]{1,200}$/
 export const MAX_OUTPUT_BYTES = 32 * 1024 * 1024
 const DEFAULT_TIMEOUT_MS = 20_000
 
-/** Whether a ref may be handed to git: see `REF_PATTERN`, and no leading `-`, no `..`, no `@{`. */
-export function validRef(ref: string): boolean {
-  return REF_PATTERN.test(ref) && !ref.startsWith('-') && !ref.includes('..') && !ref.includes('@{') && !ref.startsWith('/') && !ref.endsWith('/')
-}
+// The ref rule is core's, the one the setup view refuses a metadata ref by: never a copy.
+export { REF_PATTERN, validRef }
 
 /** Whether a path may be handed to git: relative, inside the repository, no leading `-`, no `..`. `''` is the whole tree. */
 export function validGitPath(path: string): boolean {

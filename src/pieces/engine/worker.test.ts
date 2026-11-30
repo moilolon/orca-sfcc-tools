@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { translator } from '../../core/i18n'
 import type { PieceContext } from '../../core/piece'
-import type { CoreSettings, ProjectValues } from '../../core/settings'
+import type { CoreSettings, ProjectValues, ScopeTarget } from '../../core/settings'
 import { createStore } from '../../core/store'
 import { createWorkspaces } from '../../core/workspaces'
 import type { B2c } from '../../core/b2c'
@@ -49,7 +49,8 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 30; i++) await new Promise((resolve) => setImmediate(resolve))
 }
 
-async function mount(host: MockHost, roots: Record<string, CheckoutFiles>, extra: Partial<EngineDeps> = {}) {
+/** `scope`: where each target's settings are kept (a project switch); by default, all in the test's project. */
+async function mount(host: MockHost, roots: Record<string, CheckoutFiles>, extra: Partial<EngineDeps> = {}, scope?: (target: ScopeTarget) => string | null) {
   const timers: Timer[] = []
   const watched: { root: string; onChange: (path: string) => void; onError: () => void; disposed: boolean }[] = []
   const piece = createEnginePiece({
@@ -77,7 +78,7 @@ async function mount(host: MockHost, roots: Record<string, CheckoutFiles>, extra
     {
       default: async (orca: OrcaWorkerApi) => {
         api = orca
-        const settings = storedSettings(orca.storage)
+        const settings = scope ? storedSettings(orca.storage, scope) : storedSettings(orca.storage)
         settingsOf = settings
         const workspaces = createWorkspaces(orca.host, createStore(orca.storage, 'core'))
         const ctx: PieceContext = { orca: bridgedOrca(orca), b2c: { mask: async (text: string) => text } as unknown as B2c, settings, store: createStore(orca.storage, 'engine'), workspaces, t: translator(() => 'en'), log: (message) => orca.log(message) }
@@ -683,6 +684,72 @@ test('the metadata ref switched off empties the storefronts the ref gave; on aga
   await settle()
   const off = await ready()
   assert.deepEqual([off.index?.pathSource, off.index?.storefronts.length], ['none', 0])
+  await settings().set('readMetadataRef', true)
+  await settle()
+  assert.deepEqual((await ready()).index?.storefronts.map((s) => s.id), ['Shop'])
+  await dispose()
+})
+
+test('review fault 4: moving to a project with another ref leaves the outgoing index as it is; each index keeps its own project’s ref', async () => {
+  const commit = 'a'.repeat(40)
+  const other = 'b'.repeat(40)
+  const ref = new FakeRef(
+    { 'origin/main': commit, 'origin/other': other },
+    {
+      [commit]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_base</custom-cartridges></site>' },
+      [other]: { 'sites/x/sites/Fix/site.xml': '<site site-id="Fix"><custom-cartridges>app_garden_core:app_garden_base</custom-cartridges></site>' }
+    }
+  )
+  const shopFiles = fixtureFiles()
+  shopFiles.delete('sites')
+  const fixFiles = fixtureFiles()
+  fixFiles.delete('sites')
+  // The shop's project reads `origin/main`, the fix's `origin/other`.
+  const projectOf: Record<string, string> = { 'w-shop': 'project:shop', 'w-fix': 'project:fix' }
+  let worked = 'w-shop'
+  const scope = (target: ScopeTarget) => projectOf[target.workspaceId ?? worked] ?? null
+  const host = hostFor('w-shop', {}, { 'core.settings': { 'project:shop': { metadataRef: 'origin/main' }, 'project:fix': { metadataRef: 'origin/other' } } as never })
+  const { ready, settings, dispose } = await mount(host, { 'C:/work/shop': shopFiles, 'C:/work/fix': fixFiles }, { git: () => ref }, scope)
+  assert.deepEqual((await ready()).index?.storefronts.map((s) => s.id), ['Shop'])
+  await settings().refresh()
+  // The plugin moves to the fix's project: its values are told before the engine changes its target.
+  const before = ref.calls.length
+  worked = 'w-fix'
+  host.respond('workspace.readContext', { workspaceId: 'w-fix', branch: 'fix', displayName: 'w-fix', terminals: [] })
+  await settings().refresh()
+  await settle()
+  assert.deepEqual(ref.calls.slice(before), [], 'the outgoing index was not built again with the fix’s ref')
+  const fix = await ready()
+  assert.deepEqual([fix.workspaceId, fix.index?.storefronts.map((s) => s.id)], ['w-fix', ['Fix']], 'the fix’s index, with its own ref')
+  // Back to the shop: its kept index, with its own ref, configured with nothing new.
+  worked = 'w-shop'
+  host.respond('workspace.readContext', { workspaceId: 'w-shop', branch: 'main', displayName: 'w-shop', terminals: [] })
+  await settings().refresh()
+  const back = await ready()
+  assert.deepEqual([back.workspaceId, back.index?.storefronts.map((s) => s.id)], ['w-shop', ['Shop']])
+  assert.ok(!ref.calls.slice(before).some((call) => call.includes('origin/other') && call.startsWith('commit') && ref.calls.indexOf(call) < before), 'nothing of the fix’s ref asked for the shop')
+  await dispose()
+})
+
+test('a project switch: the engine reads the ref of the project it indexes, switched off in one and on in the other', async () => {
+  const commit = 'a'.repeat(40)
+  const ref = new FakeRef({ 'origin/data/metadata': commit }, { [commit]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_base</custom-cartridges></site>' } })
+  const files = () => {
+    const checkout = fixtureFiles()
+    checkout.delete('sites')
+    return checkout
+  }
+  const projectOf: Record<string, string> = { 'w-shop': 'project:shop', 'w-fix': 'project:fix' }
+  let worked = 'w-shop'
+  const host = hostFor('w-shop', {}, { 'core.settings': { 'project:fix': { readMetadataRef: false } } as never })
+  const { ready, settings, dispose } = await mount(host, { 'C:/work/shop': files(), 'C:/work/fix': files() }, { git: () => ref }, (target) => projectOf[target.workspaceId ?? worked] ?? null)
+  assert.deepEqual((await ready()).index?.storefronts.map((s) => s.id), ['Shop'], 'the shop reads the ref')
+  worked = 'w-fix'
+  host.respond('workspace.readContext', { workspaceId: 'w-fix', branch: 'fix', displayName: 'w-fix', terminals: [] })
+  await settings().refresh()
+  const fix = await ready()
+  assert.deepEqual([fix.workspaceId, fix.index?.pathSource, fix.index?.storefronts.length], ['w-fix', 'none', 0], 'the fix has it switched off')
+  // The fix switches it on: only the fix's index is configured again.
   await settings().set('readMetadataRef', true)
   await settle()
   assert.deepEqual((await ready()).index?.storefronts.map((s) => s.id), ['Shop'])

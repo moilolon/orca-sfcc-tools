@@ -60,8 +60,9 @@ test('core.status: b2c found, the state of dw.json and of each role, every piece
       // The file lists no other sandbox: its plain keys are the sandbox; the file has its token.
       sandbox: { names: [], chosen: null, file: status.sandbox?.file ?? null, plain: null },
       // The plugin's own settings: the defaults, kept for the folder of its dw.json (no project).
-      settings: { values: DEFAULT_VALUES, kept: true, b2cPath: '' }
+      settings: { values: DEFAULT_VALUES, kept: true, token: status.settings?.token, b2cPathSet: false }
     })
+    assert.match(status.settings?.token ?? '', /^[0-9a-f]{64}$/, 'an opaque token of the scope, never the scope')
     assert.match(status.sandbox?.file ?? '', /^[0-9a-f]{64}$/)
     // The status asks b2c for its version, once. A piece may have asked for something of its
     // own when it started: that is its business, and its own tests'.
@@ -470,6 +471,12 @@ test('review round 4: a refusal any piece throws crosses Orca to its caller with
 // ---------------------------------------------------------------------------------------------
 // The plugin's own settings, kept per project
 
+/** A project's setting, set as the view sets it: with the token of the scope `core.status` showed. */
+async function setting(worker: Pick<TestWorker, 'request'>, input: { key: string; value: string | number | boolean | string[] }) {
+  const token = (await worker.request('core.status', {})).settings?.token ?? ''
+  return worker.request('core.setSetting', { ...input, token })
+}
+
 const focusOn = (id: string) => ({ workspaceId: id, branch: '', displayName: id, terminals: [] })
 const refusedWith = (expected: string) => (error: unknown) => {
   assert.equal((error as { code?: string }).code, expected)
@@ -521,7 +528,7 @@ async function until(done: () => boolean): Promise<void> {
 
 test('core.setSetting keeps a value for the project worked on, and the pieces that read it hear it', () =>
   twoProjects(async ({ worker, heard, read }) => {
-    const set = await worker.request('core.setSetting', { key: 'codeVersionPrefix', value: 'shop_' })
+    const set = await setting(worker, { key: 'codeVersionPrefix', value: 'shop_' })
     assert.equal(set.settings?.values.codeVersionPrefix, 'shop_')
     assert.equal(set.settings?.kept, true)
     assert.equal((await read()).codeVersionPrefix, 'shop_', 'a piece reads it through its settings')
@@ -534,15 +541,15 @@ test('core.setSetting keeps a value for the project worked on, and the pieces th
 
 test('two projects keep their own values: moving to the other tells the pieces what differs', () =>
   twoProjects(async ({ worker, host, heard, read }) => {
-    await worker.request('core.setSetting', { key: 'errorsInterval', value: 15 })
-    await worker.request('core.setSetting', { key: 'readMetadataRef', value: false })
+    await setting(worker, { key: 'errorsInterval', value: 15 })
+    await setting(worker, { key: 'readMetadataRef', value: false })
     heard.length = 0
     host.respond('workspace.readContext', focusOn('w-outlet'))
     await worker.emit('workspace.changed', { context: focusOn('w-outlet') })
     await until(() => heard.length >= 2)
     assert.deepEqual(heard.slice().sort(), ['errorsInterval', 'readMetadataRef'])
     assert.deepEqual((await worker.request('core.status', {})).settings?.values, DEFAULT_VALUES, 'the outlet reads its defaults')
-    await worker.request('core.setSetting', { key: 'errorsInterval', value: 60 })
+    await setting(worker, { key: 'errorsInterval', value: 60 })
     host.respond('workspace.readContext', focusOn('w-shop'))
     await worker.emit('workspace.changed', { context: focusOn('w-shop') })
     const shop = await read()
@@ -551,13 +558,15 @@ test('two projects keep their own values: moving to the other tells the pieces w
 
 test('a value a setting does not take is refused across Orca with its own code, and nothing is kept', () =>
   twoProjects(async ({ worker }) => {
-    await assert.rejects(worker.request('core.setSetting', { key: 'metadataRef', value: 'origin/a..b' }), refusedWith('ref_invalid'))
-    await assert.rejects(worker.request('core.setSetting', { key: 'codeVersionPrefix', value: '' }), refusedWith('prefix_invalid'))
-    await assert.rejects(worker.request('core.setSetting', { key: 'stagingSuffix', value: '-stg"' }), refusedWith('suffix_invalid'))
-    await assert.rejects(worker.request('core.setSetting', { key: 'errorsInterval', value: 7 }), refusedWith('interval_invalid'))
-    await assert.rejects(worker.request('core.setSetting', { key: 'errorsFilter', value: ['warn'] }), refusedWith('log_files_invalid'))
-    await assert.rejects(worker.request('core.setSetting', { key: 'configFile', value: 'other.json' }), refusedWith('setting_unknown'))
+    await assert.rejects(setting(worker, { key: 'metadataRef', value: 'origin/a..b' }), refusedWith('ref_invalid'))
+    await assert.rejects(setting(worker, { key: 'codeVersionPrefix', value: '' }), refusedWith('prefix_invalid'))
+    await assert.rejects(setting(worker, { key: 'stagingSuffix', value: '-stg"' }), refusedWith('suffix_invalid'))
+    await assert.rejects(setting(worker, { key: 'errorsInterval', value: 7 }), refusedWith('interval_invalid'))
+    await assert.rejects(setting(worker, { key: 'errorsFilter', value: ['warn'] }), refusedWith('log_files_invalid'))
+    await assert.rejects(setting(worker, { key: 'configFile', value: 'other.json' }), refusedWith('setting_unknown'))
     await assert.rejects(worker.request('core.setSetting', { key: 42 as never, value: 'x' }), refusedWith('invalid_params'))
+    // A project's value with no token.
+    await assert.rejects(worker.request('core.setSetting', { key: 'codeVersionPrefix', value: 'dev_' }), refusedWith('invalid_params'))
     assert.equal(worker.host.data().storage['core.settings'], undefined)
     assert.deepEqual((await worker.request('core.status', {})).settings?.values, DEFAULT_VALUES)
   }))
@@ -566,7 +575,7 @@ test('a workspace with no project keeps its values by its dw.json folder; one wi
   const root = makeWorkspace()
   try {
     const { worker } = await mount(root, (call) => call.child.finish(0, VERSION))
-    await worker.request('core.setSetting', { key: 'developmentSuffix', value: '.dev' })
+    await setting(worker, { key: 'developmentSuffix', value: '.dev' })
     const kept = worker.host.data().storage['core.settings'] as Record<string, unknown>
     assert.deepEqual(Object.values(kept), [{ developmentSuffix: '.dev' }])
     assert.match(Object.keys(kept)[0], /^folder:/)
@@ -577,21 +586,64 @@ test('a workspace with no project keeps its values by its dw.json folder; one wi
   const { worker } = await mount(null, (call) => call.child.finish(0, VERSION))
   const status = await worker.request('core.status', {})
   assert.deepEqual([status.settings?.kept, status.settings?.values], [false, DEFAULT_VALUES])
-  await assert.rejects(worker.request('core.setSetting', { key: 'codeVersionPrefix', value: 'dev_' }), refusedWith('settings_no_project'))
+  await assert.rejects(setting(worker, { key: 'codeVersionPrefix', value: 'dev_' }), refusedWith('settings_no_project'))
   await worker.deactivate()
 })
 
-test('b2c not found: a path set for the machine is used, shown with the home folder as ~', async () => {
+test('b2c not found: a path set for the machine is used; the status says only that one is set, never the path', async () => {
   const spawn = fakeSpawner((call) => call.child.finish(0, VERSION))
   const machine = { ...MACHINE, env: { PATH: '/empty' }, isFile: async (path: string) => path === '/home/someone/tools/b2c' }
   const worker = throughOrca(await mountWorker({ default: createActivate({ ...machine, spawn: spawn.spawn, pieces: [] }), deactivate }, { host: hostFor(null) }))
   const before = await worker.request('core.status', {})
-  assert.deepEqual([before.b2c.found, before.b2c.reason, before.settings?.b2cPath], [false, 'b2c_not_found', ''])
+  assert.deepEqual([before.b2c.found, before.b2c.reason, before.settings?.b2cPathSet], [false, 'b2c_not_found', false])
   const after = await worker.request('core.setSetting', { key: 'b2cPath', value: '~/tools/b2c' })
   assert.deepEqual(after.b2c, { found: true, version: '9.8.7' })
-  assert.equal(after.settings?.b2cPath, '~/tools/b2c', 'never the home folder itself')
+  assert.equal(after.settings?.b2cPathSet, true)
   assert.equal(spawn.calls.at(-1)?.file, '/home/someone/tools/b2c', 'the path set is the b2c run')
   assert.equal(worker.host.data().storage['core.b2cPath'], '/home/someone/tools/b2c')
-  await assert.rejects(worker.request('core.setSetting', { key: 'b2cPath', value: '/tools/b2c\u0007' }), refusedWith('b2c_path_invalid'))
+  // Neither the status nor anything posted, logged or answered holds the path, whole or in part.
+  for (const sent of [JSON.stringify(after), JSON.stringify(await worker.request('core.status', {})), JSON.stringify(worker.posts), worker.logs.join('\n')]) {
+    assert.ok(!sent.includes('tools/b2c') && !sent.includes('someone'), sent.slice(0, 200))
+  }
+  // A refusal says why by its code, never with the value.
+  const typed = '/tools/b2c-secret-folder\u0007'
+  try {
+    await worker.request('core.setSetting', { key: 'b2cPath', value: typed })
+    assert.fail('refused')
+  } catch (error) {
+    assert.equal((error as { code?: string }).code, 'b2c_path_invalid')
+    assert.ok(!JSON.stringify({ ...(error as object), message: (error as Error).message }).includes('secret-folder'))
+  }
+  // Removed: back to `b2c` on PATH, not found here.
+  const removed = await worker.request('core.setSetting', { key: 'b2cPath', value: '' })
+  assert.deepEqual([removed.settings?.b2cPathSet, removed.b2c.found], [false, false])
+  assert.equal(worker.host.data().storage['core.b2cPath'], undefined)
   await worker.deactivate()
 })
+
+test('review fault 3: a value set for the project the view showed is refused once another is worked on, and lands nowhere', () =>
+  twoProjects(async ({ worker, host }) => {
+    const shown = await worker.request('core.status', {})
+    host.respond('workspace.readContext', focusOn('w-outlet'))
+    await worker.emit('workspace.changed', { context: focusOn('w-outlet') })
+    // Enter pressed before the view read the outlet's setup: the shop's token comes with it.
+    await assert.rejects(worker.request('core.setSetting', { key: 'codeVersionPrefix', value: 'shop_', token: shown.settings?.token ?? '' }), refusedWith('settings_scope_changed'))
+    assert.equal(worker.host.data().storage['core.settings'], undefined, 'kept for neither project')
+    const outlet = await worker.request('core.status', {})
+    assert.notEqual(outlet.settings?.token, shown.settings?.token)
+    await worker.request('core.setSetting', { key: 'codeVersionPrefix', value: 'outlet_', token: outlet.settings?.token ?? '' })
+    assert.deepEqual(worker.host.data().storage['core.settings'], { 'project:p-outlet': { codeVersionPrefix: 'outlet_' } })
+  }))
+
+test('review fault 1: a list cut short keeps the project’s values: no defaults, no change told, no write under another key', () =>
+  twoProjects(async ({ worker, host, heard, read }) => {
+    await setting(worker, { key: 'codeVersionPrefix', value: 'shop_' })
+    assert.equal((await read()).codeVersionPrefix, 'shop_')
+    heard.length = 0
+    // Orca's list comes back cut short, without the shop: it says nothing of its project.
+    host.respond('workspace.list', { workspaces: [], truncated: true })
+    assert.equal((await read()).codeVersionPrefix, 'shop_', 'the last project told, not the defaults')
+    await assert.rejects(worker.request('core.setSetting', { key: 'codeVersionPrefix', value: 'typed_', token: 'any' }), refusedWith('settings_unavailable'))
+    assert.deepEqual(heard, [], 'no change was told')
+    assert.deepEqual(worker.host.data().storage['core.settings'], { 'project:p-shop': { codeVersionPrefix: 'shop_' } }, 'nothing kept under another key')
+  }))

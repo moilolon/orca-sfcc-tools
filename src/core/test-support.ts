@@ -8,7 +8,7 @@ import type { JsonValue } from 'orca'
 import { mockHost, type MockHost, type MockHostOptions, type TestWorker } from 'orca/testing'
 import type { ChildLike, SpawnOptions, Spawner } from './b2c'
 import { acrossOrca, answered } from './refusal'
-import { createSettings, memorySettings, PROJECTS_KEY, type CoreSettings, type ProjectValues, type Settings, type SettingsValues } from './settings'
+import { createSettings, memorySettings, PROJECTS_KEY, type CoreSettings, type ProjectValues, type ScopeTarget, type Settings, type SettingsValues } from './settings'
 import { createStore, type StorageSource } from './store'
 
 /**
@@ -83,9 +83,19 @@ export function seededSettings(values: Partial<ProjectValues> = {}): Record<stri
   return { [`core.${PROJECTS_KEY}`]: { [TEST_SCOPE]: values as Record<string, JsonValue> } }
 }
 
-/** The settings as core builds them, over a worker's own storage, for the test's project. */
-export function storedSettings(storage: StorageSource): CoreSettings {
-  return createSettings({ store: createStore(storage, 'core'), scope: async () => TEST_SCOPE })
+/**
+ * The settings as core builds them, over a worker's own storage: every target's in the test's
+ * project, or in the scope `scope` gives for it (a project switch: one scope per workspace or folder).
+ */
+export function storedSettings(storage: StorageSource, scope: string | ((target: ScopeTarget) => string | null | undefined) = TEST_SCOPE): CoreSettings {
+  // `undefined`: the project cannot be told (a failed list).
+  return createSettings({
+    store: createStore(storage, 'core'),
+    scope: async (target = {}) => {
+      const found = typeof scope === 'function' ? scope(target) : scope
+      return found === undefined ? null : { scope: found, sure: true }
+    }
+  })
 }
 
 /** A fake stdin that keeps what it was given. */
@@ -177,5 +187,16 @@ export function orcaHost(options: MockHostOptions = {}): MockHost {
 export function assertNoSecrets(text: string, where: string): void {
   for (const value of SECRET_VALUES) {
     if (text.includes(value)) throw new Error(`${where} holds a value read from dw.json`)
+  }
+}
+
+/** A plugin's storage in memory, holding `initial` (`core.settings`, …), as `StorageSource` reads it. */
+export function memoryStorage(initial: Record<string, JsonValue> = {}): StorageSource {
+  const data = new Map<string, JsonValue>(Object.entries(initial))
+  return {
+    get: async (key) => (data.has(key) ? (data.get(key) as JsonValue) : null),
+    set: async (key, value) => void data.set(key, value),
+    delete: async (key) => void data.delete(key),
+    keys: async () => [...data.keys()]
   }
 }
