@@ -57,13 +57,26 @@ Changing it needs the owner's yes.
     - `src/protocol.ts`: the panel–worker contract (`core.status`, whose `sandbox` gives the
       names the file lists under `configs`, the one chosen and `file`, the token of that file (a
       salted hash of its folder, never the path); `core.chooseSandbox { name | null, file }` sets
-      it; refused with nothing chosen for a name the file does not list or when `file` is not the
-      token of the file the choice would apply to now, and then answered, never thrown, with the
-      setup as it is and `refused: 'sandbox_not_found' | 'sandbox_file_changed'` (Orca passes a
-      thrown code to a panel only when it is one of the host's own, any other arriving as
-      `action_failed`), which the view draws; the worker posts `core.changed` (`workspace`) when a focus change moves the
-      workspace the plugin works on, so the names shown are always that file's), importing each piece's
-      `protocol.ts`. Request names start with the piece id.
+      it, refused with nothing chosen (`sandbox_not_found` for a name the file does not list,
+      `sandbox_file_changed` when `file` is not the token of the file the choice would apply to
+      now), after which the view reads the setup again; the worker posts `core.changed`
+      (`workspace`) when a focus change moves the workspace the plugin works on, so the names shown
+      are always that file's), importing each piece's `protocol.ts`. Request names start with the
+      piece id. **A refusal crosses as a value:** Orca passes a code thrown through
+      `orca.panels.handle` to the caller only when it is one of the host's error codes
+      (`HostErrorCode`; `.orca/types/orca-worker/index.d.ts`), any other arriving as
+      `action_failed`. So `src/core/refusal.ts` (no imports: the panel, the worker and the editor's
+      frame load it) has a handler answer an error with a code of the plugin's own (lower case, not
+      the host's) as `{ $refusal: { code, detail?, argument?, exitCode? } }`, never its message, and
+      `answered()` throws it again on the caller's side as a `RefusedError` with that code, the
+      error every caller already catches; a host error, or an error with no such code (`ENOENT`),
+      is thrown as before. The worker side is `bridgedOrca()` of `src/core/bridge.ts`, which core
+      builds once: it is the only `orca` a piece is given (`PieceContext.orca`) and the one core's
+      own handlers use, so no handler is left out. Every `plugin.request` of a panel or a frame is
+      written `answered(plugin.request(…))` (a test walks the sources). The tests stand in for
+      Orca's bridge as Orca does: `throughOrca()` and `orcaHost()` of `src/core/test-support.ts` turn
+      a thrown code that is not the host's into `action_failed`, so a test that expects a refusal's
+      code passes only through the bridge.
     - `src/worker/worker.ts` builds core and starts every piece of `src/worker/pieces.ts`; its
       `deactivate()` awaits every piece's `dispose()` (which may be async) side by side, each
       within `DISPOSE_BOUND_MS`, then core's own handlers, logging only piece ids and codes;
