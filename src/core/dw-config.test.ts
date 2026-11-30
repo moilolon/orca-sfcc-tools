@@ -392,3 +392,31 @@ test('client-auth-method: any value b2c does not know leaves the role incomplete
   // A role with no host stays absent whatever the key holds.
   assert.equal(mapRole({ ...INVENTED_DW, 'client-auth-method-prd': 'post' }, 'production', SUFFIXES).state, 'absent')
 })
+
+test('client-auth-method: b2c’s other spelling clientAuthMethod is read too, by the same rule, and two spellings that differ are refused', async () => {
+  for (const method of ['basic', 'basic-unencoded', 'body']) {
+    // The other spelling alone: the plain keys, a suffixed role, an entry of configs.
+    assert.equal(mapRole({ ...INVENTED_DW, clientAuthMethod: method }, 'sandbox', SUFFIXES).clientAuthMethod, method)
+    assert.equal(mapRole({ ...INVENTED_DW, 'clientAuthMethod-dev': method }, 'development', SUFFIXES).clientAuthMethod, method)
+    assert.equal(mapRole({ ...INVENTED_DW, clientAuthMethod: method }, 'development', SUFFIXES).clientAuthMethod, undefined, 'no fallback')
+    const dw = { ...INVENTED_DW, configs: [INVENTED_CONFIGS[0], { ...INVENTED_CONFIGS[1], clientAuthMethod: method }] }
+    await withConfigs(async (root) => {
+      const beta = await loadConfig({ root, configFile: '', suffixes: SUFFIXES, sandbox: chose('beta') })
+      assert.equal(beta.roles.sandbox.clientAuthMethod, method)
+    }, dw)
+    // Both spellings, alike: that method.
+    assert.equal(mapRole({ ...INVENTED_DW, 'client-auth-method': method, clientAuthMethod: method }, 'sandbox', SUFFIXES).clientAuthMethod, method)
+  }
+  // Both spellings that differ: refused, whichever b2c would keep (the first in the file).
+  for (const [kebab, camel] of [['body', 'basic'], ['basic', 'body'], ['basic-unencoded', 'basic']]) {
+    for (const dw of [{ ...INVENTED_DW, 'client-auth-method': kebab, clientAuthMethod: camel }, { ...INVENTED_DW, clientAuthMethod: camel, 'client-auth-method': kebab }]) {
+      const role = mapRole(dw, 'sandbox', SUFFIXES)
+      assert.deepEqual([role.state, role.reason, role.clientAuthMethod], ['incomplete', 'auth_method_invalid', undefined], JSON.stringify([kebab, camel]))
+    }
+  }
+  // The other spelling with a value b2c does not know: refused as for the first.
+  assert.equal(mapRole({ ...INVENTED_DW, clientAuthMethod: 'Body' }, 'sandbox', SUFFIXES).reason, 'auth_method_invalid')
+  assert.equal(mapRole({ ...INVENTED_DW, 'client-auth-method': 'body', clientAuthMethod: 'post' }, 'sandbox', SUFFIXES).reason, 'auth_method_invalid')
+  // A blank other spelling is none, as for every key.
+  assert.equal(mapRole({ ...INVENTED_DW, 'client-auth-method': 'body', clientAuthMethod: '' }, 'sandbox', SUFFIXES).clientAuthMethod, 'body')
+})

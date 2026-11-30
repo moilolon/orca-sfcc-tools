@@ -34,6 +34,12 @@ export type B2cEnvironment = Partial<Record<(typeof DW_KEYS)[keyof typeof DW_KEY
  * nor refused in an argument, and it is never shown, logged or put in an error either.
  */
 export const AUTH_METHOD_KEY = 'client-auth-method'
+/**
+ * The other spelling b2c's schema accepts for it. b2c keeps whichever of the two comes first in
+ * the file (`normalizeConfigKeys`); the plugin reads both, each with the same rule, and refuses a
+ * role whose two spellings disagree rather than choosing.
+ */
+export const AUTH_METHOD_ALIAS = 'clientAuthMethod'
 export const AUTH_METHOD_VARIABLE = 'SFCC_CLIENT_AUTH_METHOD'
 export const CLIENT_AUTH_METHODS = ['basic', 'basic-unencoded', 'body'] as const
 export type ClientAuthMethod = (typeof CLIENT_AUTH_METHODS)[number]
@@ -134,7 +140,7 @@ export function mapRole(config: unknown, role: Role, suffixes: Suffixes): RoleCo
   }
   if (!vars.SFCC_SERVER) return { state: 'absent', vars }
   if (Object.values(vars).some((value) => CONTROL_CHARACTER.test(value))) return { state: 'incomplete', reason: 'value_invalid', vars }
-  const method = authMethodOf(source[`${AUTH_METHOD_KEY}${suffix}`])
+  const method = authMethodIn(source, suffix)
   if (method === 'invalid') return { state: 'incomplete', reason: 'auth_method_invalid', vars }
   if (!hasCredentials(role, vars)) return { state: 'incomplete', reason: 'credentials_missing', vars }
   return method ? { state: 'ready', vars, clientAuthMethod: method } : { state: 'ready', vars }
@@ -148,6 +154,15 @@ export function mapRole(config: unknown, role: Role, suffixes: Suffixes): RoleCo
 function authMethodOf(value: unknown): ClientAuthMethod | null | 'invalid' {
   if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) return null
   return (CLIENT_AUTH_METHODS as readonly unknown[]).includes(value) ? (value as ClientAuthMethod) : 'invalid'
+}
+
+/** The method a role's keys name under either spelling: `invalid` when one is, or the two differ. */
+function authMethodIn(source: Record<string, unknown>, suffix: string): ClientAuthMethod | null | 'invalid' {
+  const kebab = authMethodOf(source[`${AUTH_METHOD_KEY}${suffix}`])
+  const camel = authMethodOf(source[`${AUTH_METHOD_ALIAS}${suffix}`])
+  if (kebab === 'invalid' || camel === 'invalid') return 'invalid'
+  if (kebab && camel && kebab !== camel) return 'invalid'
+  return kebab ?? camel
 }
 
 export type FileSystem = { readText(path: string): Promise<string | null> }
