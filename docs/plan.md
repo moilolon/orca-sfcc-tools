@@ -117,44 +117,35 @@ Request names are prefixed with the piece id (`sandbox.status`, `errors.list`, �
 
 ## 4. How a phase is proven and merged
 
+The roles, what a phase is and what waits for the owner are in `.claude/rules/orchestration.md`.
+In this repo:
+
 Each phase, or each numbered part of phases 6 and 7, is one pull request.
 
-**Done** means all of:
+**Done** means, besides the independent review the rule asks for, all of:
 
 1. `npm run typecheck`, `orca plugin test .`, `orca plugin check .` and `orca plugin validate .`
    pass, with their output in the pull request.
 2. A capture from `orca plugin shot`, looked at by whoever took it.
 3. From phase 2 on, a real run: against the sandbox where the phase talks to an instance,
    against a real checkout (read-only) where it only analyses code.
-4. An independent reviewer with a clean context, given the diff and the acceptance criteria but
-   not the implementer's conclusions, approved it.
 
 There is no hosted CI for these checks: they need Orca, which the hosted runners do not have.
 The evidence is the output recorded in the pull request, re-run by the reviewer.
-
-**Roles.** One worker per task, each in its own child worktree, at most four at a time.
-*Spike*: answers one open question with a minimal proof. *Implementer*: a phase or a part of
-one, with its tests. *Reviewer*: finds faults and checks the diff against section 1. *Fixer*:
-corrects what the reviewer or a failing check found. A worker that finds a problem outside its
-task reports it and does not fix it; the coordinator opens a new task or asks.
 
 **Live checks run one at a time.** Unit tests, `check`, `validate` and scenario captures run in
 any worktree with no approval. Loading the plugin into Orca (needed for status bar, editor and
 real-instance checks) needs the owner's approval and is done for one branch at a time, after the
 review, by the coordinator's verifier task.
 
-**What waits for the owner.**
+**What waits for the owner here**, beyond the common rule.
 
 - Approving the plugin in Orca: the access list is shown and nothing is approved on the
   owner's behalf. The access list is fixed in phase 0 (`storage:own`, `settings:own`,
   `workspace:read`, `workspace:write`, `notifications:show`); a phase that needs more stops.
-- Any change to this file, any GitHub Actions workflow, creating the bot and its automation,
-  and any repository setting.
+- Creating the bot and its automation.
 - Activating a code version on the sandbox over the one in use.
-- Publishing, tagging, or anything outside this repository.
-- A spike that answers no: its phase stops and the alternative is proposed.
-
-Everything else is merged by squash once the reviewer approved and every check passes.
+- Publishing the plugin in the catalog.
 
 **On real instances.** Tests on the sandbox use a code version of their own. Development,
 staging and production are read for logs only: nothing is uploaded, activated or debugged
@@ -187,6 +178,42 @@ None is open.
 | S3 | Can the open document be matched to its file? | Partly. The editor frame gets the text and the focused workspace, never a path. A hash of the text matched against the workspace's files finds a saved, unique file (3,000 files: 2.5 s cold, 0.6 s warm); identical copies are ambiguous; unsaved edits match nothing. `editor.save.before` gives the saved file's path relative to its workspace. | The editor identifies its file by hash, then by the last save's path, then by the path the plugin recorded when it opened the file itself. Identical copies: a picker, remembered per workspace. Not identified: the features that need only the text stay, the ones that cross files are off. |
 | S4 | Do `.js`, `.xml` and `.properties` open directly in a plugin editor? | `.isml`, `.xml` and `.properties` yes; `.js` no: Orca keeps it for its own editor whatever the manifest says. An editor is declared per extension for every project, with no condition on the project, and Orca tells a plugin nothing when a file is opened. All four open in the plugin's editor through `orca plugin open --editor`. | The owner's choice: `.isml` opens in the plugin's editor by default; `.js`, `.xml` and `.properties` are an alternative view (`.xml` and `.properties` are common outside SFCC). Every file the plugin itself opens (a problem, an error's or the debugger's frame, go to definition) opens in its editor, `.js` included, and a command with a shortcut opens the current file there. |
 | S9 | Is an editing surface written here good enough inside an editor frame? | Yes for typing and scrolling: inside Orca's frame, on a 3,000-line file, a key is painted in 12.3 ms median and 30.4 ms at worst, and scrolling drops no frame but on a fling. Real keys type `ñ`, `á` and `日`; an unsaved tab merges a change on disk. Undo of 100 edits, a 1,000-line selection, a 1 MB paste and dead-key accents passed in a browser but were not measured inside Orca. | The surface is written here, no library. What was not measured inside Orca is checked in phase 7's live run, with the owner typing. |
+
+### Points raised on the brief
+
+Where the plan departs from the brief or needs a decision. Each states what the plan does
+unless told otherwise.
+
+1. **Upload on save.** The save hook misses autosaves and every write that does not come from
+   an editor tab, agents included, and has 2 s. The plan uploads with `b2c code watch` on the
+   uploading workspace, which sees every change, and uses no hook for upload.
+2. **Phases 6 and 7 are several pull requests each.** One pull request per phase would be too
+   large for an independent review to mean anything.
+3. **Two highlighters.** The grammar of phase 1 colours Orca's own editor; the plugin's editor
+   cannot use it and is coloured by the engine's lexers. Both are written here.
+4. **Parser and editor written here.** Rule 1 is followed for both. The parser is feasible at a
+   cost. The editing surface is gated by S9; if it fails, the alternative needs a decision.
+5. **Descriptions in the committed index.** Decided after S5: none are committed; they are read
+   at run time through `b2c docs read`.
+6. **What the bot sees.** A summary in a bot's chat sends its content to a model provider, and
+   production logs can hold personal data, which rule 6 keeps local. The bot reads the shared
+   environments from a ledger of scrubbed signatures and counts, never raw entries; a sandbox's
+   log lines reach it raw, and its prompt keeps hosts, sites, users and ids out of the report.
+   The owner accepted it, production included.
+7. **The real run of phases 6 and 7** is on a real checkout, read-only, not on the sandbox,
+   except for breakpoints in 7.3.
+8. **Deleting the version of a removed workspace** is deferred while that version is active.
+9. **One approval per phase.** Each phase adds commands, and Orca asks again for each change.
+10. **One project at a time.** Settings belong to the plugin, so the key suffixes are
+    plugin-wide and the plugin tracks one uploading workspace.
+11. **No hosted checks.** "Every check passes" means the four local checks, recorded in the
+    pull request and re-run by the reviewer.
+12. **The plugin reads `dw.json`.** The brief had the plugin read no configuration and pass
+    `b2c` an instance name. A `dw.json` that keeps each environment under its own suffixed keys
+    is not something `b2c` resolves by itself, so the plugin reads it, within the limits of
+    rule 2. `README.md` and `CLAUDE.md` say the opposite today and are corrected in phase 0.
+    The alternative that keeps the plugin away from credentials is one configuration per
+    environment in `b2c`'s own format, written once by the owner.
 
 ## 6. Phases
 
@@ -400,7 +427,7 @@ allowed on the instance. Panel updates are rate-limited, so state changes are co
 
 ### Phase 6. Analysis engine
 
-One phase, five pull requests, because no reviewer can judge it as one.
+**Scope.** One phase, five pull requests, because no reviewer can judge it as one.
 
 | Part | Delivers | Depends on |
 | --- | --- | --- |
@@ -458,7 +485,7 @@ change shape: the generator fails loudly when it does.
 
 ### Phase 7. Editor
 
-Three pull requests.
+**Scope.** Three pull requests.
 
 | Part | Delivers | Depends on |
 | --- | --- | --- |
@@ -575,39 +602,3 @@ approves, live check, merge, report.
 
 At the end of each phase the owner gets: what went in, the proof (check output and capture),
 what was not verified, the problems found and what comes next.
-
-## 8. Points raised on the brief
-
-Where the plan departs from the brief or needs a decision. Each states what the plan does
-unless told otherwise.
-
-1. **Upload on save.** The save hook misses autosaves and every write that does not come from
-   an editor tab, agents included, and has 2 s. The plan uploads with `b2c code watch` on the
-   uploading workspace, which sees every change, and uses no hook for upload.
-2. **Phases 6 and 7 are several pull requests each.** One pull request per phase would be too
-   large for an independent review to mean anything.
-3. **Two highlighters.** The grammar of phase 1 colours Orca's own editor; the plugin's editor
-   cannot use it and is coloured by the engine's lexers. Both are written here.
-4. **Parser and editor written here.** Rule 1 is followed for both. The parser is feasible at a
-   cost. The editing surface is gated by S9; if it fails, the alternative needs a decision.
-5. **Descriptions in the committed index.** Decided after S5: none are committed; they are read
-   at run time through `b2c docs read`.
-6. **What the bot sees.** A summary in a bot's chat sends its content to a model provider, and
-   production logs can hold personal data, which rule 6 keeps local. The bot reads the shared
-   environments from a ledger of scrubbed signatures and counts, never raw entries; a sandbox's
-   log lines reach it raw, and its prompt keeps hosts, sites, users and ids out of the report.
-   The owner accepted it, production included.
-7. **The real run of phases 6 and 7** is on a real checkout, read-only, not on the sandbox,
-   except for breakpoints in 7.3.
-8. **Deleting the version of a removed workspace** is deferred while that version is active.
-9. **One approval per phase.** Each phase adds commands, and Orca asks again for each change.
-10. **One project at a time.** Settings belong to the plugin, so the key suffixes are
-    plugin-wide and the plugin tracks one uploading workspace.
-11. **No hosted checks.** "Every check passes" means the four local checks, recorded in the
-    pull request and re-run by the reviewer.
-12. **The plugin reads `dw.json`.** The brief had the plugin read no configuration and pass
-    `b2c` an instance name. A `dw.json` that keeps each environment under its own suffixed keys
-    is not something `b2c` resolves by itself, so the plugin reads it, within the limits of
-    rule 2. `README.md` and `CLAUDE.md` say the opposite today and are corrected in phase 0.
-    The alternative that keeps the plugin away from credentials is one configuration per
-    environment in `b2c`'s own format, written once by the owner.
