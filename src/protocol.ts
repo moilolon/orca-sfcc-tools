@@ -47,12 +47,11 @@ declare module 'orca' {
     /**
      * Chooses the sandbox of the workspace's dw.json: a name its `configs` lists, or null for its
      * plain keys. Answers the setup after it. Refused, with nothing chosen, for any other name
-     * (`refused: 'sandbox_not_found'`) and when `file`, the token `core.status` gave with the
-     * names, is not the token of the file the choice would apply to now
-     * (`refused: 'sandbox_file_changed'`): answered with the setup as it is, never thrown, since
-     * Orca passes only its own error codes to a panel.
+     * (`sandbox_not_found`) and when `file`, the token `core.status` gave with the names, is not the
+     * token of the file the choice would apply to now (`sandbox_file_changed`), as every refusal
+     * of the plugin is: carried to the caller by src/core/refusal.ts.
      */
-    'core.chooseSandbox': { input: { name: string | null; file: string }; output: CoreStatus & { refused?: 'sandbox_file_changed' | 'sandbox_not_found' } }
+    'core.chooseSandbox': { input: { name: string | null; file: string }; output: CoreStatus }
   }
   interface PluginPanelEvents {
     /** A setting changed: the panel asks for `core.status` again. */

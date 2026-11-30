@@ -5,6 +5,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { createB2c, B2cError, type B2cDeps } from '../core/b2c'
 import { translator } from '../core/i18n'
 import { PIECE_IDS, type Disposable, type PieceContext, type PieceId, type WorkerPiece } from '../core/piece'
+import { bridgedOrca } from '../core/bridge'
 import { createSandboxChoices } from '../core/sandbox-choice'
 import { createSettings } from '../core/settings'
 import { createStore } from '../core/store'
@@ -38,7 +39,10 @@ function codeOf(error: unknown): string {
 }
 
 export function createActivate(overrides: WorkerOverrides = {}) {
-  return async function activate(orca: OrcaWorkerApi): Promise<void> {
+  return async function activate(host: OrcaWorkerApi): Promise<void> {
+    // The `orca` of core and of every piece: a refusal a handler throws crosses to its caller with
+    // its code (src/core/refusal.ts), where Orca would pass on only a host error code.
+    const orca = bridgedOrca(host)
     disposeBoundMs = overrides.disposeBoundMs ?? DISPOSE_BOUND_MS
     const coreStore = createStore(orca.storage, 'core')
     const settings = createSettings(orca.settings)
@@ -70,16 +74,9 @@ export function createActivate(overrides: WorkerOverrides = {}) {
         const name = input?.name
         const file = input?.file
         if ((name !== null && typeof name !== 'string') || typeof file !== 'string') throw Object.assign(new Error('invalid_params'), { code: 'invalid_params' })
-        try {
-          await b2c.chooseSandbox(name || null, { file })
-        } catch (error) {
-          // Answered, not thrown: Orca turns any code that is not one of its own into
-          // `action_failed` on the way to the panel, which would lose why. The setup as it is now
-          // comes with it, so the view shows the file and the choice it applies to.
-          const code = error instanceof B2cError ? error.code : null
-          if (code === 'sandbox_file_changed' || code === 'sandbox_not_found') return { ...(await status()), refused: code }
-          throw error
-        }
+        // Refused (`sandbox_file_changed`, `sandbox_not_found`) as every refusal is: thrown, and
+        // carried to the panel by the bridge.
+        await b2c.chooseSandbox(name || null, { file })
         return status()
       }),
       settings.onDidChange((key) => orca.panels.post('core.changed', { key })),

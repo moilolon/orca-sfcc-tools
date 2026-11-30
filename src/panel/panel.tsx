@@ -29,6 +29,7 @@ import {
   type PanelContext
 } from 'orca'
 import { CORE_MESSAGES, t, wordError, type CoreMessageKey } from '../core/i18n'
+import { answered } from '../core/refusal'
 import { ROLES, type ConfigState, type Role, type RoleState } from '../core/instances'
 import type { PanelSection, PieceId } from '../core/piece'
 import type { CoreStatus } from '../protocol'
@@ -111,7 +112,7 @@ async function load(): Promise<void> {
   set(loading, true)
   const file = readCustomFile()
   try {
-    set(status, await plugin.request('core.status', { locale: env.locale }, { timeoutMs: 60_000 }))
+    set(status, await answered(plugin.request('core.status', { locale: env.locale }, { timeoutMs: 60_000 })))
     set(problem, null)
   } catch (error) {
     set(problem, codeOf(error))
@@ -127,13 +128,14 @@ async function chooseSandbox(name: string | null): Promise<void> {
   // The file whose names were shown: the worker refuses the choice for any other.
   const file = read(status)?.sandbox?.file ?? ''
   try {
-    // A refusal comes as the setup as it is now, with why: a choice made for another file than
-    // the one now worked on is simply shown again, with that file's names and choice.
-    const { refused, ...current } = await plugin.request('core.chooseSandbox', { name, file }, { timeoutMs: 60_000 })
-    set(status, current)
-    set(problem, refused === 'sandbox_not_found' ? refused : null)
+    set(status, await answered(plugin.request('core.chooseSandbox', { name, file }, { timeoutMs: 60_000 })))
+    set(problem, null)
   } catch (error) {
-    set(problem, codeOf(error))
+    const code = codeOf(error)
+    // Refused: the setup is read again, so the view shows the file now worked on and its choice;
+    // a name no longer listed also says why.
+    if (code === 'sandbox_file_changed' || code === 'sandbox_not_found') await load()
+    if (code !== 'sandbox_file_changed') set(problem, code)
   } finally {
     set(choosing, false)
   }

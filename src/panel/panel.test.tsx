@@ -6,8 +6,9 @@
 // written in this file, and the plugin's own panel only against what `SECTIONS` and the piece
 // ids say, so a phase that delivers a piece from its folder never has to edit this file.
 import { atom, Button, plugin, read, Row, set, Stack, Text, Tree, type OrcaNode } from 'orca'
-import { afterEach, assert, hostError, mockHost, mount, test, type TestPanel } from 'orca/testing'
+import { afterEach, assert, hostError, mount, test, type TestPanel } from 'orca/testing'
 import { PIECE_IDS, type PanelSection } from '../core/piece'
+import { refusedAnswer } from '../core/refusal'
 import type { CoreStatus } from '../protocol'
 import * as panelModule from './panel'
 import { createPanel, ORCA_LIMITS, SLOW_VIEW_MS, treeCost, VIEW_BUDGET } from './panel'
@@ -16,6 +17,7 @@ import { mergeScenarios, opensOwnView, READY_STATUS, viewOf as namedView } from 
 import { SECTIONS } from './sections'
 import { Actions, Group, ListRow, StateBadge } from './ui'
 import { BAR_KEY, SETUP_VIEW, viewBoxKey } from './views'
+import { orcaHost } from '../core/test-support'
 
 let panel: TestPanel | undefined
 afterEach(() => panel?.unmount())
@@ -38,7 +40,7 @@ const MISSING: CoreStatus = {
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 
 function hostAnswering(status: CoreStatus | Error, settings: Record<string, string> = {}) {
-  return mockHost({
+  return orcaHost({
     capabilities: CAPABILITIES,
     settings,
     requests: {
@@ -704,7 +706,7 @@ test('every scenario names the view it draws: a piece’s its own, core’s the 
 async function viewDrawnBy(module: Parameters<typeof mount>[0], scenario: (typeof CHECKS)[string]): Promise<string | null> {
   const { persisted, theme, events, ...hostOptions } = scenario
   void events
-  panel = await mount(module, { host: mockHost({ capabilities: CAPABILITIES, ...hostOptions }), persisted, theme, locale: 'en' })
+  panel = await mount(module, { host: orcaHost({ capabilities: CAPABILITIES, ...hostOptions }), persisted, theme, locale: 'en' })
   const drawn = openView(panel)
   panel.unmount()
   panel = undefined
@@ -994,7 +996,7 @@ function hostChoosing(names: string[], chosen: string | null) {
   // A name the file no longer lists leaves the sandbox incomplete, as the worker says it.
   const missing = chosen !== null && !names.includes(chosen)
   let current: CoreStatus = { ...FOUND, instances: { ...FOUND.instances, sandbox: missing ? 'incomplete' : 'ready' }, sandbox: { names, chosen } }
-  const host = mockHost({
+  const host = orcaHost({
     capabilities: CAPABILITIES,
     requests: {
       'core.status': () => current,
@@ -1065,13 +1067,13 @@ test('review fault 4: a choice the worker refuses as made for another file shows
   let file = 'token-of-shop'
   // The other file's choice, as the worker answers with it.
   let chosen: string | null = null
-  const host = mockHost({
+  const host = orcaHost({
     capabilities: CAPABILITIES,
     requests: {
       'core.status': () => ({ ...FOUND, sandbox: { names: ['alpha', 'beta'], chosen, file } }),
-      // As the worker answers, never thrown: Orca would pass only its own codes to the panel.
+      // A refusal as the bridged worker answers it, which Orca passes to the panel as a value.
       'core.chooseSandbox': (input: { name: string | null; file: string }) => {
-        if (input.file !== file) return { ...FOUND, sandbox: { names: ['alpha', 'beta'], chosen, file }, refused: 'sandbox_file_changed' }
+        if (input.file !== file) return refusedAnswer('sandbox_file_changed') as never
         chosen = input.name
         return { ...FOUND, sandbox: { names: ['alpha', 'beta'], chosen, file } }
       }
@@ -1092,15 +1094,21 @@ test('review fault 4: a choice the worker refuses as made for another file shows
 })
 
 test('review round 3: a name the file no longer lists, refused, says so and shows the setup as it is', async () => {
-  const host = mockHost({
+  let names = ['alpha', 'beta']
+  const host = orcaHost({
     capabilities: CAPABILITIES,
     requests: {
-      'core.status': () => ({ ...FOUND, sandbox: { names: ['alpha', 'beta'], chosen: null, file: 'token' } }),
-      'core.chooseSandbox': () => ({ ...FOUND, sandbox: { names: ['alpha'], chosen: null, file: 'token' }, refused: 'sandbox_not_found' })
+      'core.status': () => ({ ...FOUND, sandbox: { names, chosen: null, file: 'token' } }),
+      'core.chooseSandbox': () => refusedAnswer('sandbox_not_found') as never
     }
   })
   panel = await mount(CORE, { host, locale: 'en' })
+  // beta left the file since its names were shown.
+  names = ['alpha']
   await panel.select({ type: 'Select', label: 'Sandbox to use' }, 'name:beta')
+  // The setup is read again: beta is no longer offered.
+  const offered = (panel.find({ type: 'Select', label: 'Sandbox to use' })?.props.options as { value: string }[] | undefined)?.map((option) => option.value)
+  assert.deepEqual(offered, ['keys', 'name:alpha'])
   assert.ok(panel.find({ text: 'The sandbox chosen is no longer in dw.json.' }), panel.summary().join(' | '))
   assert.equal(panel.find({ type: 'Select', label: 'Sandbox to use' })?.props.value, 'keys')
 })

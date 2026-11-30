@@ -5,7 +5,9 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { JsonValue } from 'orca'
+import { mockHost, type MockHost, type MockHostOptions, type TestWorker } from 'orca/testing'
 import type { ChildLike, SpawnOptions, Spawner } from './b2c'
+import { acrossOrca, answered } from './refusal'
 import { createSettings, type Settings } from './settings'
 
 /**
@@ -115,6 +117,45 @@ export function fakeSpawner(script: (call: SpawnCall) => void = (call) => call.c
     return call.child
   }
   return { spawn, calls }
+}
+
+/**
+ * A test's worker as its caller sees it across Orca: a code a handler throws that is not one of
+ * the host's arrives as `action_failed` (`.orca/types/orca-worker/index.d.ts`), where the test host
+ * passes any code; and a refusal the bridge answered is thrown again with its code, as `answered`
+ * does for a panel. A test that expects a refusal's code passes only through the bridge.
+ */
+export function throughOrca<W extends Pick<TestWorker, 'request'>>(worker: W): W {
+  const request = worker.request.bind(worker) as (...args: unknown[]) => Promise<unknown>
+  ;(worker as { request: unknown }).request = (...args: unknown[]) =>
+    answered(
+      request(...args).catch((error: unknown) => {
+        throw acrossOrca(error)
+      })
+    )
+  return worker
+}
+
+/**
+ * A panel test's host whose stand-ins of the worker's requests behave as Orca's bridge does: a
+ * code one throws that is not the host's arrives as `action_failed`. A refusal is answered as the
+ * bridged worker answers it (`refusedAnswer` of src/core/refusal.ts).
+ */
+export function orcaHost(options: MockHostOptions = {}): MockHost {
+  const requests: Record<string, unknown> = {}
+  for (const [name, answer] of Object.entries(options.requests ?? {})) {
+    requests[name] =
+      typeof answer === 'function'
+        ? async (input: unknown) => {
+            try {
+              return await (answer as (input: unknown) => unknown)(input)
+            } catch (error) {
+              throw acrossOrca(error)
+            }
+          }
+        : answer
+  }
+  return mockHost({ ...options, requests: requests as MockHostOptions['requests'] })
 }
 
 /** Fails when any invented value appears in `text`. */
