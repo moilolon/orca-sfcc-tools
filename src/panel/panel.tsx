@@ -127,13 +127,13 @@ async function chooseSandbox(name: string | null): Promise<void> {
   // The file whose names were shown: the worker refuses the choice for any other.
   const file = read(status)?.sandbox?.file ?? ''
   try {
-    set(status, await plugin.request('core.chooseSandbox', { name, file }, { timeoutMs: 60_000 }))
-    set(problem, null)
+    // A refusal comes as the setup as it is now, with why: a choice made for another file than
+    // the one now worked on is simply shown again, with that file's names and choice.
+    const { refused, ...current } = await plugin.request('core.chooseSandbox', { name, file }, { timeoutMs: 60_000 })
+    set(status, current)
+    set(problem, refused === 'sandbox_not_found' ? refused : null)
   } catch (error) {
-    const code = codeOf(error)
-    // The workspace worked on changed since: the setup is read again, with its own file's names.
-    if (code === 'sandbox_file_changed') void load()
-    else set(problem, code)
+    set(problem, codeOf(error))
   } finally {
     set(choosing, false)
   }

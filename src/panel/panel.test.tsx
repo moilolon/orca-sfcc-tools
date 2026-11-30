@@ -1061,32 +1061,46 @@ test('a name no longer listed, of the longest a file may hold, still fits two li
   assert.equal(panelModule.sandboxNotListedLabel('en', 'gamma'), 'gamma (not listed)')
 })
 
-test('review fault 4: a choice the worker refuses as made for another file reads the setup again, with no error', async () => {
+test('review fault 4: a choice the worker refuses as made for another file shows the setup as it is, with no error', async () => {
   let file = 'token-of-shop'
-  let asked = 0
+  // The other file's choice, as the worker answers with it.
+  let chosen: string | null = null
   const host = mockHost({
     capabilities: CAPABILITIES,
     requests: {
-      'core.status': () => {
-        asked++
-        return { ...FOUND, sandbox: { names: ['alpha', 'beta'], chosen: null, file } }
-      },
+      'core.status': () => ({ ...FOUND, sandbox: { names: ['alpha', 'beta'], chosen, file } }),
+      // As the worker answers, never thrown: Orca would pass only its own codes to the panel.
       'core.chooseSandbox': (input: { name: string | null; file: string }) => {
-        if (input.file !== file) throw Object.assign(new Error('sandbox_file_changed'), { code: 'sandbox_file_changed' })
-        return { ...FOUND, sandbox: { names: ['alpha', 'beta'], chosen: input.name, file } }
+        if (input.file !== file) return { ...FOUND, sandbox: { names: ['alpha', 'beta'], chosen, file }, refused: 'sandbox_file_changed' }
+        chosen = input.name
+        return { ...FOUND, sandbox: { names: ['alpha', 'beta'], chosen, file } }
       }
     }
   })
   panel = await mount(CORE, { host, locale: 'en' })
-  const before = asked
-  // The workspace worked on changed since the names were shown.
+  // The workspace worked on changed since the names were shown; its file has beta chosen.
   file = 'token-of-fix'
+  chosen = 'beta'
   await panel.select({ type: 'Select', label: 'Sandbox to use' }, 'name:alpha')
   const sent = host.calls.filter((call) => call.method === 'plugin.request' && (call.params as { name?: string }).name === 'core.chooseSandbox')
   assert.deepEqual((sent[0].params as { input: unknown }).input, { name: 'alpha', file: 'token-of-shop' })
-  assert.ok(asked > before, 'the setup was read again')
+  assert.equal(panel.find({ type: 'Select', label: 'Sandbox to use' })?.props.value, 'name:beta', 'the choice as it is in the file now worked on')
   assert.ok(!panel.summary().join('\n').includes('Something went wrong'))
   // Now with the fix's token: chosen.
   await panel.select({ type: 'Select', label: 'Sandbox to use' }, 'name:alpha')
   assert.deepEqual((host.calls.filter((call) => call.method === 'plugin.request' && (call.params as { name?: string }).name === 'core.chooseSandbox').at(-1)?.params as { input: unknown }).input, { name: 'alpha', file: 'token-of-fix' })
+})
+
+test('review round 3: a name the file no longer lists, refused, says so and shows the setup as it is', async () => {
+  const host = mockHost({
+    capabilities: CAPABILITIES,
+    requests: {
+      'core.status': () => ({ ...FOUND, sandbox: { names: ['alpha', 'beta'], chosen: null, file: 'token' } }),
+      'core.chooseSandbox': () => ({ ...FOUND, sandbox: { names: ['alpha'], chosen: null, file: 'token' }, refused: 'sandbox_not_found' })
+    }
+  })
+  panel = await mount(CORE, { host, locale: 'en' })
+  await panel.select({ type: 'Select', label: 'Sandbox to use' }, 'name:beta')
+  assert.ok(panel.find({ text: 'The sandbox chosen is no longer in dw.json.' }), panel.summary().join(' | '))
+  assert.equal(panel.find({ type: 'Select', label: 'Sandbox to use' })?.props.value, 'keys')
 })

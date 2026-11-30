@@ -70,7 +70,16 @@ export function createActivate(overrides: WorkerOverrides = {}) {
         const name = input?.name
         const file = input?.file
         if ((name !== null && typeof name !== 'string') || typeof file !== 'string') throw Object.assign(new Error('invalid_params'), { code: 'invalid_params' })
-        await b2c.chooseSandbox(name || null, { file })
+        try {
+          await b2c.chooseSandbox(name || null, { file })
+        } catch (error) {
+          // Answered, not thrown: Orca turns any code that is not one of its own into
+          // `action_failed` on the way to the panel, which would lose why. The setup as it is now
+          // comes with it, so the view shows the file and the choice it applies to.
+          const code = error instanceof B2cError ? error.code : null
+          if (code === 'sandbox_file_changed' || code === 'sandbox_not_found') return { ...(await status()), refused: code }
+          throw error
+        }
         return status()
       }),
       settings.onDidChange((key) => orca.panels.post('core.changed', { key })),

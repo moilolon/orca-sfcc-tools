@@ -40,6 +40,22 @@ async function mount(root: string | null, script: (call: SpawnCall) => void, set
 
 const VERSION = '@salesforce/b2c-cli/9.8.7 linux-x64 node-v24.0.0\n'
 
+/** The host's own error codes: the only ones Orca passes from a request's handler to a panel. */
+const HOST_CODES = new Set(['invalid_request', 'invalid_params', 'unknown_method', 'capability_denied', 'consent_required', 'not_permitted', 'rate_limited', 'unavailable', 'action_failed', 'cancelled', 'timeout', 'conflict', 'too_large'])
+
+/**
+ * A request as a panel receives it in real Orca: a thrown code that is not one of the host's
+ * arrives as `action_failed` (the mock host passes any code through).
+ */
+async function asOrca<T>(request: Promise<T>): Promise<T> {
+  try {
+    return await request
+  } catch (error) {
+    const code = (error as { code?: unknown }).code
+    throw Object.assign(new Error('request failed'), { code: typeof code === 'string' && HOST_CODES.has(code) ? code : 'action_failed' })
+  }
+}
+
 test('core.status: b2c found, the state of dw.json and of each role, every piece', async () => {
   const root = makeWorkspace()
   try {
@@ -346,7 +362,9 @@ test('core.chooseSandbox chooses among the names the file lists, keeps the choic
     assert.deepEqual(Object.values(storage['core.sandboxChoices'] as Record<string, string>), ['beta'])
     assertNoSecrets(JSON.stringify(storage), 'storage')
     const code = (expected: string) => (error: unknown) => (error as { code?: string }).code === expected
-    await assert.rejects(worker.request('core.chooseSandbox', { name: 'gamma', file }), code('sandbox_not_found'))
+    // A name the file does not list: answered with the setup as it is, and why; nothing chosen.
+    const refusedName = await asOrca(worker.request('core.chooseSandbox', { name: 'gamma', file }))
+    assert.deepEqual([refusedName.refused, refusedName.sandbox?.chosen], ['sandbox_not_found', 'beta'])
     await assert.rejects(worker.request('core.chooseSandbox', { name: 42 as never, file }), code('invalid_params'))
     await assert.rejects(worker.request('core.chooseSandbox', { name: null } as never), code('invalid_params'))
     assert.deepEqual((await worker.request('core.chooseSandbox', { name: null, file })).sandbox?.chosen, null)
@@ -385,10 +403,13 @@ test('review fault 4: a choice made for one file never lands in another, and the
     // The focus change is taken in after the event: it is waited for, within a bound.
     for (let i = 0; i < 400 && !told(); i++) await new Promise((resolve) => setTimeout(resolve, 5))
     assert.ok(told(), 'the panel is told to read the setup again')
-    await assert.rejects(worker.request('core.chooseSandbox', { name: 'alpha', file: onShop.sandbox?.file ?? '' }), (error: unknown) => (error as { code?: string }).code === 'sandbox_file_changed')
+    // Refused, and answered with the fix's setup: the view shows the file it now works on.
+    const refused = await asOrca(worker.request('core.chooseSandbox', { name: 'alpha', file: onShop.sandbox?.file ?? '' }))
+    assert.equal(refused.refused, 'sandbox_file_changed')
     assert.equal(worker.host.data().storage['core.sandboxChoices'], undefined, 'nothing was chosen in either file')
-    // The setup read again gives the fix's own token, with which the choice is made there.
+    // That setup gives the fix's own token, with which the choice is made there.
     const onFix = await worker.request('core.status', {})
+    assert.equal(refused.sandbox?.file, onFix.sandbox?.file)
     assert.notEqual(onFix.sandbox?.file, onShop.sandbox?.file)
     assert.equal((await worker.request('core.chooseSandbox', { name: 'alpha', file: onFix.sandbox?.file ?? '' })).sandbox?.chosen, 'alpha')
     host.respond('workspace.readContext', focus('w-shop'))
@@ -397,5 +418,26 @@ test('review fault 4: a choice made for one file never lands in another, and the
   } finally {
     rmSync(shop, { recursive: true, force: true })
     rmSync(fix, { recursive: true, force: true })
+  }
+})
+
+test('review round 3: a refused choice reaches the panel as Orca passes it, with why and the setup as it is', async () => {
+  const root = makeWorkspace(JSON.stringify(INVENTED_DW_WITH_CONFIGS))
+  try {
+    const { worker } = await mount(root, (call) => call.child.finish(0, VERSION))
+    const shown = await worker.request('core.status', {})
+    const file = shown.sandbox?.file ?? ''
+    await asOrca(worker.request('core.chooseSandbox', { name: 'alpha', file }))
+    // A stale token and a name not listed: neither is lost as `action_failed` on the way.
+    const stale = await asOrca(worker.request('core.chooseSandbox', { name: 'beta', file: 'a-token-of-another-file' }))
+    assert.deepEqual([stale.refused, stale.sandbox?.chosen, stale.sandbox?.file], ['sandbox_file_changed', 'alpha', file])
+    const unlisted = await asOrca(worker.request('core.chooseSandbox', { name: 'gamma', file }))
+    assert.deepEqual([unlisted.refused, unlisted.sandbox?.chosen], ['sandbox_not_found', 'alpha'])
+    // A good choice carries no refusal; a malformed one is still the host's own code.
+    assert.equal((await asOrca(worker.request('core.chooseSandbox', { name: null, file }))).refused, undefined)
+    await assert.rejects(asOrca(worker.request('core.chooseSandbox', { name: 42 as never, file })), (error: unknown) => (error as { code?: string }).code === 'invalid_params')
+    await worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })
