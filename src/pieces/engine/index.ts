@@ -85,6 +85,7 @@ export { templateScript, type TemplateFragment, type TemplateScript } from './is
 // this file.
 export {
   CheckoutIndex,
+  DEFAULT_METADATA_REF,
   GitError,
   localeFallbacks,
   splitRouteId,

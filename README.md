@@ -98,7 +98,7 @@ are only read from `dw.json`, as described above.
 | `errorsInterval` | `0` | Minutes between reads of the sandbox's log; 0 turns the timer off |
 | `errorsFilter` | `error,customerror` | The log file prefixes read for errors, separated by commas |
 | `cartridgePath` | empty | The cartridge path the analysis uses; empty reads each site's own |
-| `metadataRef` | empty | A git ref whose site archives and metadata the analysis reads when the checkout has none |
+| `metadataRef` | `origin/data/metadata` | A git ref whose site archives and metadata the analysis reads when the checkout has none; the default is read only when it exists |
 | Orca | `>=1.4.248` | The host the plugin runs in |
 | `b2c` | n/a | Salesforce's CLI, installed and on `PATH` (or set in `b2cPath`) |
 | Node | `>=22.18` | For development |

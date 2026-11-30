@@ -369,7 +369,15 @@ Changing it needs the owner's yes.
       setting rebuilds the paths. The cartridge path, per storefront: the `cartridgePath`
       setting (one path, storefront `setting`); else each `sites/<site>/site.xml`
       `<custom-cartridges>` of the checkout; else the same at the `metadataRef` ref; each
-      storefront says its `source`. Metadata (custom attributes per object type, site
+      storefront says its `source`. `metadataRef` defaults to `origin/data/metadata`
+      (`DEFAULT_METADATA_REF` of `checkout.ts`, the manifest's default too, a test keeps them
+      equal; the worker falls back to it when the setting is absent or not a string, and a value
+      set wins, the empty one included). The default is read only when it exists: while git cannot
+      resolve it nothing is read, no `gitError` is said and each check is one `rev-parse`; it is read
+      once it appears. It is told from a typed ref by its value alone, since Orca hands an unset
+      setting as its default; any other ref that does not exist says `ref_not_found` as before.
+      Orca's Settings stores an emptied text field as unset (it reads as the default again), so the
+      Settings field cannot turn the ref off; only a stored empty value does. Metadata (custom attributes per object type, site
       preferences as `SitePreferences`', custom object types) is merged from `meta/*.xml` of the
       checkout and of the ref, per type and attribute: the checkout's definition wins where both
       have one, and each attribute says its `source`. Resolution: `*/` the first cartridge of

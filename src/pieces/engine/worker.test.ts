@@ -21,7 +21,7 @@ import { createDescriber, type Describer } from './dw/describe'
 import type { EngineCompletion, EngineDefinition, EngineHover, EngineIndexStatus, EngineReferences, EngineSignature } from './protocol'
 import { MAX_COMPLETION_ITEMS } from './query/complete'
 import { committedDw } from './query/testing'
-import { createEnginePiece, DEBOUNCE_MS, DESCRIBE_WAIT_MS, FOLDER_RETRIES, FOLDER_RETRY_MS, loadDw, MAX_WAIT_MS, REF_CHECK_MS, START_DELAY_MS, type EngineDeps } from './worker'
+import { createEnginePiece, DEBOUNCE_MS, DESCRIBE_WAIT_MS, FOLDER_RETRIES, FOLDER_RETRY_MS, loadDw, MAX_WAIT_MS, REF_CHECK_MS, settingsOf, START_DELAY_MS, type EngineDeps } from './worker'
 import { bridgedOrca } from '../../core/bridge'
 import { throughOrca } from '../../core/test-support'
 
@@ -643,4 +643,15 @@ test('on the real disk: a folder removed and made again at once, before the watc
     await dispose()
     rmSync(parent, { recursive: true, force: true })
   }
+})
+
+test('metadataRef: the default when the setting is absent or not a string; a value set wins, the empty one included', () => {
+  assert.equal(settingsOf({}).metadataRef, 'origin/data/metadata', 'absent: the default')
+  assert.equal(settingsOf({ metadataRef: null }).metadataRef, 'origin/data/metadata', 'not a string: the default')
+  assert.equal(settingsOf({ metadataRef: 7 }).metadataRef, 'origin/data/metadata')
+  assert.equal(settingsOf({ metadataRef: 'origin/main' }).metadataRef, 'origin/main', 'a value set wins')
+  assert.equal(settingsOf({ metadataRef: '' }).metadataRef, '', 'the empty one turns it off')
+  // The cartridge path keeps its own empty default.
+  assert.equal(settingsOf({}).cartridgePath, '')
+  assert.equal(settingsOf({ cartridgePath: 'app_a:app_b' }).cartridgePath, 'app_a:app_b')
 })

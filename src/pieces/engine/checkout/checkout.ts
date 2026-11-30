@@ -242,6 +242,15 @@ export type IndexStatus = {
   updateMs: number | null
 }
 
+/**
+ * The `metadataRef` setting's default (the manifest's, and the worker's when the setting is absent
+ * or not a string). It is read only when it exists: while git cannot resolve it, nothing is read,
+ * no `gitError` is said and each check of it is one `rev-parse`; it is read once it appears. A ref
+ * the person typed is told from it by its value only (Orca hands an unset setting as its default),
+ * so a ref typed equal to it is quiet too.
+ */
+export const DEFAULT_METADATA_REF = 'origin/data/metadata'
+
 export type CheckoutSettings = {
   /** The `cartridgePath` setting: colon-separated; empty when unset. */
   cartridgePath?: string
@@ -565,6 +574,13 @@ export class CheckoutIndex {
         } catch {
           // Read again below, which keeps the failure's code.
         }
+      } else if (ref === DEFAULT_METADATA_REF) {
+        // The default ref not there yet: one `rev-parse` a check, nothing rebuilt until it appears.
+        try {
+          if ((await this.git.commit(ref)) === null) return
+        } catch {
+          return
+        }
       }
       await this.derive(true)
     })
@@ -757,7 +773,13 @@ export class CheckoutIndex {
   private async readRef(ref: string): Promise<GitCache | null> {
     const git = this.git as RefReader
     try {
-      const commit = await git.commit(ref)
+      // The default ref is read only when it exists: one git cannot resolve is no failure.
+      const commit = ref === DEFAULT_METADATA_REF ? await git.commit(ref).catch(() => null) : await git.commit(ref)
+      if (commit === null && ref === DEFAULT_METADATA_REF) {
+        this.gitCache = null
+        this.gitError = null
+        return null
+      }
       if (commit === null) throw new GitError('ref_not_found')
       if (this.gitCache && this.gitCache.ref === ref && this.gitCache.commit === commit) {
         this.gitError = null
