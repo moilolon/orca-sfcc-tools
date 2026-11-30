@@ -22,6 +22,8 @@ import type { EngineCompletion, EngineDefinition, EngineHover, EngineIndexStatus
 import { MAX_COMPLETION_ITEMS } from './query/complete'
 import { committedDw } from './query/testing'
 import { createEnginePiece, DEBOUNCE_MS, DESCRIBE_WAIT_MS, FOLDER_RETRIES, FOLDER_RETRY_MS, loadDw, MAX_WAIT_MS, REF_CHECK_MS, START_DELAY_MS, type EngineDeps } from './worker'
+import { bridgedOrca } from '../../core/bridge'
+import { throughOrca } from '../../core/test-support'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 const SHOP = { id: 'w-shop', kind: 'worktree', name: 'Shop', path: 'C:/work/shop', branch: 'main', hostId: 'local' }
@@ -69,19 +71,19 @@ async function mount(host: MockHost, roots: Record<string, CheckoutFiles>, extra
   })
   let api: OrcaWorkerApi | null = null
   let disposable: { dispose(): void | Promise<void> } | void = undefined
-  const worker = await mountWorker(
+  const worker = throughOrca(await mountWorker(
     {
       default: async (orca: OrcaWorkerApi) => {
         api = orca
         const settings = createSettings(orca.settings)
         const workspaces = createWorkspaces(orca.host, createStore(orca.storage, 'core'))
-        const ctx: PieceContext = { orca, b2c: { mask: async (text: string) => text } as unknown as B2c, settings, store: createStore(orca.storage, 'engine'), workspaces, t: translator(() => 'en'), log: (message) => orca.log(message) }
+        const ctx: PieceContext = { orca: bridgedOrca(orca), b2c: { mask: async (text: string) => text } as unknown as B2c, settings, store: createStore(orca.storage, 'engine'), workspaces, t: translator(() => 'en'), log: (message) => orca.log(message) }
         disposable = await piece.activate(ctx)
       },
       deactivate: () => disposable?.dispose()
     },
     { host }
-  )
+  ))
   const status = () => worker.request('engine.index.status', {}) as Promise<EngineIndexStatus>
   /** Asks until the build ended. */
   const ready = async (): Promise<EngineIndexStatus> => {

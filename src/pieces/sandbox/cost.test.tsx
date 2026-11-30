@@ -1,10 +1,11 @@
 // What drawing the sandbox view costs with many workspaces: a long list is drawn a page at a time,
 // a post that changes nothing draws nothing, and one that changes the state draws the view once.
-import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
+import { afterEach, assert, mount, test, type TestPanel } from 'orca/testing'
 import { PAGE_SIZE } from '../../panel/ui'
 import type { SandboxStatus } from './protocol'
 import { WATCHING } from './scenarios'
 import { section } from './section'
+import { orcaHost } from '../../core/test-support'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 
@@ -37,7 +38,7 @@ test('200 workspaces: a page drawn, few nodes, one draw per changed post and non
         return section.render('en')
       }
     },
-    { host: mockHost({ capabilities: CAPABILITIES, requests: { 'sandbox.status': () => status } }) }
+    { host: orcaHost({ capabilities: CAPABILITIES, requests: { 'sandbox.status': () => status } }) }
   )
   const firstMs = performance.now() - started
   assert.deepEqual(panel.errors, [])

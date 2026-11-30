@@ -3,7 +3,9 @@
 // never decides who uploads.
 import { assert, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { bridgedOrca } from '../../core/bridge'
 import { translator } from '../../core/i18n'
+import { acrossOrca, answered } from '../../core/refusal'
 import type { PieceContext } from '../../core/piece'
 import { plainSettings } from '../../core/test-support'
 import type { SandboxStatus } from './protocol'
@@ -54,7 +56,16 @@ function fakeOrca(settings: Record<string, unknown> = {}) {
     orca,
     calls,
     posts,
-    request: (name: string, input: unknown = {}) => handlers.get(name)!(input) as Promise<SandboxStatus>,
+    // As a panel receives it across Orca: a thrown code not the host's is `action_failed`, and a
+    // refusal the bridge answered is thrown again with its code.
+    request: (name: string, input: unknown = {}) =>
+      answered(
+        Promise.resolve()
+          .then(() => handlers.get(name)!(input))
+          .catch((error: unknown) => {
+            throw acrossOrca(error)
+          })
+      ) as Promise<SandboxStatus>,
     command: (id: string) => commands.get(id)!() as Promise<string>,
     async emit(event: string, payload: unknown) {
       for (const fn of events.get(event) ?? []) await fn(payload)
@@ -78,7 +89,8 @@ async function start(
   const fake = fakeOrca(options.settings)
   const timers = new FakeTimers()
   const ctx: PieceContext = {
-    orca: fake.orca,
+    // The `orca` core gives every piece: its handlers cross the bridge.
+    orca: bridgedOrca(fake.orca),
     b2c,
     settings: plainSettings(),
     store: pieceStore(storage),

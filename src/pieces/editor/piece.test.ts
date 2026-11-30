@@ -79,7 +79,8 @@ test('the editor frame loads only relative, pure modules: no Node, no worker cod
     // work.ts is the parsers' clock-free work counter: no imports, no state between parses. The
     // engine's i18n.ts holds its texts, the problems' wording among them; it imports only core's.
     // debugger/line-diff.ts is the debugger's pure line diff, the one its worker moves the store's lines with.
-    assert.ok(/^src\/(pieces\/(editor|engine\/(js\/|isml\/|work\.ts$|i18n\.ts$)|debugger\/line-diff\.ts$)|core\/i18n\.ts$)/.test(module), `${module} is loaded by the editor frame`)
+    // core/refusal.ts turns a refused answer back into the error its caller catches: no imports.
+    assert.ok(/^src\/(pieces\/(editor|engine\/(js\/|isml\/|work\.ts$|i18n\.ts$)|debugger\/line-diff\.ts$)|core\/(i18n|refusal)\.ts$)/.test(module), `${module} is loaded by the editor frame`)
     assert.ok(!/(locate|worker)\.ts$/.test(module) || module.endsWith('locate-client.ts'), `${module} is worker code`)
     const source = readFileSync(join(ROOT, module), 'utf8')
     assert.ok(!/from\s*['"]node:/.test(source), `${module} imports Node`)

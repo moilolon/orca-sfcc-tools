@@ -32,6 +32,7 @@ import { openSetup } from '../../panel/navigation'
 import { Empty, ErrorState, Group, ListRow, memo, Notice, NoticeLine, PAGE_SIZE, ShowMore, StateMark, type StateTone } from '../../panel/ui'
 import { messages, type MessageKey } from './i18n'
 import type { BreakpointView, DebuggerScripts, DebuggerSource, DebuggerState, Frame, SessionStatus, StepKind, Thread } from './protocol'
+import { answered } from '../../core/refusal'
 
 /**
  * How many lines of a script the table holds at once: a window moved by page, by a line number or
@@ -172,52 +173,52 @@ function apply(next: DebuggerState): void {
 }
 
 async function refresh(): Promise<void> {
-  const answer = await act(() => plugin.request('debugger.state', {}))
+  const answer = await act(() => answered(plugin.request('debugger.state', {})))
   if (answer) apply(answer)
 }
 
 async function start(): Promise<void> {
   set(busy, true)
-  const answer = await act(() => plugin.request('debugger.start', {}))
+  const answer = await act(() => answered(plugin.request('debugger.start', {})))
   if (answer) apply(answer)
   set(busy, false)
 }
 
 async function stop(): Promise<void> {
   set(busy, true)
-  const answer = await act(() => plugin.request('debugger.stop', {}, { timeoutMs: 60_000 }))
+  const answer = await act(() => answered(plugin.request('debugger.stop', {}, { timeoutMs: 60_000 })))
   if (answer) apply(answer)
   set(busy, false)
 }
 
 async function step(kind: StepKind): Promise<void> {
-  const answer = await act(() => plugin.request('debugger.step', { kind }))
+  const answer = await act(() => answered(plugin.request('debugger.step', { kind })))
   if (answer) apply(answer)
 }
 
 async function setLines(path: string, lines: number[]): Promise<void> {
-  const answer = await act(() => plugin.request('debugger.setBreakpoints', { path, lines }))
+  const answer = await act(() => answered(plugin.request('debugger.setBreakpoints', { path, lines })))
   if (answer) apply(answer)
 }
 
 /** Sets or removes one breakpoint, leaving the file's others as they are. */
 async function toggleBreakpoint(path: string, line: number, on: boolean): Promise<void> {
-  const answer = await act(() => plugin.request('debugger.breakpoint', { path, line, on }))
+  const answer = await act(() => answered(plugin.request('debugger.breakpoint', { path, line, on })))
   if (answer) apply(answer)
 }
 
 async function clearAll(): Promise<void> {
-  const answer = await act(() => plugin.request('debugger.clearBreakpoints', {}))
+  const answer = await act(() => answered(plugin.request('debugger.clearBreakpoints', {})))
   if (answer) apply(answer)
 }
 
 async function open(input: { frameId?: number; path?: string; line?: number }): Promise<void> {
-  await act(() => plugin.request('debugger.open', input))
+  await act(() => answered(plugin.request('debugger.open', input)))
 }
 
 async function loadScripts(): Promise<void> {
   try {
-    set(scripts, await plugin.request('debugger.scripts', {}))
+    set(scripts, await answered(plugin.request('debugger.scripts', {})))
     set(scriptsError, null)
   } catch (error) {
     set(scriptsError, codeOf(error))
@@ -228,7 +229,7 @@ async function loadSource(path: string): Promise<void> {
   set(source, null)
   set(sourceError, null)
   try {
-    const answer = await plugin.request('debugger.source', { path })
+    const answer = await answered(plugin.request('debugger.source', { path }))
     if (read(openScript) === path) set(source, answer)
   } catch (error) {
     if (read(openScript) === path) set(sourceError, codeOf(error))
@@ -252,7 +253,7 @@ function closeScript(): void {
 }
 
 async function selectThread(thread: Thread): Promise<void> {
-  const frames = await act(() => plugin.request('debugger.stack', { threadId: thread.id }))
+  const frames = await act(() => answered(plugin.request('debugger.stack', { threadId: thread.id })))
   if (!frames) return
   resetVariables()
   const top = frames[0]
@@ -274,7 +275,7 @@ function cutValue(value: string): string {
 }
 
 async function loadScopes(id: number): Promise<void> {
-  const answer = await act(() => plugin.request('debugger.variables', { frameId: id }))
+  const answer = await act(() => answered(plugin.request('debugger.variables', { frameId: id })))
   if (!answer || read(frameId) !== id) return
   const next: Record<string, VariableNode> = {}
   const keys = answer.map((scope, i) => {
@@ -292,7 +293,7 @@ async function toggle(key: string, isOpen: boolean): Promise<void> {
   set(expanded, isOpen ? [...list.filter((each) => each !== key), key] : list.filter((each) => each !== key))
   const node = read(nodes)[key]
   if (!isOpen || !node || node.children || node.reference <= 0) return
-  const answer = await act(() => plugin.request('debugger.variables', { reference: node.reference }))
+  const answer = await act(() => answered(plugin.request('debugger.variables', { reference: node.reference })))
   if (!answer) return
   const current = { ...read(nodes) }
   if (!current[key]) return
@@ -315,7 +316,7 @@ async function toggle(key: string, isOpen: boolean): Promise<void> {
 async function evaluate(): Promise<void> {
   const value = read(expression).trim()
   if (!value) return
-  const answer = await act(() => plugin.request('debugger.evaluate', { expression: value, frameId: read(frameId) ?? undefined }))
+  const answer = await act(() => answered(plugin.request('debugger.evaluate', { expression: value, frameId: read(frameId) ?? undefined })))
   set(result, answer ? cutValue(answer.result) : null)
 }
 

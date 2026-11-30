@@ -6,13 +6,14 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createB2c, type B2c } from '../../core/b2c'
+import { bridgedOrca } from '../../core/bridge'
 import type { Role } from '../../core/instances'
 import type { OpenFileRequest } from '../../core/open-file'
 import { translator } from '../../core/i18n'
 import type { PieceContext } from '../../core/piece'
 import { createSettings } from '../../core/settings'
 import { createStore } from '../../core/store'
-import { assertNoSecrets, fakeSpawner, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace, type SpawnCall } from '../../core/test-support'
+import { assertNoSecrets, fakeSpawner, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace, throughOrca, type SpawnCall } from '../../core/test-support'
 import { createWorkspaces, isLocal } from '../../core/workspaces'
 import { createActivate, deactivate } from '../../worker/worker'
 import { DATA_FOLDER_ENV, SEEN_FILE } from './data-folder'
@@ -99,7 +100,7 @@ afterEach(async () => {
 async function mountPlugin(host: MockHost, script: (call: SpawnCall) => void = b2cAnswering()) {
   const spawn = fakeSpawner(script)
   process.env[DATA_FOLDER_ENV] = dataFolderOf(host)
-  const worker = tracked(await mountWorker({ default: createActivate({ ...MACHINE, spawn: spawn.spawn, killTree: (child) => child.kill() }), deactivate }, { host }))
+  const worker = tracked(throughOrca(await mountWorker({ default: createActivate({ ...MACHINE, spawn: spawn.spawn, killTree: (child) => child.kill() }), deactivate }, { host })))
   return { worker, calls: spawn.calls }
 }
 
@@ -128,7 +129,7 @@ async function mountPiece(host: MockHost, script: (call: SpawnCall) => void, dep
   })
   let disposable: { dispose(): void } | void = undefined
   let api: OrcaWorkerApi | null = null
-  const worker = tracked(await mountWorker(
+  const worker = tracked(throughOrca(await mountWorker(
     {
       default: async (orca: OrcaWorkerApi) => {
         api = orca
@@ -137,13 +138,13 @@ async function mountPiece(host: MockHost, script: (call: SpawnCall) => void, dep
         // As the worker builds it: only a listed local workspace's folder may be named.
         const knownRoots = async () => (await workspaces.list()).filter(isLocal).map((workspace) => workspace.path)
         const b2c = createB2c({ ...MACHINE, spawn: spawn.spawn, killTree: (child) => child.kill(), settings, configRoot: () => workspaces.configRoot(), knownRoots })
-        const ctx: PieceContext = { orca, b2c: wrap(b2c), settings, store: createStore(orca.storage, 'errors'), workspaces, t: translator(() => 'en'), log: (message) => orca.log(message) }
+        const ctx: PieceContext = { orca: bridgedOrca(orca), b2c: wrap(b2c), settings, store: createStore(orca.storage, 'errors'), workspaces, t: translator(() => 'en'), log: (message) => orca.log(message) }
         disposable = await piece.activate(ctx)
       },
       deactivate: () => disposable?.dispose()
     },
     { host }
-  ))
+  )))
   const logsCalls = () => spawn.calls.filter((call) => call.args[0] === 'logs' && call.args[1] === 'get')
   const listCalls = () => spawn.calls.filter((call) => call.args[0] === 'logs' && call.args[1] === 'list')
   const orca = (): OrcaWorkerApi => {

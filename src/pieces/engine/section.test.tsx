@@ -2,7 +2,7 @@
 // problems): the counts, the filter and the search, the files with their first problems and the
 // button that opens one at its line, a file's detail in place of the list, each state of the view,
 // Spanish, every text within the length limit, and 1,000 problems drawn under the size budget.
-import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
+import { afterEach, assert, mount, test, type TestPanel } from 'orca/testing'
 import * as panelModule from '../../panel/panel'
 import { treeCost, VIEW_BUDGET } from '../../panel/panel'
 import { READY_STATUS } from '../../panel/scenarios'
@@ -14,6 +14,7 @@ import { XML_FAULTS } from './problems/xml'
 import { JSON_FAULTS } from './problems/json'
 import type { ProblemsList } from './protocol'
 import { scenarios } from './scenarios'
+import { orcaHost } from '../../core/test-support'
 
 let panel: TestPanel | undefined
 afterEach(() => panel?.unmount())
@@ -34,7 +35,7 @@ async function open(name: keyof typeof scenarios, options: { locale?: string; pl
       return typeof answer === 'function' ? (answer as (input: unknown) => unknown)(input) : answer
     }
   }
-  const host = mockHost({ capabilities: CAPABILITIES, requests })
+  const host = orcaHost({ capabilities: CAPABILITIES, requests })
   const plugin = { view: 'engine', ...(scenario.persisted?.plugin ?? {}), ...(options.plugin ?? {}) }
   panel = await mount(panelModule, { host, locale: options.locale ?? 'en', persisted: { plugin } })
   return { panel, sent }
@@ -155,7 +156,7 @@ test('a flood of worker posts: at most one list asked at a time, one more after 
   let gate: (() => void) | null = null
   let held = false
   let version = 1
-  const host = mockHost({
+  const host = orcaHost({
     capabilities: CAPABILITIES,
     requests: {
       'core.status': () => READY_STATUS,

@@ -12,10 +12,11 @@ import { sha256Hex } from '../locate-client'
 import type { DocumentSync } from '../sync'
 import type { EditorModel } from '../surface/model'
 import type { SurfaceView } from '../surface/view'
-import { DebugController, type DebugWords } from './controller'
+import { DebugController, type DebugRequests, type DebugWords } from './controller'
 import type { Section, ValueAt } from '../features/ui'
 import { HoverReader } from './expression'
 import { debugMessages } from './i18n'
+import { answered } from '../../../core/refusal'
 
 export type AttachedDebug = {
   /** Orca flushed this editor for a save. */
@@ -28,15 +29,23 @@ export type AttachedDebug = {
   onState(listener: () => void): void
 }
 
+/**
+ * The debugger's requests as the frame makes them: each answer through `answered`, so a refusal
+ * (`not_script`, `line_changed`) reaches the controller as the error with its code, across Orca.
+ */
+export function debugRequests(api: Pick<OrcaFrameApi, 'plugin'>): DebugRequests {
+  return {
+    file: (input) => answered(api.plugin.request('debugger.file', input)),
+    breakpoint: (input) => answered(api.plugin.request('debugger.breakpoint', input)),
+    hover: (input) => answered(api.plugin.request('debugger.hover', input))
+  }
+}
+
 export function attachDebug(options: { api: OrcaFrameApi; view: SurfaceView; model: EditorModel; identity: IdentityStore; sync: DocumentSync; notify: (text: string) => void }): AttachedDebug {
   const { api, view, model, identity, sync } = options
   const word: DebugWords = (key, vars) => t(debugMessages, api.locale, key, vars)
   const controller = new DebugController(
-    {
-      file: (input) => api.plugin.request('debugger.file', input),
-      breakpoint: (input) => api.plugin.request('debugger.breakpoint', input),
-      hover: (input) => api.plugin.request('debugger.hover', input)
-    },
+    debugRequests(api),
     {
       setMarks: (marks) => view.setLineMarks(marks),
       setClickable: (clickable) => {

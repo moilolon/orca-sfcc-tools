@@ -19,6 +19,8 @@ import { BASE, problemFiles } from './problems/testing'
 import type { EngineProblems, ProblemsList, ProblemsOfFile } from './protocol'
 import { committedDw } from './query/testing'
 import { createEnginePiece, DEBOUNCE_MS, NOTICE_INTERVAL_MS, type EngineDeps } from './worker'
+import { bridgedOrca } from '../../core/bridge'
+import { throughOrca } from '../../core/test-support'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 const SHOP = { id: 'w-shop', kind: 'worktree', name: 'Shop', path: 'C:/work/shop', branch: 'main', hostId: 'local' }
@@ -74,11 +76,11 @@ async function mount(host: MockHost, roots: Record<string, CheckoutFiles>, extra
     ...extra
   })
   let disposable: { dispose(): void | Promise<void> } | void = undefined
-  const worker = await mountWorker(
+  const worker = throughOrca(await mountWorker(
     {
       default: async (orca: OrcaWorkerApi) => {
         const ctx: PieceContext = {
-          orca,
+          orca: bridgedOrca(orca),
           b2c,
           settings: createSettings(orca.settings),
           store: createStore(orca.storage, 'engine'),
@@ -91,7 +93,7 @@ async function mount(host: MockHost, roots: Record<string, CheckoutFiles>, extra
       deactivate: () => disposable?.dispose()
     },
     { host, hooks: ['editor.save.before'] }
-  )
+  ))
   const list = (input: Record<string, unknown> = {}) => worker.request('engine.problems.list', input) as Promise<ProblemsList>
   /** Asks until the first pass ended. */
   const analysed = async (): Promise<ProblemsList> => {

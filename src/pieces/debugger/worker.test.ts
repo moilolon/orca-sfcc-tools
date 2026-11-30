@@ -9,13 +9,14 @@ import type { RoleState } from '../../core/instances'
 import { createOpenFile, type OpenFileChild } from '../../core/open-file'
 import type { Disposable, PieceContext, Workspace, Workspaces } from '../../core/piece'
 import { createStore } from '../../core/store'
-import { plainSettings } from '../../core/test-support'
+import { plainSettings, throughOrca } from '../../core/test-support'
 import { FAKE_HOST, FAKE_ROOT, FakeAdapter } from './fake-adapter'
 import type { ReadDir } from './files'
 import type { SourceFileSystem } from './source'
 import type { DebuggerState } from './protocol'
 import { createActivate, deactivate } from '../../worker/worker'
 import { activateDebugger, cutText, HOVER_MAX_TEXT } from './worker'
+import { bridgedOrca } from '../../core/bridge'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 const COMMANDS = ['debugger.start', 'debugger.stop', 'debugger.continue', 'debugger.stepOver', 'debugger.stepIn', 'debugger.stepOut']
@@ -154,13 +155,13 @@ async function mount({
     : {
         default: (orca: PieceContext['orca']) => {
           disposable = activateDebugger(
-            { orca, b2c, settings: plainSettings(), store: createStore(orca.storage, 'debugger'), workspaces, t: translator(() => 'en'), log: (line) => logs.push(line) },
+            { orca: bridgedOrca(orca), b2c, settings: plainSettings(), store: createStore(orca.storage, 'debugger'), workspaces, t: translator(() => 'en'), log: (line) => logs.push(line) },
             options
           )
         },
         deactivate: () => disposable?.dispose()
       }
-  const worker = await mountWorker(module, { host: mockHost({ capabilities: CAPABILITIES, storage, results: { 'editor.open': { opened: true } } }), commands: COMMANDS, hooks: ['editor.save.before'] })
+  const worker = throughOrca(await mountWorker(module, { host: mockHost({ capabilities: CAPABILITIES, storage, results: { 'editor.open': { opened: true } } }), commands: COMMANDS, hooks: ['editor.save.before'] }))
   const states = () => worker.posts.filter((post) => post.event === 'debugger.state').map((post) => post.payload as DebuggerState)
   return { worker, adapter, logs, states, opened: opening.calls, asked, changeSandbox }
 }

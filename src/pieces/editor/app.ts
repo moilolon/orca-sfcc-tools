@@ -16,6 +16,7 @@ import { EditorModel } from './surface/model'
 import { SurfaceView, type Typography } from './surface/view'
 import { startSync } from './sync'
 import { STYLES } from './styles'
+import { answered } from '../../core/refusal'
 
 type Notice = { text: string; choices?: string[]; onChoose?: (path: string) => void; dismissible?: boolean }
 
@@ -142,8 +143,8 @@ async function main(kind: EditorKind): Promise<void> {
   const client = new LocateClient(
     {
       // A workspace's first index can take a while on a busy disk: the longest wait Orca allows.
-      locate: (input) => api.plugin.request('editor.locate', input, { timeoutMs: LOCATE_TIMEOUT_MS }),
-      choose: (input) => api.plugin.request('editor.choose', input)
+      locate: (input) => answered(api.plugin.request('editor.locate', input, { timeoutMs: LOCATE_TIMEOUT_MS })),
+      choose: (input) => answered(api.plugin.request('editor.choose', input))
     },
     workspaceId,
     identity

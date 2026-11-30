@@ -5,6 +5,7 @@
 import type { PluginBridgeApi } from 'orca'
 import type { EngineCompletion, EngineDefinition, EngineHover, EngineProblems, EngineQuery, EngineReferences, EngineSignature } from '../../engine/protocol'
 import type { EditorOpenInput, EditorOpenResult } from '../protocol'
+import { answered } from '../../../core/refusal'
 
 /** A query without the offset: what `engine.problems` reads. */
 export type EngineText = Omit<EngineQuery, 'offset'>
@@ -33,12 +34,12 @@ export const REQUEST_TIMEOUT_MS = { complete: 5_000, hover: 8_000, definition: 5
 /** The requests through the frame's bridge to the plugin's worker. */
 export function frameRequests(plugin: PluginBridgeApi): EngineRequests {
   return {
-    complete: (query) => plugin.request('engine.complete', query, { timeoutMs: REQUEST_TIMEOUT_MS.complete }),
-    hover: (query) => plugin.request('engine.hover', query, { timeoutMs: REQUEST_TIMEOUT_MS.hover }),
-    definition: (query) => plugin.request('engine.definition', query, { timeoutMs: REQUEST_TIMEOUT_MS.definition }),
-    references: (query) => plugin.request('engine.references', query, { timeoutMs: REQUEST_TIMEOUT_MS.references }),
-    signature: (query) => plugin.request('engine.signature', query, { timeoutMs: REQUEST_TIMEOUT_MS.signature }),
-    problems: (query) => plugin.request('engine.problems', query, { timeoutMs: REQUEST_TIMEOUT_MS.problems }),
-    open: (input) => plugin.request('editor.open', input, { timeoutMs: REQUEST_TIMEOUT_MS.open })
+    complete: (query) => answered(plugin.request('engine.complete', query, { timeoutMs: REQUEST_TIMEOUT_MS.complete })),
+    hover: (query) => answered(plugin.request('engine.hover', query, { timeoutMs: REQUEST_TIMEOUT_MS.hover })),
+    definition: (query) => answered(plugin.request('engine.definition', query, { timeoutMs: REQUEST_TIMEOUT_MS.definition })),
+    references: (query) => answered(plugin.request('engine.references', query, { timeoutMs: REQUEST_TIMEOUT_MS.references })),
+    signature: (query) => answered(plugin.request('engine.signature', query, { timeoutMs: REQUEST_TIMEOUT_MS.signature })),
+    problems: (query) => answered(plugin.request('engine.problems', query, { timeoutMs: REQUEST_TIMEOUT_MS.problems })),
+    open: (input) => answered(plugin.request('editor.open', input, { timeoutMs: REQUEST_TIMEOUT_MS.open }))
   }
 }

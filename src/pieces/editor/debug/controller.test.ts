@@ -10,6 +10,9 @@ import type { DebuggerFileInput, DebuggerFileState, StoppedLine } from '../../de
 import { remapLines, textLines } from '../../debugger/line-diff'
 import { EditorModel } from '../surface/model'
 import type { LineHighlight, LineMark } from '../surface/view'
+import type { OrcaFrameApi } from 'orca/frame'
+import { refusedAnswer } from '../../../core/refusal'
+import { debugRequests } from './attach'
 import { DebugController, type DebugRequests } from './controller'
 import { debugMessages } from './i18n'
 
@@ -370,4 +373,28 @@ test('every text fits a notice line in both languages', () => {
   for (const language of LANGUAGES) {
     for (const [key, text] of Object.entries(debugMessages[language])) assert.ok(text.length <= NOTICE_MAX_CHARS, `${language}.${key} is ${text.length} characters`)
   }
+})
+
+test('review round 4: a refusal the worker answers across Orca reaches the frame with its code and is worded', async () => {
+  // Orca passes the bridged worker's answer to the frame as a value: here, the refusal's.
+  const answers: Record<string, unknown> = {
+    'debugger.file': { scriptable: true, session: 'none', lines: [], stopped: null },
+    'debugger.breakpoint': refusedAnswer('line_changed')
+  }
+  const api = { plugin: { request: async (name: string) => answers[name] } } as unknown as Pick<OrcaFrameApi, 'plugin'>
+  const model = new EditorModel(SCRIPT)
+  const notices: string[] = []
+  const controller = new DebugController(
+    debugRequests(api),
+    { setMarks: () => {}, setClickable: () => {}, setHighlight: () => {}, reveal: () => {}, notify: (text) => notices.push(text) },
+    (key, vars) => t(debugMessages, 'en', key, vars),
+    () => model.buffer.lines
+  )
+  controller.setFile(FILE)
+  await controller.refresh()
+  await controller.toggle(1)
+  assert.deepEqual(notices, ['This line is not saved yet: save the file, then set it.'])
+  answers['debugger.breakpoint'] = refusedAnswer('not_script')
+  await controller.toggle(2)
+  assert.deepEqual(notices.at(-1), 'Breakpoints go only in scripts of a cartridge.')
 })

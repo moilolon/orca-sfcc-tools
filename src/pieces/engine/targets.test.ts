@@ -14,6 +14,8 @@ import { MemoryFiles } from './checkout/memory'
 import { fixtureFiles, FakeRef } from './checkout/testing'
 import type { EngineIndexStatus, ProblemsList } from './protocol'
 import { createEnginePiece, DEBOUNCE_MS, KEPT_INDEXES } from './worker'
+import { bridgedOrca } from '../../core/bridge'
+import { throughOrca } from '../../core/test-support'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 const listed = (id: string, path: string, hostId = 'local') => ({ id, kind: 'worktree', name: id, path, branch: 'main', hostId })
@@ -67,14 +69,14 @@ async function mount(roots: Record<string, MemoryFiles>, storage: Record<string,
   })
   let disposable: { dispose(): void | Promise<void> } | void = undefined
   let made: Workspaces | null = null
-  const worker = await mountWorker(
+  const worker = throughOrca(await mountWorker(
     {
       default: async (orca: OrcaWorkerApi) => {
         // The rule of the real worker: a folder counts as SFCC when it has a configuration file.
         const workspaces = createWorkspaces(orca.host, createStore(orca.storage, 'core'), { hasConfig: async (root) => WITH_FILE.includes(root) })
         made = workspaces
         const ctx: PieceContext = {
-          orca,
+          orca: bridgedOrca(orca),
           b2c: { mask: async (text: string) => text } as unknown as B2c,
           settings: createSettings(orca.settings),
           store: createStore(orca.storage, 'engine'),
@@ -87,7 +89,7 @@ async function mount(roots: Record<string, MemoryFiles>, storage: Record<string,
       deactivate: () => disposable?.dispose()
     },
     { host }
-  )
+  ))
   const status = () => worker.request('engine.index.status', {}) as Promise<EngineIndexStatus>
   const ready = async (): Promise<EngineIndexStatus> => {
     for (let i = 0; i < 2000; i++) {

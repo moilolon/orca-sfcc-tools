@@ -11,6 +11,8 @@ import { scenarios } from './scenarios'
 import { FOLDER_ENTRIES, findScripts, MAX_CHILDREN, resetView, shortNames, toggledLine, TREE_ITEMS, visibleLines, WINDOW_LINES, wordReason } from './section'
 import { ORCA_LIMITS, treeCost, VIEW_BUDGET } from '../../panel/panel'
 import { PAGE_SIZE } from '../../panel/ui'
+import { refusedAnswer } from '../../core/refusal'
+import { orcaHost } from '../../core/test-support'
 
 let panel: TestPanel | undefined
 afterEach(() => panel?.unmount())
@@ -22,7 +24,7 @@ type Requests = NonNullable<Parameters<typeof mockHost>[0]>['requests']
 
 async function open(requests: Requests, locale = 'en', plugin: Record<string, unknown> = {}): Promise<TestPanel> {
   panel = await mount(panelModule, {
-    host: mockHost({ capabilities: CAPABILITIES, requests: { 'core.status': () => READY_STATUS, ...requests } }),
+    host: orcaHost({ capabilities: CAPABILITIES, requests: { 'core.status': () => READY_STATUS, ...requests } }),
     persisted: { plugin: { view: 'debugger', ...plugin } },
     locale
   })
@@ -356,7 +358,7 @@ test('short names keep a file’s own name and add only what tells two apart', (
 test('every scenario of the piece draws its view without an error', async () => {
   for (const [name, scenario] of Object.entries(scenarios)) {
     panel = await mount(panelModule, {
-      host: mockHost({ capabilities: CAPABILITIES, ...scenario, requests: { 'core.status': () => READY_STATUS, ...scenario.requests } }),
+      host: orcaHost({ capabilities: CAPABILITIES, ...scenario, requests: { 'core.status': () => READY_STATUS, ...scenario.requests } }),
       persisted: { plugin: { view: 'debugger', ...scenario.persisted?.plugin } }
     })
     assert.deepEqual(panel.errors, [], name)
@@ -429,4 +431,11 @@ test('variables whose values are control characters: the guard stops the view be
   await target.press({ role: 'button', text: 'Reset view' })
   assert.equal(target.find({ text: /too large/ }), null)
   assert.ok(target.find({ type: 'Tree', label: 'Variables' }), 'the scopes are read again, folded')
+})
+
+test('review round 4: a start the worker refuses reaches the view across Orca with its code, in its own words', async () => {
+  const target = await open({ ...scenarios.debugger.requests, 'debugger.start': (() => refusedAnswer('sandbox_not_ready')) as never })
+  await target.press({ type: 'Button', text: 'Start' })
+  assert.ok(target.find({ text: 'The sandbox is not set up in dw.json.' }), target.summary().join(' | '))
+  assert.equal(target.find({ text: /could not be completed/ }), null, 'not a generic failure')
 })

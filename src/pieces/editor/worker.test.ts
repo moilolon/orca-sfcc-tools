@@ -16,6 +16,8 @@ import { createWorkspaces } from '../../core/workspaces'
 import { hashText, Locator, MAX_CANDIDATES, OPEN_WINDOW_MS } from './locate'
 import type { EditorLocated } from './protocol'
 import { createEditorPiece, hashOf, OPEN_COMMAND, workspaceOfSave } from './worker'
+import { bridgedOrca } from '../../core/bridge'
+import { throughOrca } from '../../core/test-support'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 const TILE = '<isinclude template="product/components/price"/>\n<div class="tile">${product.name}</div>\n'
@@ -52,7 +54,7 @@ async function mount(root: string, extra: { opens?: EditorOpens; opened?: OpenFi
   const opened = extra.opened ?? []
   const timers: (() => void)[] = []
   let disposable: { dispose(): void | Promise<void> } | void = undefined
-  const worker = await mountWorker(
+  const worker = throughOrca(await mountWorker(
     {
       default: async (orca: OrcaWorkerApi) => {
         const store = createStore(orca.storage, 'editor')
@@ -69,7 +71,7 @@ async function mount(root: string, extra: { opens?: EditorOpens; opened?: OpenFi
           clearTimer: () => {}
         })
         const ctx: PieceContext = {
-          orca,
+          orca: bridgedOrca(orca),
           b2c: {} as B2c,
           settings: createSettings(orca.settings),
           store,
@@ -82,7 +84,7 @@ async function mount(root: string, extra: { opens?: EditorOpens; opened?: OpenFi
       deactivate: () => disposable?.dispose()
     },
     { host, hooks: ['editor.save.before'], commands: [OPEN_COMMAND] }
-  )
+  ))
   const locate = (input: { text?: string; hash?: string; workspaceId?: string | null }) =>
     worker.request('editor.locate', { workspaceId: SHOP.id, ...input }) as Promise<EditorLocated>
   return { worker, host, locate, opened, timers, SHOP, REMOTE }

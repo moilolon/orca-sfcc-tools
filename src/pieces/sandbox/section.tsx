@@ -11,6 +11,7 @@ import { openSetup } from '../../panel/navigation'
 import { Actions, Empty, ErrorState, Group, ListRow, MAX_ROWS, Notice, NoticeLine, PAGE_SIZE, ShowMore, StateMark, type NoticeAction, type StateTone } from '../../panel/ui'
 import { messages, wordSandboxError, type SandboxMessageKey } from './i18n'
 import type { SandboxAction, SandboxStatus, SandboxWorkspace, UploadState } from './protocol'
+import { answered } from '../../core/refusal'
 
 const status = atom<SandboxStatus | null>(null)
 /** Why the first state could not be read: an error code. */
@@ -65,7 +66,7 @@ function codeOf(error: unknown): string {
 
 async function load(): Promise<void> {
   try {
-    keepStatus(await plugin.request('sandbox.status', {}))
+    keepStatus(await answered(plugin.request('sandbox.status', {})))
     set(loadError, null)
   } catch (error) {
     set(loadError, codeOf(error))
@@ -79,10 +80,10 @@ async function act(name: ActionName, workspaceId?: string): Promise<void> {
   try {
     const next =
       name === 'sandbox.pick' || name === 'sandbox.forget'
-        ? await plugin.request(name, { workspaceId: workspaceId ?? '' }, { timeoutMs: 90_000 })
+        ? await answered(plugin.request(name, { workspaceId: workspaceId ?? '' }, { timeoutMs: 90_000 }))
         : name === 'sandbox.dropDelete'
-          ? await plugin.request(name, { codeVersion: workspaceId ?? '' }, { timeoutMs: 90_000 })
-          : await plugin.request(name, {}, { timeoutMs: 90_000 })
+          ? await answered(plugin.request(name, { codeVersion: workspaceId ?? '' }, { timeoutMs: 90_000 }))
+          : await answered(plugin.request(name, {}, { timeoutMs: 90_000 }))
     keepStatus(next)
     if (name === 'sandbox.pick') set(chosen, null)
     if (name === 'sandbox.forget') set(chosenLeftover, null)
