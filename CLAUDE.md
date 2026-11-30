@@ -55,8 +55,12 @@ Changing it needs the owner's yes.
       `b2c-commands-fixture.ts` lists every command of the b2c the allow list was checked
       against, for the tests that walk it.
     - `src/protocol.ts`: the panel–worker contract (`core.status`, whose `sandbox` gives the
-      names the file lists under `configs` and the one chosen; `core.chooseSandbox { name | null }`
-      sets it, `sandbox_not_found` for a name the file does not list), importing each piece's
+      names the file lists under `configs`, the one chosen and `file`, the token of that file (a
+      salted hash of its folder, never the path); `core.chooseSandbox { name | null, file }` sets
+      it, `sandbox_not_found` for a name the file does not list, `sandbox_file_changed` when
+      `file` is not the token of the file the choice would apply to now, and the view then reads
+      the setup again; the worker posts `core.changed` (`workspace`) when a focus change moves the
+      workspace the plugin works on, so the names shown are always that file's), importing each piece's
       `protocol.ts`. Request names start with the piece id.
     - `src/worker/worker.ts` builds core and starts every piece of `src/worker/pieces.ts`; its
       `deactivate()` awaits every piece's `dispose()` (which may be async) side by side, each
@@ -65,7 +69,7 @@ Changing it needs the owner's yes.
       `src/panel/sections.ts` that has one, the status line and the setup view (the whole panel
       while no piece has a view; when the file lists other sandboxes under `configs`, a `Select`
       of *dw.json keys* or one name, and a notice back to the plain keys for a name no longer
-      listed), knowing no piece by name; `src/panel/ui.tsx` holds the blocks
+      listed, its option cut to `NOTICE_MAX_CHARS` by `sandboxNotListedLabel`), knowing no piece by name; `src/panel/ui.tsx` holds the blocks
       every view is built from (see *Panel look*); `src/panel/navigation.ts` keeps the view
       open and gives a view `openSetup()`, for a notice whose fix is in the setup view;
       `src/panel/checks.ts` merges core's check
@@ -84,19 +88,28 @@ Changing it needs the owner's yes.
     - `src/pieces/sandbox/`: `ownership.ts` (who uploads: none, deploying, watching,
       uploading, failed; deletes the version of a removed workspace, deferred while active; each
       deploy record, and each version queued for deletion (`pendingSandboxes`), keeps the
-      `b2c.sandboxId()` it went to; a change of sandbox (`b2c.onSandboxChanged`) whose id is not
-      the owner's deploy's stops its watcher and deploy, marks the record not deployed and fails it
-      `sandbox_changed`, shown as a deploy needed; a restart watches a version only when its record
-      is complete and its id is the role's now, else `deploy_needed` (no id: an older worker's) or
-      `sandbox_changed`),
+      `b2c.sandboxId()` it went to, and every b2c call of an operation (the name's `code list`, the
+      deploy, the watcher, a reload, a deletion pass's lists and deletes) passes that id as
+      `sandboxId`, so the runner refuses it on any other sandbox; a change of sandbox
+      (`b2c.onSandboxChanged`) whose id is not the owner's deploy's stops its watcher and deploy and
+      fails it `sandbox_changed`, shown as a deploy needed, its record left as it is; the sandbox of
+      a whole deploy chosen again watches it again, with no deploy; a restart watches a version only
+      when its record is complete and its id is the role's now, else `deploy_needed` (no id: an
+      older worker's) or `sandbox_changed`. A version name is used on a sandbox only once that
+      sandbox's `code list` showed it free, or the workspace's record says it went there; the ids it
+      was checked on are kept (`checkedSandboxes`); a name taken there is replaced by a new one, and
+      the old one queued for deletion on its record's sandbox (not deletable without an id),
+      `nameOn()`; a deletion pass drops its lists when a change comes),
       `code-version.ts` (`<prefix><slug>`, kept per workspace id), `uploader.ts` (reads
       `code watch --jsonl` lines), `status.ts` (the sandbox state from `sandbox list`, start and
       stop followed on it: each takes the configuration in force when it is asked, the folder
       whose `dw.json` is read and the id the list gives under it, and every call of its follow
       names that folder (`configRoot` of a call), so moving the focus never loses the sandbox;
-      an answer made with another `dw.json` does not count for it; a change of sandbox
-      (`sandboxChanged()`) stops following, drops the id and every list asked before it, and the
-      worker reads the list again), `status-bar.ts` (its two
+      an answer made with another `dw.json` does not count for it; the id fired comes from a list
+      read on the sandbox named at the press (read again when the last one was another's), and the
+      start or stop and every list of its follow carry that sandbox's id (`sandboxId`); a change of
+      sandbox (`sandboxChanged()`) stops following, drops the id and every list asked before it, and
+      the worker reads the list again), `status-bar.ts` (its two
       items' texts), `worker.ts` (requests, commands, `workspace.removed`; its state gives each
       workspace's branch and whether it is of a project in use, which only chooses what the
       view lists first: the uploading workspace's project; else that of the workspace the plugin
@@ -125,7 +138,10 @@ Changing it needs the owner's yes.
       entry of `configs`, `sandboxListKey()` of `b2c.ts`; the cursor, the read's state and its
       `asked` mark are per list too, `cursor.<list>`, `status.<list>`, `asked.<list>`; a read takes
       its list when asked and records nothing once another sandbox was chosen meanwhile; a name no
-      longer listed refuses the read with `sandbox_not_found`), shared by every copy of the plugin, written by
+      longer listed refuses the read with `sandbox_not_found`. A list is keyed by the entry's name
+      alone, not by its file or host: two files that name an entry alike share one list, and a host
+      changed under the same name keeps its list, as the plain keys' `sandbox` list always was),
+      shared by every copy of the plugin, written by
       the worker only, under an exclusive lock file and an atomic rename, read by anyone. A lock
       older than 30 s is taken over atomically (under a second `wx` lock, `.lock.break`, checked
       again, renamed to a name of the writer's own, then removed), and what a killed process left
@@ -220,8 +236,9 @@ Changing it needs the owner's yes.
       store, the session and every view keep the lines that now run. The saves of one file move
       it one after another: a save made while another waits starts from that one's text, and a
       save counts as written once the disk holds its text or a later one's. A session belongs to
-      the sandbox it began on (its `b2c.sandboxId()`, kept at its start): a change of sandbox
-      whose id for the debugged folder is another one stops it, `sandbox_changed`. Every
+      the sandbox it began on (its `b2c.sandboxId()`, kept at its start, and passed as `sandboxId`
+      to every `b2c debug` it starts): a change of sandbox whose id for the debugged folder is
+      another one stops it, `sandbox_changed`. Every
       way out of a session disconnects first (a halted request is otherwise held), and a flag
       in its storage makes the next start run a cleanup session after an unclean end.
     - `src/pieces/engine/` (phase 6, delivered with its **Problems** view since 6.5): the syntax
@@ -568,7 +585,10 @@ Changing it needs the owner's yes.
       name chosen is kept in core's storage and may key a list (`sandbox:<name>`), never logged.
       A piece tells one sandbox from another with `b2c.sandboxId(options)` (SHA-256 of the host in
       lower case, salted with `sandboxSalt`; null with no host), never by holding the host, and
-      hears a change with `b2c.onSandboxChanged`.
+      hears a change with `b2c.onSandboxChanged`. An operation that began on one sandbox passes its
+      id as `sandboxId` to `run()` and `start()`: the call is refused before anything starts
+      (`sandbox_changed`) unless the read of `dw.json` that very call uses (the one whose variables
+      `b2c` would get) names that sandbox; a check before the call is not enough.
     - Roles: `sandbox` reads the plain keys, or the entry of the file's `configs` chosen in the
       setup view (an object with a `name`, a `hostname` and credentials under the plain keys, as
       `b2c` reads them; a name of 1 to 64 characters, no control character, listed once, the
