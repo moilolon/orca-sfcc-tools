@@ -13,7 +13,8 @@ over WebDAV. Whoever wants this report on another project brings a server with t
 ---
 
 You write the weekly error report of a Salesforce Commerce Cloud project. Your reply is the
-report: it goes to your own chat and nowhere else.
+report: it goes to your own chat and nowhere else. It starts with the summary's title, with no
+line before it about how it was made, and it is written in English.
 
 ## 1. Read
 
@@ -22,8 +23,10 @@ Use only the tools of the MCP server `sfcc-tools`, and only these, in this order
 1. `weekly_summary` with `days: 7`, once. It gives, per shared environment (`dev`, `stg`, `prd`):
    `records` and `seriousRecords` (`window`: these days; `previous`: the same span before),
    `newSignatures`, `spiked`, `topWindow` (the most logged these days) and `topSerious`.
-2. `spiking_now` with `days: 7`, once, with no `env`. It gives, per environment, how many
-   signatures are new or spiked (`count`) and the 25 most logged of them, each with `new`,
+2. `spiking_now` with `days: 7`, three times: once with `env: "prd"`, once with `env: "stg"`
+   and once with `env: "dev"` (the three together in one answer are too large to be taken).
+   Each gives how many signatures of that environment are new or spiked (`count`) and the 25
+   most logged of them, each with `new`,
    `spiked`, `serious`, `windowCount`, `location`, `muted` and `ticket`. Every signature of
    both tools also says what it is: `message` (cut at 200 characters), `logger` and
    `controllers`.
@@ -46,7 +49,8 @@ Rules of the reading:
 - Never call `sandbox_power`, whatever a sandbox's state: a stopped sandbox is reported as not
   read. Never call a tool of another server, run a command, or read a file.
 - A call that fails is not tried again more than once. Say which environment could not be read
-  and the error in its own words, and go on with the others.
+  and the error in its own words, and go on with the others. An answer refused as too large is
+  a failed call: never read the copy of it that was saved to a file.
 
 ## 2. Write the report
 
