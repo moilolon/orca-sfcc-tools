@@ -1136,3 +1136,17 @@ test('the plain keys’ sandbox shows the name the file gives it; one equal to a
     assert.equal(panelModule.sandboxPlainLabel(locale, longest, []), longest)
   }
 })
+
+test('review round 5: the button back to the plain keys is a label of 24 characters at most, the longest name in both languages', () => {
+  const longest = 'n'.repeat(64)
+  for (const locale of ['en', 'es']) {
+    const label = panelModule.sandboxUseLabel(locale, longest)
+    assert.ok(label.length <= panelModule.LABEL_MAX_CHARS, `${locale}: ${label}`)
+    assert.ok(panelModule.sandboxUseLabel(locale, null).length <= panelModule.LABEL_MAX_CHARS)
+  }
+  assert.equal(panelModule.sandboxUseLabel('en', longest), 'Use dw.json keys')
+  assert.equal(panelModule.sandboxUseLabel('es', longest), 'Usar claves de dw.json')
+  // A short name keeps its words.
+  assert.equal(panelModule.sandboxUseLabel('en', 'garden'), 'Use garden')
+  assert.equal(panelModule.sandboxUseLabel('es', 'garden'), 'Usar garden')
+})

@@ -291,6 +291,19 @@ export function sandboxPlainLabel(locale: string, plain: string | null | undefin
   return names.includes(plain) ? boundedWithName(locale, 'sandboxPlainNamed', plain) : plain
 }
 
+/** The longest label of a button, as the panel's rules have it (*Words*). */
+export const LABEL_MAX_CHARS = 24
+
+/**
+ * The button back to the plain keys: "Use <name>" when the file names them and it fits a label;
+ * else "Use dw.json keys", which always does. A button has no `truncate`, so a long name is not
+ * cut into it: the words change instead.
+ */
+export function sandboxUseLabel(locale: string, plain: string | null | undefined): string {
+  const named = plain ? t(CORE_MESSAGES, locale, 'sandboxUseNamed', { name: plain }) : null
+  return named && named.length <= LABEL_MAX_CHARS ? named : t(CORE_MESSAGES, locale, 'sandboxUsePlain')
+}
+
 /** The values of the sandbox choice: the plain keys, or `name:` and an entry's name (never empty). */
 const PLAIN_KEYS_OPTION = 'keys'
 const NAME_OPTION = 'name:'
@@ -328,7 +341,7 @@ function SandboxChoice({ current, busy }: { current: CoreStatus; busy: boolean }
           tone="attention"
           title={text('sandboxMissingTitle')}
           detail={text('sandboxMissingFix')}
-          action={{ label: choice.plain ? boundedWithName(env.locale, 'sandboxUseNamed', choice.plain) : text('sandboxUsePlain'), disabled, onPress: () => void chooseSandbox(null) }}
+          action={{ label: sandboxUseLabel(env.locale, choice.plain), disabled, onPress: () => void chooseSandbox(null) }}
         />
       ) : null}
     </Group>
