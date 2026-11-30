@@ -49,11 +49,18 @@ Changing it needs the owner's yes.
       (`createSettingsScope`): for the workspace worked on, the very list `active()` decided it
       by; a row naming its project is enough; no project is told only by a whole list that shows
       the workspace (a folder named is matched to its workspaces, or to those whose file is in it,
-      a main checkout). A list that fails, is cut short or does not show it tells nothing: the last
+      a main checkout: each workspace's configuration folder is asked once per list, kept while the
+      list is the same and at most `FOLDERS_TTL_MS`). A list that fails, is cut short or does not show it tells nothing: the last
       scope told for that target (per workspace, per folder, and for the workspace worked on, in
       memory) is read, no change is told, and a write is refused (`settings_unavailable`); a
       target never told is refused too (`settings_unavailable`), never read as the defaults: the
-      runner then starts nothing, an errors read reads nothing, and the sandbox names no version. A project with nothing kept, or removed from Orca and added
+      runner then starts nothing, an errors read reads nothing, and the sandbox names no version.
+      A read refused before any state was told (the worker started while Orca could not say) leaves
+      its reader on what it had; the first state of the project worked on told for sure is then
+      told as a change of every key, once, and until it is, that project is asked again on every
+      good answer for another target and every `SETTINGS_RETRY_MS`: so the errors timer starts, the
+      engine configures its index with its project's ref, the sandbox posts its state again and the
+      panel reads the setup, whichever came first, the worker's start or the first good list. A project with nothing kept, or removed from Orca and added
       again (a new id), reads the defaults, today's: `-dev`, `-stg`, `-prd`, the ref read and
       `origin/data/metadata`, off, `error` and `customerror`, `ws-`. The b2c path is the machine's,
       `b2cPath` in core's storage: empty is `b2c`, looked for on PATH. `checkSetting` decides
@@ -107,7 +114,8 @@ Changing it needs the owner's yes.
       (`workspace`) when a focus change moves the workspace the plugin works on, so the names shown
       are always that file's; `core.status` gives `settings` too, the values of the project worked
       on, whether they are kept (`kept`), the token of their scope (`token`, null when nothing can be
-      set), `unknown` when the project cannot be told, and the b2c path set for the machine with the
+      set), `unknown` when the project cannot be told and never was, `stale` when the values are the
+      last told while it cannot be now, and the b2c path set for the machine with the
       home folder as `~`; `core.setSetting { key, value, token }` sets one (a project's value with
       that token, the b2c path with none; a leading `~` of a b2c path is the home folder), refused
       through the bridge with `checkSetting`'s code, `settings_unavailable` or
@@ -173,7 +181,8 @@ Changing it needs the owner's yes.
       *Save* button, with the token of the scope shown; drafts and refusals belong to that token
       and go when another comes; a value refused leaves the control on the value kept and says why
       under it (`settings_scope_changed`: the setup is read again); with nowhere to keep them, or
-      a project that cannot be told, one line says so and the project's controls are disabled;
+      a project that cannot be told now (`unknown`, `stale`), one line says so, with *Check again*
+      when Orca may answer, and the project's controls are disabled;
       every label is held to `LABEL_MAX_CHARS`, a test of both languages), knowing no piece by name; `src/panel/ui.tsx` holds the blocks
       every view is built from (see *Panel look*); `src/panel/navigation.ts` keeps the view
       open and gives a view `openSetup()`, for a notice whose fix is in the setup view;
