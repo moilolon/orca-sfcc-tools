@@ -57,9 +57,11 @@ Changing it needs the owner's yes.
     - `src/protocol.ts`: the panel–worker contract (`core.status`, whose `sandbox` gives the
       names the file lists under `configs`, the one chosen and `file`, the token of that file (a
       salted hash of its folder, never the path); `core.chooseSandbox { name | null, file }` sets
-      it, `sandbox_not_found` for a name the file does not list, `sandbox_file_changed` when
-      `file` is not the token of the file the choice would apply to now, and the view then reads
-      the setup again; the worker posts `core.changed` (`workspace`) when a focus change moves the
+      it; refused with nothing chosen for a name the file does not list or when `file` is not the
+      token of the file the choice would apply to now, and then answered, never thrown, with the
+      setup as it is and `refused: 'sandbox_not_found' | 'sandbox_file_changed'` (Orca passes a
+      thrown code to a panel only when it is one of the host's own, any other arriving as
+      `action_failed`), which the view draws; the worker posts `core.changed` (`workspace`) when a focus change moves the
       workspace the plugin works on, so the names shown are always that file's), importing each piece's
       `protocol.ts`. Request names start with the piece id.
     - `src/worker/worker.ts` builds core and starts every piece of `src/worker/pieces.ts`; its
@@ -87,8 +89,12 @@ Changing it needs the owner's yes.
       opened again.
     - `src/pieces/sandbox/`: `ownership.ts` (who uploads: none, deploying, watching,
       uploading, failed; deletes the version of a removed workspace, deferred while active; each
-      deploy record, and each version queued for deletion (`pendingSandboxes`), keeps the
-      `b2c.sandboxId()` it went to, and every b2c call of an operation (the name's `code list`, the
+      deploy record keeps the `b2c.sandboxId()` it went to, and each version queued for deletion the
+      ids of every sandbox a copy of it is left on (`pendingSandboxes`, a list per version; one id
+      as the previous shape kept it is read as a list of one), each copy deleted on its own sandbox
+      only; a pick or redeploy on a sandbox other than the one its record names queues the copy
+      left there (a failed deploy's too: the record names its sandbox from the deploy's start), and
+      takes out of the queue a copy of the name on the sandbox it now deploys to; and every b2c call of an operation (the name's `code list`, the
       deploy, the watcher, a reload, a deletion pass's lists and deletes) passes that id as
       `sandboxId`, so the runner refuses it on any other sandbox; a change of sandbox
       (`b2c.onSandboxChanged`) whose id is not the owner's deploy's stops its watcher and deploy and
