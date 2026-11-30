@@ -762,11 +762,35 @@ export class Ownership {
           this.reloading = false
           this.deps.onProblem('reload', codeOf(error))
           this.deps.onChange()
+          void this.afterFailedReload(owner, record.sandbox as string)
         }
       )
     })
   }
 
+  /**
+   * b2c's reload activates another version of the sandbox, then this one again: when it fails, the
+   * sandbox may be left on that other one. Its list (its id expected) says what is active now. When
+   * the owner's version is no longer the active one, the upload stops and says so (`not_active`)
+   * rather than showing a watcher and a whole deploy; nothing is activated to repair it, which only
+   * a person's deploy does. A list that cannot say leaves the reload's problem as it is.
+   */
+  private async afterFailedReload(owner: { workspaceId: string; codeVersion: string }, sandbox: string): Promise<void> {
+    const generation = this.generation
+    const active = await this.activeOn(owner.codeVersion, sandbox, new AbortController().signal)
+    if (active !== false) return
+    await this.serial(async (live) => {
+      const now = this.owner
+      if (this.disposed || generation !== this.generation || now?.workspaceId !== owner.workspaceId || now.codeVersion !== owner.codeVersion) return
+      if (this.state === 'deploying') return
+      this.deps.log(`after a failed reload, the code version ${owner.codeVersion} is not the active one`)
+      this.abandon()
+      const record = this.deploys[owner.workspaceId]
+      // No longer a whole deploy there: a restart shows a deploy needed, never a watcher.
+      if (record) await this.setDeploy(live, owner.workspaceId, { ...record, complete: false })
+      this.fail('not_active')
+    }).catch(() => undefined)
+  }
 
   /**
    * Another sandbox was chosen (`b2c.onSandboxChanged`). When the sandbox role of the uploading

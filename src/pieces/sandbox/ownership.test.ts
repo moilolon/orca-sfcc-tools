@@ -1455,3 +1455,53 @@ test('b2c’s refusal to activate the active version is recognised by Salesforce
   assert.ok(!isActiveRefusal(refused(null), 'ws-shop'))
   assert.ok(!isActiveRefusal(null, 'ws-shop'))
 })
+
+test('review round 8: a Reload that fails and leaves another version active stops the upload and says so, activating nothing to repair it', async () => {
+  const reloadFailing = async (effect: ((b2c: FakeB2c) => void) | null) => {
+    const context = setup()
+    const { b2c, ownership } = context
+    b2c.versionsOn(SANDBOX_HOST).push({ id: 'ws-someone', active: false })
+    await ownership.pick(SHOP.id)
+    await settle()
+    assert.equal(stateOf(ownership), 'watching')
+    // b2c's reload activates another version first; its second step fails.
+    b2c.fail.set('code activate', 'b2c_failed')
+    if (effect) b2c.sideEffects.set('code activate', () => effect(b2c))
+    const before = b2c.runs.length
+    await ownership.reload()
+    await settle()
+    return { ...context, after: b2c.runs.slice(before) }
+  }
+  // Left on someone else's version: the upload stops, failed with a reason of its own.
+  const left = await reloadFailing((b2c) => b2c.activateOn(SANDBOX_HOST, 'ws-someone'))
+  assert.deepEqual([stateOf(left.ownership), left.ownership.snapshot().reason], ['failed', 'not_active'])
+  assert.equal(left.ownership.snapshot().deployed, false, 'no whole deploy shown')
+  assert.equal(alive(left.b2c).length, 0, 'no watcher uploads into a version that does not run')
+  assert.deepEqual(left.problems.at(-1), { action: 'reload', code: 'b2c_failed' })
+  // Looked at on that sandbox, and nothing activated after it.
+  assert.deepEqual(left.after.map((run) => run.args.join(' ')), ['code activate ws-shop --reload', 'code list'])
+  for (const run of left.after) assert.equal(run.options.sandboxId, `id:${SANDBOX_HOST}`)
+  assert.ok(left.b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-someone' && version.active))
+  // Deploy all is what makes it ours again: the list shows it inactive, so with --activate.
+  left.b2c.fail.clear()
+  left.b2c.sideEffects.clear()
+  const again = left.b2c.runs.length
+  await left.ownership.redeploy()
+  await settle()
+  assert.ok(left.b2c.runs.slice(again).some((run) => run.args.join(' ') === 'code deploy --code-version ws-shop --activate'))
+  assert.equal(stateOf(left.ownership), 'watching')
+
+  // Still the active one: the reload's problem alone, the upload goes on.
+  const kept = await reloadFailing(null)
+  assert.equal(stateOf(kept.ownership), 'watching')
+  assert.equal(kept.ownership.snapshot().deployed, true)
+  assert.deepEqual(kept.problems.at(-1), { action: 'reload', code: 'b2c_failed' })
+
+  // The list cannot say: nothing is guessed, the reload's problem alone.
+  const unknown = await reloadFailing((b2c) => {
+    b2c.activateOn(SANDBOX_HOST, 'ws-someone')
+    b2c.fail.set('code list', 'b2c_timeout')
+  })
+  assert.equal(stateOf(unknown.ownership), 'watching')
+  assert.deepEqual(unknown.problems.at(-1), { action: 'reload', code: 'b2c_failed' })
+})
