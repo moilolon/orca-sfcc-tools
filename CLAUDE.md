@@ -107,7 +107,8 @@ Changing it needs the owner's yes.
       names that folder (`configRoot` of a call), so moving the focus never loses the sandbox;
       an answer made with another `dw.json` does not count for it; the id fired comes from a list
       read on the sandbox named at the press (read again when the last one was another's), and the
-      start or stop and every list of its follow carry that sandbox's id (`sandboxId`); a change of
+      start or stop and every list of its follow carry that sandbox's id (`sandboxId`), a refusal
+      of them said `sandbox_switched` (worded for the sandbox's state, not the upload's); a change of
       sandbox (`sandboxChanged()`) stops following, drops the id and every list asked before it, and
       the worker reads the list again), `status-bar.ts` (its two
       items' texts), `worker.ts` (requests, commands, `workspace.removed`; its state gives each
@@ -240,7 +241,12 @@ Changing it needs the owner's yes.
       to every `b2c debug` it starts): a change of sandbox whose id for the debugged folder is
       another one stops it, `sandbox_changed`. Every
       way out of a session disconnects first (a halted request is otherwise held), and a flag
-      in its storage makes the next start run a cleanup session after an unclean end.
+      in its storage makes the next start run a cleanup session after an unclean end. The flag is
+      kept per sandbox (`debugger.unclean`, the ids of the sandboxes that may hold a client): a
+      cleanup runs only for the sandbox the new session begins on, with its id expected, and a
+      flag of another sandbox waits until that one is chosen again. An older worker's `true`
+      names no sandbox: it is dropped with nothing cleaned (the next session on its sandbox
+      replaces the client with its own first `launch`).
     - `src/pieces/engine/` (phase 6, delivered with its **Problems** view since 6.5): the syntax
       layer, the checkout index, the queries and the problems (below), pure modules with no Node
       and no Orca imports (a test checks it) that the editor will load in its frame too,
