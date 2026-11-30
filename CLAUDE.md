@@ -90,8 +90,13 @@ Changing it needs the owner's yes.
       whatever it cannot tell (a quote right after a name, as in a JSX text's `it's`, starts no
       string): the word `orca` never written as a name, and `globalThis`, `window`, `self`,
       `frames`, `parent`, `top`, `opener`, `eval`, `Function`, `Reflect` and `defaultView` never
-      read but for a listed member, unless the module declares a local of that name itself. Orca's
-      worker API used only in `bridgedOrca(host)`. The tests stand in for
+      read but for a listed member; a local only of `parent`, `top` or `opener` (other windows,
+      which a sandboxed frame cannot read into) may be declared, never one of the frame's own
+      window, so a local `window` cannot make the window's pass elsewhere in the module; a `/`
+      after `++` or `--` divides. Orca's worker API used only in `bridgedOrca(host)`. The rules
+      guard against a slip, not against intent: a text rule cannot read every program as a parser
+      would, so code written to look like a string, a comment or a regular expression to it (a
+      division that only a parser tells from a regular expression) can still pass. The tests stand in for
       Orca's bridge as Orca does: `throughOrca()` and `orcaHost()` of `src/core/test-support.ts` turn
       a thrown code that is not the host's into `action_failed`, so a test that expects a refusal's
       code passes only through the bridge.
@@ -644,7 +649,10 @@ Changing it needs the owner's yes.
       credentials of each role, in the environment of the child process (`SFCC_SERVER`,
       `SFCC_CLIENT_ID`, …). Never in its arguments, never stored, logged, shown or put in an error
       message. With them goes how the role's client sends its secret to Account Manager, when the
-      file says it: `client-auth-method` (under the role's suffix, or an entry's own; values
+      file says it: `client-auth-method`, or the other spelling b2c's schema takes,
+      `clientAuthMethod` (b2c keeps whichever comes first in the file; the plugin reads both by
+      the same rule and refuses a role whose two spellings differ, `auth_method_invalid`, rather
+      than choosing) (under the role's suffix, or an entry's own; values
       `basic`, b2c's default, `basic-unencoded` and `body`, as the installed b2c's `dw.schema.json`
       and `--client-auth-method` help list them), as `SFCC_CLIENT_AUTH_METHOD`
       (`RoleConfig.clientAuthMethod`), never the flag, which stays out of `ALLOWED_FLAGS`. Without
@@ -751,11 +759,17 @@ Changing it needs the owner's yes.
       Releasing leaves the version active. A version already active cannot be activated again
       (b2c 2.11.0's SCAPI backend refuses it after the upload; its OCAPI one takes it as done), so
       each deploy first asks that sandbox's `code list` (its id expected, bounded): active, it
-      deploys without `--activate` and then runs `code activate <v> --reload`, as Reload does;
-      inactive, `--activate` as before; the list unavailable, `--activate`, and b2c's refusal is
-      read as the version being active (`isActiveRefusal`: Salesforce's own sentence naming that
-      version, since b2c gives no code for it), then the reload. A reload that fails after the
-      upload into the active version is Reload's problem, not a failed deploy. Every change of ownership goes through one queue, so
+      deploys without `--activate` and goes on to watching as after any deploy (the cartridges are
+      in the version that runs, as the watcher's own uploads are); inactive, `--activate` as
+      before; the list unavailable, `--activate`, and b2c's refusal is read as the version being
+      active (`isActiveRefusal`: Salesforce's own sentence naming that version, since b2c gives no
+      code for it). Nothing is activated or reloaded by itself: b2c's reload activates the first
+      other version of the list and then this one again, so it may pass through someone else's
+      version or a `.deleted_…` one; only a person's Reload runs it. When that Reload fails, the
+      sandbox's list (its id expected) says what is active: when the owner's version no longer is,
+      the watcher stops, the record is no longer a whole deploy and the upload fails `not_active`;
+      nothing is activated to repair it (a deploy does, with `--activate`); a list that cannot say
+      leaves the reload's problem alone. Every change of ownership goes through one queue, so
       there is never more than one watcher; every wait in it is bounded (host calls a few
       seconds, b2c calls their own timeout), release stops the watcher without waiting its turn,
       and after `dispose()` nothing queued starts and nothing is deployed. A version is deleted only on its workspace's
