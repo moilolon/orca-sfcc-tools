@@ -5,9 +5,12 @@
 // failure. Instead the worker answers it as a value, `{ $refusal: { code, … } }`, which Orca passes
 // unchanged, and the caller turns that value back into the same thrown error it already catches.
 //
-// The worker side wraps every handler (core's `bridgedOrca`, which is the only `orca` a piece is
-// given); the caller side wraps every `plugin.request` in `answered()`. A test walks the sources
-// so neither can be left out. No imports: the panel, the worker and the editor's frame load it.
+// Both sides are bridged by construction, each in one place: the worker's `orca` by core's
+// `bridgedOrca` (src/core/bridge.ts), the only `orca` a piece is given; the panel's `plugin` by
+// src/panel/bridge.ts, the only module that imports it from Orca; the frame's API by
+// `bridgedFrameApi`, which src/pieces/editor/app.ts takes Orca's global through. A test reads every
+// module's imports and globals, so none reaches Orca's own. No imports: the panel, the worker and
+// the editor's frame load it.
 
 /** The host's own error codes, the ones Orca passes through as they are (`HostErrorCode`). */
 export const HOST_ERROR_CODES: ReadonlySet<string> = new Set([
@@ -98,7 +101,7 @@ export class RefusedError extends Error {
 
 /**
  * A request's answer as its caller takes it: the answer itself, or, for a refusal, the error with
- * its code thrown again. Every `plugin.request` of a panel or frame goes through it.
+ * its code thrown again. Every `request` of a panel's or a frame's bridge goes through it.
  */
 export async function answered<T>(answer: Promise<T>): Promise<T> {
   const value = await answer
@@ -114,4 +117,45 @@ export function acrossOrca(error: unknown): Error & { code: string } {
   const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined
   const kept = typeof code === 'string' && HOST_ERROR_CODES.has(code) ? code : 'action_failed'
   return Object.assign(new Error(kept), { code: kept })
+}
+
+/** What a caller's bridge to the worker offers: `plugin` of a panel, `api.plugin` of a frame. */
+type PluginBridge = { request: (...args: never[]) => Promise<unknown> }
+
+/** Marks a bridge already made, so bridging it again changes nothing. */
+const BRIDGED = Symbol('bridged')
+
+/**
+ * A copy of Orca's object (which may be frozen, so it is neither changed nor proxied): it inherits
+ * from it, holds each of its methods bound to it (so none runs with another `this`), and `own`.
+ */
+function over<T extends object>(source: T, own: Record<string, unknown>): T {
+  const properties: PropertyDescriptorMap = { [BRIDGED]: { value: true } }
+  for (const key in source) {
+    const value = (source as Record<string, unknown>)[key]
+    if (typeof value === 'function') properties[key] = { value: value.bind(source), enumerable: true }
+  }
+  for (const [key, value] of Object.entries(own)) properties[key] = { value, enumerable: true }
+  return Object.create(source, properties) as T
+}
+
+/**
+ * The bridge to the worker as every caller is given it: Orca's own, with a `request` that takes
+ * its answer through `answered`. Nothing else of it changes, and any way of reaching `request` on
+ * it (an alias, `.call`, an element access, taking it apart) answers so. The panel's one is
+ * `src/panel/bridge.ts`; the frame's, `bridgedFrameApi`.
+ */
+export function bridgedPlugin<P extends PluginBridge>(source: P): P {
+  if ((source as unknown as Record<symbol, unknown>)[BRIDGED]) return source
+  const send = source.request as (...args: unknown[]) => Promise<unknown>
+  return over(source, { request: (...args: unknown[]) => answered(send.apply(source, args)) })
+}
+
+/**
+ * The editor frame's API with its `plugin` bridged: `src/pieces/editor/app.ts` takes Orca's
+ * global through it once, and every frame module is handed only this one.
+ */
+export function bridgedFrameApi<A extends { plugin: PluginBridge }>(api: A): A {
+  if ((api as unknown as Record<symbol, unknown>)[BRIDGED]) return api
+  return over(api, { plugin: bridgedPlugin(api.plugin) })
 }

@@ -11,7 +11,7 @@ import { remapLines, textLines } from '../../debugger/line-diff'
 import { EditorModel } from '../surface/model'
 import type { LineHighlight, LineMark } from '../surface/view'
 import type { OrcaFrameApi } from 'orca/frame'
-import { refusedAnswer } from '../../../core/refusal'
+import { bridgedFrameApi, refusedAnswer } from '../../../core/refusal'
 import { debugRequests } from './attach'
 import { DebugController, type DebugRequests } from './controller'
 import { debugMessages } from './i18n'
@@ -385,7 +385,7 @@ test('review round 4: a refusal the worker answers across Orca reaches the frame
   const model = new EditorModel(SCRIPT)
   const notices: string[] = []
   const controller = new DebugController(
-    debugRequests(api),
+    debugRequests(bridgedFrameApi(api)),
     { setMarks: () => {}, setClickable: () => {}, setHighlight: () => {}, reveal: () => {}, notify: (text) => notices.push(text) },
     (key, vars) => t(debugMessages, 'en', key, vars),
     () => model.buffer.lines

@@ -9,7 +9,8 @@
 //
 // What it shows comes from the worker already masked: the normalised first line, its fields, the
 // logger and the top frames of each signature. Never a host, a local path or a raw log entry.
-import { atom, Badge, Box, Button, Code, Collapsible, env, IconButton, plugin, read, RelativeTime, Row, Select, Stack, Text, update, type OrcaNode, type PanelContext } from 'orca'
+import { atom, Badge, Box, Button, Code, Collapsible, env, IconButton, read, RelativeTime, Row, Select, Stack, Text, update, type OrcaNode, type PanelContext } from 'orca'
+import { plugin } from '../../panel/bridge'
 import { t, wordError } from '../../core/i18n'
 import { ROLES, isRole, type Role } from '../../core/instances'
 import type { PanelSection } from '../../core/piece'
@@ -17,7 +18,6 @@ import { openSetup } from '../../panel/navigation'
 import { Empty, ErrorState, Group, LabelledRow, ListRow, MaskedText, Notice, NoticeLine, PAGE_SIZE, ShowMore, StateBadge, StateMark } from '../../panel/ui'
 import { messages, openFailureKey, ROLE_KEYS, type ErrorsMessageKey } from './i18n'
 import { isOlderAnswer, type ErrorFrame, type ErrorRow, type RoleErrors } from './protocol'
-import { answered } from '../../core/refusal'
 
 /** The environment picked, kept across runs of the plugin. */
 const pickedRole = atom<string>('errorsRole', 'sandbox', { persist: 'plugin' })
@@ -69,7 +69,7 @@ function fail(role: Role, error: unknown): void {
 
 async function load(role: Role): Promise<void> {
   try {
-    keep(role, await answered(plugin.request('errors.list', { role })))
+    keep(role, await plugin.request('errors.list', { role }))
   } catch (error) {
     fail(role, error)
   }
@@ -89,15 +89,15 @@ async function act(role: Role, name: string, send: () => Promise<RoleErrors>): P
 
 function refresh(role: Role): Promise<void> {
   // The worker answers at once, reading; `errors.changed` brings the list once the read ended.
-  return act(role, 'refresh', () => answered(plugin.request('errors.refresh', { role })))
+  return act(role, 'refresh', () => plugin.request('errors.refresh', { role }))
 }
 
 function mark(role: Role, signatures: string[], name: string): Promise<void> {
-  return act(role, name, () => answered(plugin.request('errors.mark', { role, signatures })))
+  return act(role, name, () => plugin.request('errors.mark', { role, signatures }))
 }
 
 async function forget(role: Role, signature: string): Promise<void> {
-  await act(role, `forget:${signature}`, () => answered(plugin.request('errors.forget', { role, signature })))
+  await act(role, `forget:${signature}`, () => plugin.request('errors.forget', { role, signature }))
   // A forgotten error is gone from the list: its detail closes with it.
   if (read(openError) === signature) update(openError, () => null)
 }
@@ -105,7 +105,7 @@ async function forget(role: Role, signature: string): Promise<void> {
 async function openFrame(role: Role, signature: string, frame: number): Promise<void> {
   update(openProblem, () => null)
   try {
-    const result = await answered(plugin.request('errors.open', { role, signature, frame }))
+    const result = await plugin.request('errors.open', { role, signature, frame })
     if (!result.opened) update(openProblem, () => result.reason ?? 'action_failed')
   } catch (error) {
     update(openProblem, () => codeOf(error))
@@ -118,7 +118,7 @@ async function addBreakpoint(locale: string, frame: ErrorFrame): Promise<void> {
   update(breakpointNote, () => null)
   const name = `${fileName(frame.path)}:${frame.line}`
   try {
-    await answered(plugin.request('debugger.breakpoint', { path: frame.path, line: frame.line, on: true }))
+    await plugin.request('debugger.breakpoint', { path: frame.path, line: frame.line, on: true })
     update(breakpointNote, () => ({ ok: true, text: text(locale, 'breakpointAdded', { name }) }))
   } catch {
     // The debugger words why in its own view; here, only that it did not happen.

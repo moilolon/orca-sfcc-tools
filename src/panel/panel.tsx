@@ -14,7 +14,6 @@ import {
   env,
   Heading,
   IconButton,
-  plugin,
   read,
   Row,
   Select,
@@ -29,10 +28,10 @@ import {
   type PanelContext
 } from 'orca'
 import { CORE_MESSAGES, t, wordError, type CoreMessageKey } from '../core/i18n'
-import { answered } from '../core/refusal'
 import { ROLES, type ConfigState, type Role, type RoleState } from '../core/instances'
 import type { PanelSection, PieceId } from '../core/piece'
 import type { CoreStatus } from '../protocol'
+import { plugin } from './bridge'
 import { lastView } from './navigation'
 import { SECTIONS } from './sections'
 import { ErrorState, Group, LabelledRow, ListRow, Notice, NOTICE_MAX_CHARS, StateBadge, TONES, type StateTone } from './ui'
@@ -112,7 +111,7 @@ async function load(): Promise<void> {
   set(loading, true)
   const file = readCustomFile()
   try {
-    set(status, await answered(plugin.request('core.status', { locale: env.locale }, { timeoutMs: 60_000 })))
+    set(status, await plugin.request('core.status', { locale: env.locale }, { timeoutMs: 60_000 }))
     set(problem, null)
   } catch (error) {
     set(problem, codeOf(error))
@@ -128,7 +127,7 @@ async function chooseSandbox(name: string | null): Promise<void> {
   // The file whose names were shown: the worker refuses the choice for any other.
   const file = read(status)?.sandbox?.file ?? ''
   try {
-    set(status, await answered(plugin.request('core.chooseSandbox', { name, file }, { timeoutMs: 60_000 })))
+    set(status, await plugin.request('core.chooseSandbox', { name, file }, { timeoutMs: 60_000 }))
     set(problem, null)
   } catch (error) {
     const code = codeOf(error)

@@ -7,13 +7,13 @@
 // What it shows comes from the worker, masked: a file's path in the workspace and the names a
 // problem's message is made of (an attribute, a template, a key). Never a host or a value of
 // dw.json. The words are this piece's (`i18n.ts`), from each problem's code.
-import { atom, Box, Button, Code, env, IconButton, Input, plugin, read, RelativeTime, Row, Select, Skeleton, Stack, Text, update, type OrcaNode, type PanelContext } from 'orca'
+import { atom, Box, Button, Code, env, IconButton, Input, read, RelativeTime, Row, Select, Skeleton, Stack, Text, update, type OrcaNode, type PanelContext } from 'orca'
+import { plugin } from '../../panel/bridge'
 import { t } from '../../core/i18n'
 import type { PanelSection } from '../../core/piece'
 import { Empty, ErrorState, ListRow, Notice, NoticeLine, PAGE_SIZE, ShowMore, StateBadge, StateMark, MAX_ROWS, type StateTone } from '../../panel/ui'
 import { messages, openFailureKey, problemMessage, type EngineMessageKey } from './i18n'
 import type { Problem, ProblemCounts, ProblemFile, ProblemsList, ProblemsOfFile, Severity, SeverityFilter } from './protocol'
-import { answered } from '../../core/refusal'
 
 /** The severity shown, kept across runs of the plugin. */
 const severityFilter = atom<string>('engineSeverity', 'all', { persist: 'plugin' })
@@ -61,7 +61,7 @@ function fileName(path: string): string {
 async function loadList(): Promise<void> {
   const mine = ++asked
   try {
-    const answer = await answered(plugin.request('engine.problems.list', { severity: currentSeverity(), search: read(searchText), limit: read(listLimit) }))
+    const answer = await plugin.request('engine.problems.list', { severity: currentSeverity(), search: read(searchText), limit: read(listLimit) })
     if (mine !== asked) return
     const json = JSON.stringify(answer)
     if (json !== lastJson) {
@@ -79,7 +79,7 @@ async function loadFile(): Promise<void> {
   if (path === null) return
   const mine = ++askedFile
   try {
-    const answer = await answered(plugin.request('engine.problems.file', { path, severity: currentSeverity(), search: read(searchText), limit: read(fileLimit) }))
+    const answer = await plugin.request('engine.problems.file', { path, severity: currentSeverity(), search: read(searchText), limit: read(fileLimit) })
     if (mine !== askedFile) return
     const json = JSON.stringify(answer)
     if (json !== lastFileJson) {
@@ -143,7 +143,7 @@ function showFile(path: string | null): void {
 
 async function retry(): Promise<void> {
   try {
-    const answer = await answered(plugin.request('engine.problems.refresh', {}))
+    const answer = await plugin.request('engine.problems.refresh', {})
     lastJson = JSON.stringify(answer)
     update(listAnswer, () => answer)
     update(failure, () => null)
@@ -155,7 +155,7 @@ async function retry(): Promise<void> {
 async function openAt(path: string, problem: Problem): Promise<void> {
   update(openProblem, () => null)
   try {
-    const result = await answered(plugin.request('engine.problems.open', { path, line: problem.line, column: problem.column }))
+    const result = await plugin.request('engine.problems.open', { path, line: problem.line, column: problem.column })
     if (!result.opened) update(openProblem, () => result.reason ?? 'action_failed')
   } catch (error) {
     update(openProblem, () => codeOf(error))

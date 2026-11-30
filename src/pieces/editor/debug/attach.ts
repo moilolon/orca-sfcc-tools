@@ -16,7 +16,6 @@ import { DebugController, type DebugRequests, type DebugWords } from './controll
 import type { Section, ValueAt } from '../features/ui'
 import { HoverReader } from './expression'
 import { debugMessages } from './i18n'
-import { answered } from '../../../core/refusal'
 
 export type AttachedDebug = {
   /** Orca flushed this editor for a save. */
@@ -30,14 +29,15 @@ export type AttachedDebug = {
 }
 
 /**
- * The debugger's requests as the frame makes them: each answer through `answered`, so a refusal
- * (`not_script`, `line_changed`) reaches the controller as the error with its code, across Orca.
+ * The debugger's requests as the frame makes them, on the frame's bridged API (`bridgedFrameApi`
+ * of src/core/refusal.ts): a refusal (`not_script`, `line_changed`) reaches the controller as the
+ * error with its code, across Orca.
  */
 export function debugRequests(api: Pick<OrcaFrameApi, 'plugin'>): DebugRequests {
   return {
-    file: (input) => answered(api.plugin.request('debugger.file', input)),
-    breakpoint: (input) => answered(api.plugin.request('debugger.breakpoint', input)),
-    hover: (input) => answered(api.plugin.request('debugger.hover', input))
+    file: (input) => api.plugin.request('debugger.file', input),
+    breakpoint: (input) => api.plugin.request('debugger.breakpoint', input),
+    hover: (input) => api.plugin.request('debugger.hover', input)
   }
 }
 
