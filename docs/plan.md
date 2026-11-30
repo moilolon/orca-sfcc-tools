@@ -14,12 +14,16 @@ What is built is what `main` holds; this file is the plan for the rest.
    The plugin reads the workspace's `dw.json` for one purpose: to tell `b2c` which host and
    credentials each environment uses. One module reads it, and what it reads goes to `b2c` in
    the environment of the process it starts and nowhere else: it is never stored, logged,
-   shown in a panel or sent anywhere.
+   shown in a panel or sent anywhere. One exception, since phase 8: the names of the sandboxes
+   the file lists under `configs` are shown in the setup view, for the owner to choose one, and
+   the name chosen is kept on the machine. A name is no host and no credential, and nothing of
+   the plugin leaves the machine.
 3. The repository is public and holds nothing of any project it is used on: no hosts, sandbox
    names, credentials or customer data, in code, tests, fixtures, commits or pull requests.
    Every fixture is invented.
 4. One plugin holds everything.
-5. With several worktrees and one sandbox, the workspace that uploads is picked by hand and
+5. With several worktrees and one sandbox at a time (the one of the file's plain keys, or the
+   one of its `configs` chosen in the setup view), the workspace that uploads is picked by hand and
    never follows the focused workspace. Each workspace has its own code version: activated when
    the workspace is picked, deleted when the workspace is removed. The workspace the plugin works
    on (whose `dw.json` is read and whose checkout is indexed) is the uploading one; else the
@@ -486,6 +490,56 @@ plugin's editor goes through `src/core/open-file.ts` (`orca plugin open <key> --
 and scrolling inside Orca, the rest is checked with the owner. Every answer crosses from the editor to the worker, so latency is
 measured in 7.2. Identical files in several cartridges make S3 ambiguous by nature.
 
+### Phase 8. Sandbox selector
+
+**Scope.** A `dw.json` may hold other sandboxes under `configs`, as `b2c` reads them: each with
+a `name`, a `hostname` and credentials of its own. The setup view lists their names and the
+owner chooses which one is the `sandbox` role: the plain keys (as today, the default) or one
+entry. One sandbox at a time; the other three roles do not change.
+
+**Out.** Several sandboxes at once (two uploads, two debug sessions, two status lines). Choosing
+an instance for `development`, `staging` or `production`. Editing `dw.json`.
+
+**Files.** `src/core/{dw-config,b2c,workspaces,store,i18n}.ts`, `src/protocol.ts`, the setup view
+of `src/panel/panel.tsx`, `src/pieces/sandbox/{ownership,status,worker}.ts`,
+`src/pieces/errors/{seen,data-folder,worker}.ts`, `src/pieces/debugger/session.ts`, tests beside
+each, `CLAUDE.md`.
+
+**Contract.**
+- `dw-config.ts` reads the entry chosen for the sandbox role, with no fallback to the plain
+  keys, and says which names the file lists. A name chosen that the file no longer lists leaves
+  the role `incomplete` (`sandbox_not_found`), never the plain keys in its place.
+- The choice is kept per configuration file (the folder `b2c.configFolder()` names), in core's
+  storage, so the worktrees that share a file share it. `core.status` gives the names and the
+  one chosen; `core.chooseSandbox { name | null }` sets it.
+- The values of every entry of `configs` are masked and refused in arguments like the rest of
+  the file, chosen or not.
+- `b2c.sandboxId(options)`: a hash of the sandbox's host, salted per machine, for a piece to
+  tell one sandbox from another without holding its host.
+- **Code versions.** A version is kept with the id of the sandbox it was deployed to and is
+  deleted only when the sandbox role still has that id; otherwise it is listed as not deletable,
+  as one whose file is gone. Changing the sandbox while a workspace uploads stops the upload,
+  and the workspace shows that a deploy is needed.
+- **Seen list.** One list per sandbox: `seen.json` keeps the plain keys' sandbox under
+  `sandbox`, as today, and an entry of `configs` under `sandbox:<name>`. The read cursor is per
+  list too.
+- A debug session and a sandbox start or stop followed over several calls belong to the sandbox
+  they began on: a change ends the session and stops following.
+
+**Accepted when.**
+- Tests: the role from an entry, from the plain keys and from a name no longer listed; masking
+  of an entry not chosen; a version of another sandbox never deleted; a change while uploading;
+  the two seen lists apart.
+- Captures of the setup view with the plain keys chosen, with an entry chosen and with a name
+  the file no longer lists.
+- On a real `dw.json` with two sandboxes: status, an upload and a log read on each, and a
+  version of the first left alone after changing to the second.
+
+**Spikes.** None. **Depends on** phases 2, 3 and 5.
+
+**Risks.** Deleting a code version on the wrong sandbox, which the sandbox id is there to
+prevent. A name shown in a capture: fixtures use invented names.
+
 ## 7. Task graph
 
 ```mermaid
@@ -505,6 +559,9 @@ graph TD
   P65 --> P72
   P71 --> P73[7.3 Breakpoints]
   P5 --> P73
+  P2 --> P8[8 Sandbox selector]
+  P3 --> P8
+  P5 --> P8
 ```
 
 Every phase node stands for the same chain: implementer, reviewer, fixer until the reviewer
