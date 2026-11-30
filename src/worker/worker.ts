@@ -9,7 +9,7 @@ import { translator } from '../core/i18n'
 import { PIECE_IDS, type Disposable, type PieceContext, type PieceId, type WorkerPiece } from '../core/piece'
 import { bridgedOrca } from '../core/bridge'
 import { createSandboxChoices } from '../core/sandbox-choice'
-import { createSettings, createSettingsScope, fromHome, toHome } from '../core/settings'
+import { createSettings, createSettingsScope, fromHome, SETTINGS_RETRY_MS, toHome } from '../core/settings'
 import { createStore } from '../core/store'
 import { createWorkspaces, isLocal } from '../core/workspaces'
 import type { CoreStatus } from '../protocol'
@@ -64,7 +64,9 @@ export function createActivate(overrides: WorkerOverrides = {}) {
     const settings = createSettings({
       store: coreStore,
       scope: createSettingsScope({ locate: (target) => workspaces.locate(target), configFolder: (root) => b2c.configFolder(root), platform }),
-      token: async (scope) => createHash('sha256').update(`${await choices.salt()}\nsettings\n${scope}`).digest('hex')
+      token: async (scope) => createHash('sha256').update(`${await choices.salt()}\nsettings\n${scope}`).digest('hex'),
+      // Started while Orca could not say which project is worked on: asked again until it can.
+      retry: { ms: SETTINGS_RETRY_MS, setTimer: (run, ms) => setTimeout(run, ms), clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>) }
     })
     let locale = await coreStore.get<string>('locale', 'en')
     const log = (message: string) => orca.log(message)
@@ -81,6 +83,8 @@ export function createActivate(overrides: WorkerOverrides = {}) {
     let changePosted = false
 
     const handlers: Disposable[] = [
+      // Its retry, while no project was told yet.
+      settings,
       orca.panels.handle('core.status', async (input) => {
         if (typeof input?.locale === 'string' && input.locale && input.locale !== locale) {
           locale = input.locale
@@ -158,7 +162,7 @@ export function createActivate(overrides: WorkerOverrides = {}) {
       const active = await workspaces.active?.().catch(() => null)
       const workspace = active ? { name: active.workspace.name, reason: active.reason } : null
       shownWorkspace = active?.workspace.id ?? null
-      const { scope, values, b2cPathSet, token, unknown } = await settings.state()
+      const { scope, sure, values, b2cPathSet, token, unknown } = await settings.state()
       const { b2cPath: _machine, ...own } = values
       return {
         b2c: found,
@@ -167,7 +171,8 @@ export function createActivate(overrides: WorkerOverrides = {}) {
         pieces: [...PIECE_IDS],
         workspace,
         sandbox: sandbox ?? { names: [], chosen: null, file: null, plain: null },
-        settings: { values: own, kept: scope !== null, token, ...(unknown ? { unknown: true } : {}), b2cPath: toHome(b2cPathSet, home, platform) }
+        // `unknown`: never told, the defaults unread; `stale`: the last ones told, while Orca cannot say.
+        settings: { values: own, kept: scope !== null, token, ...(unknown ? { unknown: true } : sure ? {} : { stale: true }), b2cPath: toHome(b2cPathSet, home, platform) }
       }
     }
 

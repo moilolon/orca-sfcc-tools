@@ -50,7 +50,7 @@ async function settle(): Promise<void> {
 }
 
 /** `scope`: where each target's settings are kept (a project switch); by default, all in the test's project. */
-async function mount(host: MockHost, roots: Record<string, CheckoutFiles>, extra: Partial<EngineDeps> = {}, scope?: (target: ScopeTarget) => string | null) {
+async function mount(host: MockHost, roots: Record<string, CheckoutFiles>, extra: Partial<EngineDeps> = {}, scope?: (target: ScopeTarget) => string | null | undefined) {
   const timers: Timer[] = []
   const watched: { root: string; onChange: (path: string) => void; onError: () => void; disposed: boolean }[] = []
   const piece = createEnginePiece({
@@ -753,5 +753,23 @@ test('a project switch: the engine reads the ref of the project it indexes, swit
   await settings().set('readMetadataRef', true)
   await settle()
   assert.deepEqual((await ready()).index?.storefronts.map((s) => s.id), ['Shop'])
+  await dispose()
+})
+
+test('review round 2: an index built while the project could not be told takes its project’s ref once it is told', async () => {
+  const commit = 'a'.repeat(40)
+  const ref = new FakeRef({ 'origin/data/metadata': commit }, { [commit]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_base</custom-cartridges></site>' } })
+  const files = fixtureFiles()
+  files.delete('sites')
+  // The shop's project has the ref switched off; the worker starts before Orca can say so.
+  let known = false
+  const host = hostFor('w-shop', {}, { 'core.settings': { 'project:shop': { readMetadataRef: false } } as never })
+  const { ready, settings, dispose } = await mount(host, { 'C:/work/shop': files }, { git: () => ref }, () => (known ? 'project:shop' : undefined))
+  assert.deepEqual((await ready()).index?.storefronts.map((s) => s.id), ['Shop'], 'built with the default ref meanwhile')
+  known = true
+  await settings().refresh()
+  await settle()
+  const told = await ready()
+  assert.deepEqual([told.index?.pathSource, told.index?.storefronts.length], ['none', 0], 'its project’s: switched off')
   await dispose()
 })

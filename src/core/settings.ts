@@ -228,7 +228,12 @@ export type CoreSettings = Settings & {
   set(key: string, value: unknown, options?: { token?: string }): Promise<boolean>
   /** Reads again which project is worked on, and tells the listeners of each value now another. */
   refresh(): Promise<void>
+  /** Stops asking again for a project not told yet (`retry`). */
+  dispose(): void
 }
+
+/** How often the project worked on is asked again while a read was refused and none was ever told. */
+export const SETTINGS_RETRY_MS = 5_000
 
 /** The storage keys, in core's namespace: the values per scope, and the machine's b2c path. */
 export const PROJECTS_KEY = 'settings'
@@ -328,8 +333,19 @@ export function createSettingsScope(deps: { locate: (target: ScopeTarget) => Pro
  * A change is told once per key, from the newest state of the workspace worked on told for sure: an
  * older read that ends after a newer one, a read of another target, or a guess while the list cannot
  * say, tells nothing.
+ *
+ * A read refused before any state was told (the worker started while Orca could not say which
+ * project is worked on) leaves its reader on what it had: the first state told for sure is then told
+ * as a change of every key, once, so every reader reads it, whichever came first, the reader's start
+ * or the first good list. Until it is told, the project worked on is asked again on each good answer
+ * for another target, and every `retry.ms` when `retry` is given.
  */
-export function createSettings(deps: { store: Pick<Store, 'get' | 'set' | 'delete'>; scope: SettingsScope; token?: (scope: string) => Promise<string> }): CoreSettings {
+export function createSettings(deps: {
+  store: Pick<Store, 'get' | 'set' | 'delete'>
+  scope: SettingsScope
+  token?: (scope: string) => Promise<string>
+  retry?: { ms: number; setTimer: (run: () => void, ms: number) => unknown; clearTimer: (handle: unknown) => void }
+}): CoreSettings {
   const { store } = deps
   const tokenOf = deps.token ?? (async (scope: string) => scope)
   const listeners = new Set<(key: SettingKey) => void>()
@@ -337,6 +353,27 @@ export function createSettings(deps: { store: Pick<Store, 'get' | 'set' | 'delet
   /** The last state told, and the number of the read it came from. */
   let told: { values: SettingsValues; ticket: number } | null = null
   let tickets = 0
+  /** A read was refused before any state was told: the first one told goes to every listener. */
+  let missed = false
+  let retryTimer: unknown = null
+  let disposed = false
+
+  function stopRetry(): void {
+    if (retryTimer !== null) deps.retry?.clearTimer(retryTimer)
+    retryTimer = null
+  }
+
+  /** A read could not tell its project: when none was ever told, it is told once it can be. */
+  function refused(): void {
+    if (told || disposed) return
+    missed = true
+    if (deps.retry && retryTimer === null) {
+      retryTimer = deps.retry.setTimer(() => {
+        retryTimer = null
+        void compute().catch(() => undefined)
+      }, deps.retry.ms)
+    }
+  }
 
   async function b2cPathSet(): Promise<string> {
     const check = checkSetting('b2cPath', await store.get<JsonValue>(B2C_PATH_KEY, ''))
@@ -353,10 +390,13 @@ export function createSettings(deps: { store: Pick<Store, 'get' | 'set' | 'delet
     const ticket = ++tickets
     await writes.catch(() => undefined)
     const answer = await deps.scope(target)
+    const worked = target.configRoot === undefined && target.workspaceId === undefined
+    if (!answer || (worked && !answer.sure)) refused()
     if (!answer) return null
     const values = await valuesOf(answer.scope)
-    const worked = target.configRoot === undefined && target.workspaceId === undefined
     if (worked && answer.sure) observe(values, ticket)
+    // Orca answers again: the project worked on, never told yet, is read now.
+    else if (answer.sure && missed && !told) void compute().catch(() => undefined)
     return { answer, values }
   }
 
@@ -365,9 +405,15 @@ export function createSettings(deps: { store: Pick<Store, 'get' | 'set' | 'delet
     if (told && ticket < told.ticket) return
     const before = told?.values
     told = { values, ticket }
-    if (!before) return
+    // The first state told: a change of every key when a read was refused before it, else none.
+    const all = !before && missed
+    if (all) {
+      missed = false
+      stopRetry()
+    }
+    if (!before && !all) return
     for (const key of Object.keys(values) as SettingKey[]) {
-      if (same(before[key], values[key])) continue
+      if (before && same(before[key], values[key])) continue
       for (const listener of [...listeners]) {
         try {
           listener(key)
@@ -407,6 +453,10 @@ export function createSettings(deps: { store: Pick<Store, 'get' | 'set' | 'delet
     },
     async refresh() {
       await compute()
+    },
+    dispose() {
+      disposed = true
+      stopRetry()
     },
     async set(key, value, options = {}) {
       const check = checkSetting(key, value)

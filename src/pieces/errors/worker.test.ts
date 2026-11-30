@@ -1227,3 +1227,32 @@ test('review fault 1: a read whose folder’s project cannot be told reads nothi
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('review round 2 probe: a project first told after an unknown start gets its timer', async () => {
+  const root = makeWorkspace()
+  try {
+    let known = false
+    const scope = (target: ScopeTarget) => (target.configRoot === root || known ? 'project:shop' : undefined)
+    const host = mockHost({
+      capabilities: CAPABILITIES,
+      storage: { 'core.settings': { 'project:shop': { errorsInterval: 5 } } },
+      results: {
+        'workspace.list': { workspaces: [{ id: 'w1', kind: 'folder', name: 'shop', path: root, branch: null, hostId: 'local' }], truncated: false },
+        'workspace.readContext': { workspaceId: 'w1', branch: '', displayName: 'shop', terminals: [] }
+      }
+    })
+    const { worker, live, settings } = await mountPiece(host, b2cAnswering(), {}, (b2c) => b2c, scope)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(live().length, 0, 'no timer while the project cannot be told')
+    // Orca answers again; core reads the setup (as on a focus change, or the panel's status).
+    known = true
+    await settings().refresh()
+    await settings().state()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.equal((await settings().read()).errorsInterval, 5, 'the project reads every 5 minutes')
+    assert.equal(live().length, 1, 'and its timer runs')
+    await worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

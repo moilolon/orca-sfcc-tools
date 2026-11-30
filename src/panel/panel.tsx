@@ -522,7 +522,7 @@ const ACTIVE_REASONS = { uploading: 'activeUploading', focused: 'activeFocused',
  * that does not say leaves both out), and the source, in a word; its state; when it cannot be
  * used, how to fix it.
  */
-function ConfigFile({ config, busy, workspace, kept, unknown }: { config: ConfigState; busy: boolean; workspace: CoreStatus['workspace']; kept: boolean; unknown: boolean }) {
+function ConfigFile({ config, busy, workspace, kept, unknown, stale }: { config: ConfigState; busy: boolean; workspace: CoreStatus['workspace']; kept: boolean; unknown: boolean; stale: boolean }) {
   const recheck = { label: text('recheck'), icon: 'refresh' as const, disabled: busy, onPress: () => void load() }
   return (
     <Group title={text('configGroup')}>
@@ -533,7 +533,12 @@ function ConfigFile({ config, busy, workspace, kept, unknown }: { config: Config
       </LabelledRow>
       {config === 'invalid' ? <Notice tone="failed" title={text('configInvalidTitle')} detail={text('configInvalidFix')} action={recheck} /> : null}
       {config === 'missing' ? <Notice tone="attention" title={text('configMissingTitle')} detail={text('configMissingFix')} action={recheck} /> : null}
-      {unknown ? <NoticeLine tone="attention" text={text('settingsUnknown')} action={{ label: text('recheck'), icon: 'refresh', disabled: busy, onPress: () => void load() }} /> : kept ? null : <NoticeLine tone="off" text={text('settingsNotKept')} />}
+      {unknown || stale ? (
+        // Why the settings cannot be changed now, and a way to ask Orca again.
+        <NoticeLine tone="attention" text={text(unknown ? 'settingsUnknown' : 'settingsStale')} action={{ label: text('recheck'), icon: 'refresh', disabled: busy, onPress: () => void load() }} />
+      ) : kept ? null : (
+        <NoticeLine tone="off" text={text('settingsNotKept')} />
+      )}
     </Group>
   )
 }
@@ -594,7 +599,7 @@ function SetupView({ sections, failed, locale, busy }: { sections: readonly Pane
         <Stack gap="md">
           <Environments current={current} busy={busy} />
           <SandboxChoice current={current} busy={busy} />
-          <ConfigFile config={current.config} busy={busy} workspace={current.workspace} kept={current.settings?.kept ?? true} unknown={current.settings?.unknown === true} />
+          <ConfigFile config={current.config} busy={busy} workspace={current.workspace} kept={current.settings?.kept ?? true} unknown={current.settings?.unknown === true} stale={current.settings?.stale === true} />
           <B2cState value={current.b2c} busy={busy} path={current.settings?.b2cPath ?? null} />
           <CodeVersions current={current} busy={busy} />
           <ErrorReads current={current} busy={busy} />

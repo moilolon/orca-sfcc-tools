@@ -16,7 +16,7 @@ import { createPanel, LABEL_MAX_CHARS, ORCA_LIMITS, SLOW_VIEW_MS, treeCost, VIEW
 import { CHECKS } from './checks'
 import { mergeScenarios, opensOwnView, READY_STATUS, viewOf as namedView } from './scenarios'
 import { SECTIONS } from './sections'
-import { Actions, Group, ListRow, StateBadge } from './ui'
+import { Actions, Group, ListRow, NOTICE_MAX_CHARS, StateBadge } from './ui'
 import { BAR_KEY, SETUP_VIEW, viewBoxKey } from './views'
 import { orcaHost } from '../core/test-support'
 
@@ -1418,6 +1418,34 @@ test('review fault 5: every label of the settings fits a label, 24 characters, i
     for (const button of panel.findAll({ type: 'Button' })) if (button.text) labels.push(button.text)
     assert.ok(labels.length >= 20, `${locale}: ${labels.length} labels`)
     for (const label of labels) assert.ok(label.length <= LABEL_MAX_CHARS, `${locale} "${label}": ${label.length} characters`)
+    panel.unmount()
+  }
+  panel = undefined
+})
+
+test('review round 2: settings that cannot be changed now say why in one line, with a way to ask again, in both languages', async () => {
+  for (const [locale, line, recheck] of [
+    ['en', 'Orca did not list this project just now: nothing can be set.', 'Check again'],
+    ['es', 'Orca no ha listado este proyecto ahora: no se puede cambiar nada.', 'Comprobar']
+  ] as const) {
+    let reads = 0
+    const status: CoreStatus = { ...ALL_READY, settings: { ...SETTINGS, token: null, stale: true } }
+    const host = orcaHost({
+      capabilities: CAPABILITIES,
+      requests: {
+        'core.status': () => {
+          reads++
+          return status
+        }
+      }
+    })
+    panel = await mount(CORE, { host, locale })
+    assert.ok(panel.find({ text: line }), locale)
+    assert.ok(line.length <= NOTICE_MAX_CHARS)
+    assert.equal(panel.find({ type: 'Input', label: locale === 'es' ? 'Prefijo de versión' : 'Code version prefix' })?.disabled, true)
+    const before = reads
+    await panel.press({ type: 'Button', text: recheck })
+    assert.equal(reads, before + 1, 'asked again')
     panel.unmount()
   }
   panel = undefined

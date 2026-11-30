@@ -14,6 +14,7 @@ import {
   LOG_FILES,
   PROJECT_SETTING_KEYS,
   PROJECTS_KEY,
+  SETTINGS_RETRY_MS,
   projectScope,
   toHome,
   type Located,
@@ -291,4 +292,55 @@ test('the setup view shows the b2c path with the home folder as ~, and takes ~ b
   assert.equal(fromHome('~', '/home/ana'), '/home/ana')
   assert.equal(fromHome('~ana/b2c', '/home/ana'), '~ana/b2c', 'another user’s folder is not expanded')
   assert.equal(fromHome('b2c', '/home/ana'), 'b2c')
+})
+
+test('review round 2: a project first told after a refused read is told to every reader, once, whichever comes first', async () => {
+  const memory = memoryStore({ [PROJECTS_KEY]: { 'project:p-shop': { errorsInterval: 15 } } })
+  let known = false
+  const timers: { run: () => void; ms: number; cleared: boolean }[] = []
+  const settings = createSettings({
+    store: memory.store,
+    scope: async (target = {}) => (known || target.configRoot === '/work/other' ? { scope: 'project:p-shop', sure: true } : null),
+    retry: {
+      ms: SETTINGS_RETRY_MS,
+      setTimer: (run, ms) => {
+        const timer = { run, ms, cleared: false }
+        timers.push(timer)
+        return timer
+      },
+      clearTimer: (timer) => void ((timer as { cleared: boolean }).cleared = true)
+    }
+  })
+  const heard: SettingKey[] = []
+  settings.onDidChange((key) => heard.push(key))
+  // A reader started while Orca could not say: refused, and asked again later.
+  await assert.rejects(settings.read(), (error: unknown) => (error as { code?: string }).code === 'settings_unavailable')
+  assert.deepEqual(timers.map((timer) => timer.ms), [SETTINGS_RETRY_MS])
+  // Orca answers again: the retry reads the project worked on and tells every key, once.
+  known = true
+  timers[0].run()
+  for (let i = 0; i < 20 && heard.length === 0; i++) await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(heard.slice().sort(), Object.keys(DEFAULT_SETTINGS).sort())
+  assert.equal(timers.length, 1, 'no retry once told')
+  heard.length = 0
+  await settings.refresh()
+  assert.deepEqual(heard, [], 'once')
+  // Orca cannot say again after it was told: nothing more is told, and nothing asked again.
+  known = false
+  await assert.rejects(settings.read())
+  assert.deepEqual([heard, timers.length], [[], 1])
+  settings.dispose()
+})
+
+test('review round 2: a good answer for another target reads the project worked on, never told yet', async () => {
+  let known = false
+  const settings = createSettings({ store: memoryStore().store, scope: async (target = {}) => (known || target.configRoot ? { scope: 'project:p-shop', sure: true } : null) })
+  const heard: SettingKey[] = []
+  settings.onDidChange((key) => heard.push(key))
+  await assert.rejects(settings.read())
+  known = true
+  // The runner reads a folder: Orca answers again, so the project worked on is read and told.
+  await settings.suffixes({ configRoot: '/work/shop' })
+  for (let i = 0; i < 20 && heard.length === 0; i++) await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(heard.length, Object.keys(DEFAULT_SETTINGS).length)
 })

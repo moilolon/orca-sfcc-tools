@@ -73,9 +73,22 @@ const CODES = [
   'log_files_invalid',
   'b2c_path_invalid',
   'settings_no_project',
+  'settings_unavailable',
+  'settings_scope_changed',
+  'data_file_invalid',
+  'data_file_version',
+  'lock_timeout',
+  'data_file_failed',
   'timeout',
   'action_failed'
 ]
+
+test('the list of codes holds every error core words, so none goes untested', () => {
+  const worded = Object.keys(CORE_MESSAGES.en)
+    .filter((key) => key.startsWith('error.') && key !== 'error.unknown')
+    .map((key) => key.slice('error.'.length))
+  assert.deepEqual(worded.filter((code) => !CODES.includes(code)), [])
+})
 
 test('words every error code the panel can get, in both languages, and an unknown one', () => {
   for (const code of CODES) {

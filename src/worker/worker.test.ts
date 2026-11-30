@@ -645,3 +645,11 @@ test('review fault 1: a list cut short keeps the project’s values: no defaults
     assert.deepEqual(heard, [], 'no change was told')
     assert.deepEqual(worker.host.data().storage['core.settings'], { 'project:p-shop': { codeVersionPrefix: 'shop_' } }, 'nothing kept under another key')
   }))
+
+test('review round 2: a list cut short after the project was told says so: the last values, stale, nothing to set', () =>
+  twoProjects(async ({ worker, host }) => {
+    await setting(worker, { key: 'codeVersionPrefix', value: 'shop_' })
+    host.respond('workspace.list', { workspaces: [], truncated: true })
+    const status = await worker.request('core.status', {})
+    assert.deepEqual([status.settings?.values.codeVersionPrefix, status.settings?.stale, status.settings?.token, status.settings?.unknown], ['shop_', true, null, undefined])
+  }))

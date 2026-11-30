@@ -2522,3 +2522,19 @@ test('review fault 1: a folder whose project cannot be told reads nothing, rathe
     rmSync(shop, { recursive: true, force: true })
   }
 })
+
+test('review round 2: the runner reads nothing while a folder’s project cannot be told, and its own keys once it is', async () => {
+  const shop = makeWorkspace()
+  try {
+    let known = false
+    const settings = storedSettings(memoryStorage({ 'core.settings': { 'project:shop': { developmentSuffix: '-dev' } } }), () => (known ? 'project:shop' : undefined))
+    const { b2c, calls } = runner(shop, fakeSpawner(), { settings, knownRoots: async () => [shop] })
+    await assert.rejects(b2c.run(['logs', 'get'], { role: 'development', configRoot: shop }), (error: unknown) => (error as { code?: string }).code === 'settings_unavailable')
+    known = true
+    await b2c.run(['logs', 'get'], { role: 'development', configRoot: shop })
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].options.env?.SFCC_SERVER, INVENTED_DW['hostname-dev'])
+  } finally {
+    rmSync(shop, { recursive: true, force: true })
+  }
+})

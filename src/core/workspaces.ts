@@ -92,7 +92,16 @@ export type WorkspacesOptions = {
   configFolder?: (root: string) => Promise<string | null>
   /** The platform, for comparing folders (one letter case on Windows). Default: this machine's. */
   platform?: string
+  /** The clock of how long the folders of a list's workspaces are kept (`FOLDERS_TTL_MS`). */
+  now?: () => number
 }
+
+/**
+ * How long the configuration folder of each workspace of one list is kept, for matching a folder
+ * named to its workspaces (a main checkout): while the list is the same, at most this long, so a
+ * `dw.json` added or removed counts again soon.
+ */
+export const FOLDERS_TTL_MS = 30_000
 
 /** How long a focus change waits for Orca's list before it lets that change go. */
 export const FOCUS_LIST_BOUND_MS = 5_000
@@ -202,6 +211,21 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
     const local = root ?? rows.find(isLocal)?.path ?? null
     return local ? { kind: 'folder', root: local, workspaceId } : { kind: 'nowhere', workspaceId }
   }
+  /** The configuration folder of each local workspace of the last list it was asked for, by path. */
+  let folders: { list: string; at: number; byPath: Map<string, string | null> } | null = null
+  const now = options.now ?? Date.now
+  /**
+   * The folders of `rows`' files, each asked once per list (`b2c.configFolder` reads whether up to
+   * two `dw.json` exist): kept while the list is the same, at most `FOLDERS_TTL_MS`.
+   */
+  async function foldersOf(rows: ListedWorkspace[], configFolder: (root: string) => Promise<string | null>): Promise<Map<string, string | null>> {
+    const list = JSON.stringify(rows.map((row) => [row.id, row.path]))
+    if (folders && folders.list === list && now() - folders.at < FOLDERS_TTL_MS) return folders.byPath
+    const byPath = new Map<string, string | null>()
+    for (const row of rows) byPath.set(row.path, await configFolder(row.path).catch(() => null))
+    folders = { list, at: now(), byPath }
+    return byPath
+  }
   async function locate(target: ScopeTarget): Promise<Located> {
     try {
       if (target.configRoot === null) return { kind: 'none' }
@@ -212,10 +236,11 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
         let rows = local.filter((row) => sameFolder(row.path, root))
         if (rows.length === 0 && options.configFolder) {
           // A main checkout whose file its worktrees read.
-          for (const row of local) {
-            const folder = await options.configFolder(row.path).catch(() => null)
-            if (folder && sameFolder(folder, root)) rows.push(row)
-          }
+          const byPath = await foldersOf(local, options.configFolder)
+          rows = local.filter((row) => {
+            const folder = byPath.get(row.path)
+            return !!folder && sameFolder(folder, root)
+          })
         }
         return verdict(rows, complete, root)
       }

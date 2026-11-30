@@ -551,3 +551,18 @@ test('review fault 1: a workspace whose project cannot be told gets no code vers
   assert.ok(!b2c.commands().some((command) => command === 'code deploy'), 'nothing deployed')
   sandbox.dispose()
 })
+
+test('review round 2: started while the project could not be told, the view hears once it is, and a pick takes its prefix', async () => {
+  let known = false
+  const projects = storedSettings(coreStorage({ 'core.settings': { 'project:shop': { codeVersionPrefix: 'shop_' } } }), () => (known ? 'project:shop' : undefined))
+  const { fake, sandbox } = await start({ projects })
+  await assert.rejects(fake.request('sandbox.pick', { workspaceId: FIX.id }), (error: unknown) => (error as { code?: string }).code === 'settings_unavailable')
+  const before = fake.posts.length
+  known = true
+  await (projects as ReturnType<typeof memorySettings>).refresh()
+  await sandbox.flush()
+  assert.ok(fake.posts.slice(before).some((post) => post.event === 'sandbox.changed'), 'the view is told the state again')
+  const picked = await fake.request('sandbox.pick', { workspaceId: FIX.id })
+  assert.equal(picked.upload.codeVersion, 'shop_checkout-fix')
+  sandbox.dispose()
+})

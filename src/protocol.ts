@@ -53,6 +53,11 @@ export type CoreStatus = {
     /** True when the project could not be told now and never was: the values are the defaults, unread. */
     unknown?: boolean
     /**
+     * True when the project cannot be told now but was before: the values are the last ones told,
+     * and nothing can be set until Orca says again.
+     */
+    stale?: boolean
+    /**
      * The b2c path set for this machine, with the home folder as `~`; empty when none is. The one
      * path the panel shows: the one the person typed.
      */

@@ -3,7 +3,7 @@
 import { assert, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createStore } from './store'
-import { activeWorkspace, createWorkspaces, hiddenProjects, isLocal, KEPT_KEY, listWorkspaces, type WorkspacesOptions } from './workspaces'
+import { activeWorkspace, createWorkspaces, FOLDERS_TTL_MS, hiddenProjects, isLocal, KEPT_KEY, listWorkspaces, type WorkspacesOptions } from './workspaces'
 
 type Listed = { id: string; kind: 'worktree' | 'folder'; name: string; path: string; branch: string | null; hostId: string | null }
 
@@ -384,4 +384,27 @@ test('picking or releasing the uploading workspace is told, so the settings of i
   })
   await throwing.setUploading('w1', 'ws-shop')
   assert.deepEqual(await throwing.uploading(), LOCAL)
+})
+
+test('review round 2: matching a main checkout asks each workspace’s folder once per list, not on every call', async () => {
+  let clock = 0
+  const asked: string[] = []
+  const worktree = { ...LOCAL, id: 'w-fix', path: '/work/shop-fix', projectId: 'p-shop' }
+  const other = { ...LOCAL, id: 'w-notes', path: '/home/notes', projectId: 'p-notes' }
+  const { state, workspaces } = locating([worktree, other], null, {
+    now: () => clock,
+    configFolder: async (root) => {
+      asked.push(root)
+      return root === '/work/shop-fix' ? '/work/shop' : root
+    }
+  })
+  for (let i = 0; i < 5; i++) assert.deepEqual(await workspaces.locate({ configRoot: '/work/shop' }), { kind: 'project', projectId: 'p-shop', workspaceId: 'w-fix', root: '/work/shop-fix' })
+  assert.deepEqual(asked, ['/work/shop-fix', '/home/notes'], 'once per workspace for five calls')
+  // Another list asks again; so does the same list after FOLDERS_TTL_MS.
+  state.rows = [worktree]
+  await workspaces.locate({ configRoot: '/work/shop' })
+  assert.equal(asked.length, 3)
+  clock += FOLDERS_TTL_MS
+  await workspaces.locate({ configRoot: '/work/shop' })
+  assert.equal(asked.length, 4)
 })
