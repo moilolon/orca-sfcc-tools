@@ -1,5 +1,5 @@
-// The engine piece's texts in English and Spanish: the state of the checkout index (6.3), its path
-// sources and codes, the words of a hover (6.4), and the problems (6.5): each code's message, the
+// The engine piece's texts in English and Spanish: the state of the checkout index (6.3) and its
+// codes, the words of a hover (6.4), and the problems (6.5): each code's message, the
 // Problems view and the notice after a save or an edit.
 import { defineMessages, t } from '../../core/i18n'
 import type { Problem } from './problems/problem'
@@ -11,9 +11,6 @@ export const messages = defineMessages(
     stateBuilding: 'Indexing…',
     stateReady: 'Indexed',
     stateFailed: 'Index failed',
-    sourceSiteArchive: 'From the site archive',
-    sourceGitRef: 'From the git ref',
-    sourceNone: 'No cartridge path',
     index_failed: 'The checkout could not be indexed.',
     folder_missing: 'The workspace folder is gone: looking for it again.',
     git_not_found: 'git was not found on the PATH.',
@@ -147,9 +144,6 @@ export const messages = defineMessages(
     stateBuilding: 'Indexando…',
     stateReady: 'Indexado',
     stateFailed: 'Falló el índice',
-    sourceSiteArchive: 'Del archivo del sitio',
-    sourceGitRef: 'De la referencia de git',
-    sourceNone: 'Sin ruta de cartuchos',
     index_failed: 'No se pudo indexar el checkout.',
     folder_missing: 'La carpeta del espacio de trabajo no está: se vuelve a buscar.',
     git_not_found: 'No se encontró git en el PATH.',
