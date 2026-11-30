@@ -439,3 +439,25 @@ test('the view’s state is answered even when the workspace list never comes', 
   assert.deepEqual(status.leftovers, [])
   sandbox.dispose()
 })
+
+test('choosing another sandbox stops the upload and the start being followed, and reads the new sandbox’s list', async () => {
+  const { b2c, fake, sandbox } = await start()
+  await fake.request('sandbox.pick', { workspaceId: SHOP.id })
+  await settle()
+  b2c.sandboxList = { data: [{ id: 'aaaaaaaa-1111-2222-3333-444444444444', state: 'stopped', hostName: SANDBOX_HOST, createdAt: '2024-01-02T03:04:05Z' }] }
+  await fake.request('sandbox.refresh')
+  await fake.request('sandbox.start')
+  assert.equal((await fake.request('sandbox.status')).sandbox.following, 'start')
+  const lists = b2c.commands().filter((command) => command === 'sandbox list').length
+
+  b2c.sandboxList = { data: [{ id: 'bbbbbbbb-1111-2222-3333-444444444444', state: 'started', hostName: 'sandbox-02.example.com', createdAt: '2024-03-01T00:00:00Z' }] }
+  b2c.changeSandbox('sandbox-02.example.com')
+  await settle()
+  const status = await fake.request('sandbox.status')
+  assert.equal(status.sandbox.following, null, 'the start is no longer followed')
+  assert.equal(status.sandbox.state, 'started', 'the new sandbox’s list was read')
+  assert.equal(b2c.commands().filter((command) => command === 'sandbox list').length, lists + 1)
+  assert.deepEqual([status.upload.state, status.upload.reason, status.upload.deployed], ['failed', 'sandbox_changed', false])
+  assert.equal(b2c.watchers.filter((watcher) => !watcher.stopped).length, 0, 'no watcher uploads to the new sandbox')
+  sandbox.dispose()
+})

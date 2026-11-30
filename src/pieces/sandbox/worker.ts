@@ -365,7 +365,15 @@ export function startSandbox(ctx: PieceContext, timers: Timers = REAL_TIMERS, li
       await ownership.removed(event.workspaceListId ?? event.workspaceId)
     }),
     // A changed setting can change what dw.json is read and whether the sandbox is ready.
-    ctx.settings.onDidChange(() => changed())
+    ctx.settings.onDidChange(() => changed()),
+    // Another sandbox chosen: what was followed or uploaded on the last one stops, and the list is
+    // read again for the new one.
+    b2c.onSandboxChanged(() => {
+      if (disposed) return
+      sandbox.sandboxChanged()
+      void ownership.sandboxChanged().catch((error) => ctx.log(`the sandbox change was not taken in: ${codeOf(error)}`))
+      void refresh().finally(() => changed())
+    })
   ]
 
   let slowTimer: unknown = null

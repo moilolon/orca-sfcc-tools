@@ -259,7 +259,7 @@ test('a version left behind is deleted only after its button and then the confir
   assert.deepEqual(forgets, [{ workspaceId: 'w-old' }])
 })
 
-test('a version whose dw.json is gone is listed as not deletable, and only forgotten by its button and then the confirming one', async () => {
+test('a version whose dw.json is gone, or names another sandbox, is listed as not deletable, and only forgotten by its button and then the confirming one', async () => {
   const drops: unknown[] = []
   const { panel } = await show({ ...WATCHING, stuckDeletes: ['ws-old-checkout'] }, {
     'sandbox.dropDelete': (input: { codeVersion: string }) => {
@@ -269,7 +269,7 @@ test('a version whose dw.json is gone is listed as not deletable, and only forgo
   })
   assert.ok(panel.find({ text: 'Cannot delete' }))
   assert.ok(panel.find({ text: 'ws-old-checkout' }))
-  assert.ok(panel.find({ text: 'config gone' }))
+  assert.ok(panel.find({ text: 'not deletable' }))
   assert.equal(button(panel, 'Forget version'), null, 'nothing on one press')
   await panel.press({ role: 'button', label: 'Forget version' })
   assert.deepEqual(drops, [])

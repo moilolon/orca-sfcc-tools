@@ -8,7 +8,9 @@
 // sandbox by that id, so focusing another workspace never loses it; an answer made with another
 // configuration (a list already running when it was asked) does not count for it. Nothing global
 // changes: other pieces, and this one when nothing is followed, read the dw.json of the moment.
-// A list that is refused leaves the state unknown and breaks nothing else.
+// A list that is refused leaves the state unknown and breaks nothing else. A start or stop belongs
+// to the sandbox it began on: choosing another sandbox stops following it (`sandboxChanged`), and
+// no list asked before the change counts.
 import { B2cError, type B2c, type ConfigChoice } from '../../core/b2c'
 import type { SandboxAction, SandboxState, SandboxStatus } from './protocol'
 
@@ -135,8 +137,30 @@ export class SandboxWatch {
   private timer: unknown = null
   private reading: Promise<void> | null = null
   private disposed = false
+  /** Raised each time another sandbox is chosen: what was asked before it no longer counts. */
+  private sandbox = 0
 
   constructor(private readonly deps: SandboxWatchDeps) {}
+
+  /**
+   * Another sandbox was chosen. A start or stop being followed belongs to the sandbox it began on:
+   * it stops being followed (the operation goes on on that sandbox, unseen here). The id the last
+   * list gave is dropped, and a list already running no longer counts: the state is unknown until
+   * the next read, which the caller asks for.
+   */
+  sandboxChanged(): void {
+    this.sandbox++
+    this.stopFollowing()
+    if (this.timer !== null) this.deps.timers.clearTimeout(this.timer)
+    this.timer = null
+    this.reading = null
+    this.id = null
+    this.idRoot = undefined
+    this.state = 'unknown'
+    this.reason = null
+    this.checkedAt = null
+    if (!this.disposed) this.deps.onChange()
+  }
 
   snapshot(): SandboxStatus['sandbox'] {
     return { state: this.state, following: this.following?.verb ?? null, reason: this.reason, checkedAt: this.checkedAt }
@@ -157,7 +181,12 @@ export class SandboxWatch {
 
   /** Reads the list again; one read at a time, a second caller shares it. */
   refresh(): Promise<void> {
-    if (!this.reading) this.reading = this.read().finally(() => (this.reading = null))
+    if (!this.reading) {
+      const reading: Promise<void> = this.read().finally(() => {
+        if (this.reading === reading) this.reading = null
+      })
+      this.reading = reading
+    }
     return this.reading
   }
 
@@ -180,8 +209,10 @@ export class SandboxWatch {
    */
   private async read(): Promise<void> {
     const follow = this.following
+    const sandbox = this.sandbox
     const root = follow ? follow.root : await this.currentRoot()
-    const counts = () => !this.following || this.following.root === root
+    // An answer made before another sandbox was chosen does not count either.
+    const counts = () => sandbox === this.sandbox && (!this.following || this.following.root === root)
     try {
       const found = await this.list(root, follow?.id)
       if (!counts()) return
@@ -241,6 +272,7 @@ export class SandboxWatch {
    */
   async fire(verb: 'start' | 'stop'): Promise<void> {
     if (this.following) throw new SandboxError('sandbox_busy')
+    const sandbox = this.sandbox
     const root = await this.currentRoot()
     if (this.following) throw new SandboxError('sandbox_busy')
     let id = this.id
@@ -259,6 +291,8 @@ export class SandboxWatch {
       id = found?.id ?? null
       state = found ? stateOf(found.state) : 'unknown'
     }
+    // Another sandbox was chosen while the list was read: the id found is not that one's.
+    if (sandbox !== this.sandbox) throw new SandboxError('sandbox_changed')
     if (state === 'busy') throw new SandboxError('sandbox_busy')
     if (!id || state === 'unknown') throw new SandboxError('sandbox_not_listed')
     if (verb === 'start' && state === 'started') throw new SandboxError('sandbox_already_started')

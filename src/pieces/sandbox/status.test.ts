@@ -227,3 +227,31 @@ test('a follow matches its sandbox by the id it fired, whatever else the list ho
   assert.equal(sandbox.snapshot().state, 'started')
   assert.equal(sandbox.snapshot().following, null)
 })
+
+test('a start being followed belongs to its sandbox: choosing another one stops following it, and an older list does not count', async () => {
+  const { b2c, timers, sandbox } = watch()
+  b2c.sandboxList = { data: [live('stopped')] }
+  await sandbox.refresh()
+  await sandbox.fire('start')
+  assert.equal(sandbox.snapshot().following, 'start')
+  // A list asked before the change answers after it: it is not the new sandbox's.
+  b2c.hold.add('sandbox list')
+  const late = sandbox.refresh()
+  await settle()
+  sandbox.sandboxChanged()
+  assert.deepEqual(sandbox.snapshot(), { state: 'unknown', following: null, reason: null, checkedAt: null })
+  b2c.release(b2c.held.findIndex((held) => held.args[1] === 'list'))
+  await late
+  assert.equal(sandbox.snapshot().state, 'unknown', 'the late answer was dropped')
+  // No follow-up list runs for the old start.
+  b2c.hold.clear()
+  const before = b2c.runs.length
+  await timers.advance(FOLLOW_INTERVAL_MS * 2)
+  assert.equal(b2c.runs.length, before)
+  // The next read is the new sandbox's, with an id of its own.
+  b2c.sandboxList = { data: [{ ...other, hostName: SANDBOX_HOST }] }
+  await sandbox.refresh()
+  assert.equal(sandbox.snapshot().state, 'stopped')
+  await sandbox.fire('start')
+  assert.deepEqual(b2c.runs.at(-1)?.args, ['sandbox', 'start', other.id])
+})

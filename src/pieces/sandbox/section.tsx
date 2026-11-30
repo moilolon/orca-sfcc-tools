@@ -113,7 +113,7 @@ const UPLOAD_STATES: Record<UploadState, { key: SandboxMessageKey; tone: StateTo
 /** The upload's state: a failure that needs a deploy, or a lost workspace, in its own words. */
 function uploadShown(current: SandboxStatus): { key: SandboxMessageKey; tone: StateTone } {
   const { state, reason } = current.upload
-  if (state === 'failed' && reason === 'deploy_needed') return { key: 'uploadDeployNeeded', tone: 'attention' }
+  if (state === 'failed' && (reason === 'deploy_needed' || reason === 'sandbox_changed')) return { key: 'uploadDeployNeeded', tone: 'attention' }
   if (state === 'failed' && (reason === 'workspace_not_found' || reason === 'workspace_list_unavailable')) return { key: 'uploadNotFound', tone: 'attention' }
   return UPLOAD_STATES[state]
 }
@@ -185,7 +185,7 @@ function Owner({ current, workspace, locale, ready, busy }: { current: SandboxSt
   const deploying = upload.state === 'deploying'
   const failed = upload.state === 'failed'
   const lost = failed && (upload.reason === 'workspace_not_found' || upload.reason === 'workspace_list_unavailable')
-  const needed = failed && upload.reason === 'deploy_needed'
+  const needed = failed && (upload.reason === 'deploy_needed' || upload.reason === 'sandbox_changed')
   // Reloading activates the version: only one whose last full deploy ended, while it is watched.
   const reloadable = upload.deployed && (upload.state === 'watching' || upload.state === 'uploading')
   const deploy: NoticeAction = { label: w('deployAgain'), icon: 'upload', disabled: busy || !ready, onPress: () => void act('sandbox.deploy') }
@@ -209,7 +209,7 @@ function Owner({ current, workspace, locale, ready, busy }: { current: SandboxSt
       {lost ? (
         <Notice tone="attention" title={w('uploadNotFound')} detail={wordSandboxError(locale, upload.reason ?? 'action_failed')} action={{ label: w('release'), icon: 'stop', disabled: busy, onPress: () => void act('sandbox.release') }} />
       ) : needed ? (
-        <Notice tone="attention" title={w('uploadDeployNeeded')} detail={wordSandboxError(locale, 'deploy_needed')} action={deploy} />
+        <Notice tone="attention" title={w('uploadDeployNeeded')} detail={wordSandboxError(locale, upload.reason ?? 'deploy_needed')} action={deploy} />
       ) : failed ? (
         <Notice tone="failed" title={w('failedTitle')} detail={wordSandboxError(locale, upload.reason ?? 'action_failed')} action={deploy} />
       ) : null}
