@@ -2404,3 +2404,86 @@ test('the plain keys’ sandbox is named by the file’s top-level name, never m
     await b2c.chooseSandbox(null)
     assert.ok(!logs.join(' ').includes('garden'))
   }, JSON.stringify({ ...INVENTED_DW_WITH_CONFIGS, name: 'garden' })))
+
+// ---------------------------------------------------------------------------------------------
+// How the client's secret is sent (`client-auth-method`)
+
+test('client-auth-method: b2c gets SFCC_CLIENT_AUTH_METHOD only when the file names one, in its environment and never as a flag', async () => {
+  // Inherited from the worker's own environment, in any case: never b2c's.
+  const env = { ...POSIX.env, SFCC_CLIENT_AUTH_METHOD: 'body', sfcc_client_auth_method: 'basic-unencoded' }
+  const inherited = (call: { options: { env: Record<string, string | undefined> } }) => Object.keys(call.options.env).filter((key) => /^sfcc_client_auth_method$/i.test(key))
+  await withWorkspace(
+    async (root) => {
+      const { b2c, calls } = runner(root, fakeSpawner(), { env })
+      await b2c.run(['code', 'list'], { role: 'sandbox' })
+      await b2c.run(['logs', 'get', '--level', 'ERROR'], { role: 'development' })
+      await b2c.start(['code', 'watch'], { role: 'sandbox' })
+      const [sandbox, development, watch] = calls
+      assert.equal(sandbox.options.env.SFCC_CLIENT_AUTH_METHOD, 'body')
+      assert.deepEqual(inherited(sandbox), ['SFCC_CLIENT_AUTH_METHOD'], 'one variable, the file’s')
+      assert.equal(development.options.env.SFCC_CLIENT_AUTH_METHOD, 'basic-unencoded', 'the role’s own key')
+      assert.equal(watch.options.env.SFCC_CLIENT_AUTH_METHOD, 'body')
+      for (const call of calls) assert.ok(!call.args.some((arg) => /auth-method|body|basic/.test(arg)), call.args.join(' '))
+      // The flag stays out of the allow list.
+      assert.equal(await codeOf(b2c.run(['sandbox', 'list', '--client-auth-method', 'body'], { role: 'sandbox' })), 'flag_not_allowed')
+      assert.equal(await codeOf(b2c.run(['sandbox', 'list', '--client-auth-method=body'], { role: 'sandbox' })), 'flag_not_allowed')
+    },
+    { ...INVENTED_DW, 'client-auth-method': 'body', 'client-auth-method-dev': 'basic-unencoded' }
+  )
+  // A file that names none: the inherited variable is dropped, so b2c uses its own default.
+  await withWorkspace(async (root) => {
+    const { b2c, calls } = runner(root, fakeSpawner(), { env })
+    await b2c.run(['code', 'list'], { role: 'sandbox' })
+    await b2c.run(['logs', 'get', '--level', 'ERROR'], { role: 'development' })
+    await b2c.run(['docs', 'search', 'Basket', '--workspace', 'all'])
+    assert.equal(calls.length, 3)
+    for (const call of calls) assert.deepEqual(inherited(call), [], call.args.join(' '))
+  })
+  // childEnvironment itself: the variable only with a method, and never inherited.
+  const base = { PATH: '/bin', SFCC_CLIENT_AUTH_METHOD: 'body' }
+  assert.equal(childEnvironment(base, {}, { platform: 'linux', homedir: '/home/someone' }).SFCC_CLIENT_AUTH_METHOD, undefined)
+  assert.equal(childEnvironment(base, {}, { platform: 'linux', homedir: '/home/someone', role: 'sandbox', clientAuthMethod: 'basic' }).SFCC_CLIENT_AUTH_METHOD, 'basic')
+})
+
+test('client-auth-method: its values are neither masked in a text nor refused in an argument, and never logged', () =>
+  withWorkspace(
+    async (root) => {
+      const { b2c, calls, logs } = runner(root)
+      // Run once so every value of the file is known to the masker.
+      await b2c.run(['code', 'list'], { role: 'sandbox' })
+      const text = 'a basic-unencoded header, a body, basic auth'
+      assert.equal(await b2c.mask(text), text)
+      // The secret is still masked beside them.
+      assert.equal(await b2c.mask(`body ${INVENTED_DW['client-secret']}`), 'body ***')
+      for (const args of [
+        ['logs', 'get', '--search', 'basic-unencoded'],
+        ['logs', 'get', '--search', 'body'],
+        ['logs', 'get', '--search=basic']
+      ])
+        assert.equal(await codeOf(b2c.run(args, { role: 'sandbox' })), 'resolved', args.join(' '))
+      assert.equal(calls.length, 4)
+      // A log line never names the variable (the words themselves are ordinary, and may be an argument).
+      assert.ok(!logs.join('\n').includes('SFCC_CLIENT_AUTH_METHOD'))
+    },
+    { ...INVENTED_DW, 'client-auth-method': 'basic-unencoded', 'client-auth-method-dev': 'body' }
+  ))
+
+test('client-auth-method: a value b2c does not know refuses the role with auth_method_invalid, starts nothing and says nothing of it', async () => {
+  for (const bad of ['Body', 'client_secret_post', 'basic-encoded']) {
+    await withWorkspace(
+      async (root) => {
+        const { b2c, calls, logs } = runner(root)
+        assert.equal((await b2c.instances()).instances.sandbox, 'incomplete')
+        const failure = await failureOf(b2c.run(['code', 'list'], { role: 'sandbox' }))
+        assert.ok(failure instanceof B2cError, String(failure))
+        assert.equal(failure.code, 'auth_method_invalid')
+        assert.equal(await codeOf(b2c.start(['code', 'watch'], { role: 'sandbox' })), 'auth_method_invalid')
+        assert.ok(!`${failure.message}\n${failure.detail ?? ''}\n${JSON.stringify(failure)}\n${logs.join('\n')}`.includes(bad))
+        // The other roles of the file still run.
+        assert.equal(await codeOf(b2c.run(['logs', 'get'], { role: 'development' })), 'resolved')
+        assert.equal(calls.length, 1)
+      },
+      { ...INVENTED_DW, 'client-auth-method': bad }
+    )
+  }
+})

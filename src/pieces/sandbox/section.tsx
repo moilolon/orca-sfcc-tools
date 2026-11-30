@@ -44,7 +44,7 @@ type ActionRequest = 'sandbox.refresh' | 'sandbox.release' | 'sandbox.deploy' | 
 type ActionName = ActionRequest | 'sandbox.pick' | 'sandbox.forget' | 'sandbox.dropDelete'
 
 /** Refusals whose fix is in the setup view: their notice leads there. */
-const SETUP_CODES: ReadonlySet<string> = new Set(['sandbox_not_ready', 'config_missing', 'config_invalid', 'credentials_missing', 'role_not_configured', 'value_invalid', 'b2c_not_found'])
+const SETUP_CODES: ReadonlySet<string> = new Set(['sandbox_not_ready', 'config_missing', 'config_invalid', 'credentials_missing', 'role_not_configured', 'value_invalid', 'auth_method_invalid', 'b2c_not_found'])
 /** Refusals that trying again cannot change: their notice is only dismissed. */
 const FINAL_CODES: ReadonlySet<string> = new Set([
   'workspace_uploads',

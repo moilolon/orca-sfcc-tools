@@ -1,7 +1,7 @@
 // The only module that starts a process: the official b2c CLI. It applies the role guard and the
-// flag allow list, puts the role's host and credentials (from src/core/dw-config.ts) in the
-// environment of the child and never in its arguments, and tells b2c to load no configuration
-// file of its own.
+// flag allow list, puts the role's host and credentials (from src/core/dw-config.ts), and the way
+// of sending the client's secret when the file names one, in the environment of the child and
+// never in its arguments, and tells b2c to load no configuration file of its own.
 //
 // On Windows `b2c` is usually a `.cmd` shim, which Node only starts through cmd.exe. The command
 // line is then built here: each argument quoted for the program's own parser and its cmd.exe
@@ -22,7 +22,7 @@ import { createHash } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { extname, posix, resolve as resolvePath, win32 } from 'node:path'
-import { configFolderOf, DW_KEYS, hasConfigFile, loadConfig, mainCheckoutOf, type B2cEnvironment, type FileSystem, type LoadedConfig } from './dw-config.ts'
+import { AUTH_METHOD_VARIABLE, configFolderOf, DW_KEYS, hasConfigFile, loadConfig, mainCheckoutOf, type B2cEnvironment, type ClientAuthMethod, type FileSystem, type LoadedConfig } from './dw-config.ts'
 import { commandOf, guard, isRole, refusedFlag, ROLES, topicOf, type ConfigState, type Role, type RoleState } from './instances.ts'
 import type { Disposable, Logger } from './piece.ts'
 import { memoryChoices, type SandboxChoices } from './sandbox-choice.ts'
@@ -38,6 +38,7 @@ export type B2cErrorCode =
   | 'role_not_configured'
   | 'credentials_missing'
   | 'value_invalid'
+  | 'auth_method_invalid'
   | 'flag_not_allowed'
   | 'unsafe_argument'
   | 'cwd_not_found'
@@ -447,7 +448,8 @@ const COLOUR_VARIABLES = /^(?:FORCE_COLOR|CLICOLOR_FORCE|NO_COLOR)$/i
  * The child's environment: everything the worker has except any `SFCC_*` variable (so no
  * inherited `SFCC_INSTANCE` or credential) and `FORCE_COLOR` or `CLICOLOR_FORCE`, with
  * `NO_COLOR=1` so b2c prints no colour, then no configuration or `.env` file of b2c's own,
- * the role's sign-in methods and its variables.
+ * the role's sign-in methods and its variables, and `SFCC_CLIENT_AUTH_METHOD` only when the file
+ * names one (an inherited one is dropped with the rest of `SFCC_*`, so b2c then uses its default).
  *
  * Orca starts the worker with a trimmed environment. On Windows a missing `APPDATA`,
  * `LOCALAPPDATA` or `USERPROFILE` is filled from the home folder, since b2c keeps its cache and
@@ -456,7 +458,7 @@ const COLOUR_VARIABLES = /^(?:FORCE_COLOR|CLICOLOR_FORCE|NO_COLOR)$/i
 export function childEnvironment(
   base: Record<string, string | undefined>,
   vars: B2cEnvironment,
-  { platform, homedir: home, role }: { platform: string; homedir: string; role?: Role }
+  { platform, homedir: home, role, clientAuthMethod }: { platform: string; homedir: string; role?: Role; clientAuthMethod?: ClientAuthMethod }
 ): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(base)) {
@@ -483,6 +485,7 @@ export function childEnvironment(
     const value = vars[variable]
     if (value !== undefined) env[variable] = value
   }
+  if (clientAuthMethod) env[AUTH_METHOD_VARIABLE] = clientAuthMethod
   return env
 }
 
@@ -1105,6 +1108,7 @@ export function createB2c(deps: B2cDeps): B2c {
     const known = valuesOf(config)
     const mask = masker.mask
     let vars: B2cEnvironment = {}
+    let clientAuthMethod: ClientAuthMethod | undefined
     if (verdict.needsRole && role) {
       if (config.state === 'invalid') throw new B2cError('config_invalid')
       const own = config.roles[role]
@@ -1112,6 +1116,7 @@ export function createB2c(deps: B2cDeps): B2c {
       // Without usable credentials b2c would fall back to a browser sign-in: never start it.
       if (own.state === 'incomplete') throw new B2cError(own.reason ?? 'credentials_missing')
       vars = own.vars
+      clientAuthMethod = own.clientAuthMethod
       // Checked on this read, the one whose variables b2c gets: no other read can come between.
       if (options.sandboxId !== undefined && (role !== 'sandbox' || (await idOf(config)) !== options.sandboxId)) throw new B2cError('sandbox_changed')
       const valueAt = argumentWithValue(args, known)
@@ -1122,7 +1127,7 @@ export function createB2c(deps: B2cDeps): B2c {
     const command = commandFor(executable, withFlag(args, flag), { platform, env: baseEnv })
     const cwd = options.cwd || home
     if (!(await isDirectory(cwd))) throw new B2cError('cwd_not_found')
-    const env = childEnvironment(baseEnv, vars, { platform, homedir: home, role: verdict.needsRole ? role : undefined })
+    const env = childEnvironment(baseEnv, vars, { platform, homedir: home, role: verdict.needsRole ? role : undefined, clientAuthMethod })
     const label = `b2c ${topicOf(args)}${verdict.needsRole && role ? ` (${role})` : ''}`
     // What the runner writes to the log goes through the mask too, whatever it comes to hold.
     return { command, env, cwd, mask, say: (message: string) => log(mask(`${label}: ${message}`)) }

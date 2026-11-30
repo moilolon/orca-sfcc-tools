@@ -27,16 +27,36 @@ export const DW_KEYS = {
 export type B2cEnvironment = Partial<Record<(typeof DW_KEYS)[keyof typeof DW_KEYS], string>>
 
 /**
- * Why a role with a host cannot run: it has no credentials one of its sign-in methods can use,
- * or one of its values holds a control character (a NUL cannot go in an environment at all).
+ * How b2c sends the client id and secret to Account Manager, as its own schema names the key and
+ * its values (`client-auth-method`: `basic`, the default, `basic-unencoded` or `body`), and the
+ * variable b2c reads it from. Read under each role's suffix like the other keys, it is not a
+ * secret and its values are ordinary words: it is kept apart from `vars`, so it is neither masked
+ * nor refused in an argument, and it is never shown, logged or put in an error either.
  */
-export type IncompleteReason = 'credentials_missing' | 'value_invalid' | 'sandbox_not_found'
+export const AUTH_METHOD_KEY = 'client-auth-method'
+export const AUTH_METHOD_VARIABLE = 'SFCC_CLIENT_AUTH_METHOD'
+export const CLIENT_AUTH_METHODS = ['basic', 'basic-unencoded', 'body'] as const
+export type ClientAuthMethod = (typeof CLIENT_AUTH_METHODS)[number]
+
+/**
+ * Why a role with a host cannot run: it has no credentials one of its sign-in methods can use,
+ * one of its values holds a control character (a NUL cannot go in an environment at all), or it
+ * names a way of sending the client's secret b2c does not know (never taken as the default, which
+ * would send the secret another way than the file asks).
+ */
+export type IncompleteReason = 'credentials_missing' | 'value_invalid' | 'auth_method_invalid' | 'sandbox_not_found'
 
 /**
  * One role as dw.json has it. `vars` holds every value found under the role's keys, whatever the
- * state, so all of them can be masked; only a `ready` role's are ever handed to b2c.
+ * state, so all of them can be masked; only a `ready` role's are ever handed to b2c, with its
+ * `clientAuthMethod` when the file gives one (the one value of a role neither masked nor shown).
  */
-export type RoleConfig = { readonly state: RoleState; readonly reason?: IncompleteReason; readonly vars: B2cEnvironment }
+export type RoleConfig = {
+  readonly state: RoleState
+  readonly reason?: IncompleteReason
+  readonly vars: B2cEnvironment
+  readonly clientAuthMethod?: ClientAuthMethod
+}
 
 export type LoadedConfig = {
   readonly state: ConfigState
@@ -114,8 +134,20 @@ export function mapRole(config: unknown, role: Role, suffixes: Suffixes): RoleCo
   }
   if (!vars.SFCC_SERVER) return { state: 'absent', vars }
   if (Object.values(vars).some((value) => CONTROL_CHARACTER.test(value))) return { state: 'incomplete', reason: 'value_invalid', vars }
+  const method = authMethodOf(source[`${AUTH_METHOD_KEY}${suffix}`])
+  if (method === 'invalid') return { state: 'incomplete', reason: 'auth_method_invalid', vars }
   if (!hasCredentials(role, vars)) return { state: 'incomplete', reason: 'credentials_missing', vars }
-  return { state: 'ready', vars }
+  return method ? { state: 'ready', vars, clientAuthMethod: method } : { state: 'ready', vars }
+}
+
+/**
+ * The way of sending the client's secret a value names: one of b2c's own, exactly as its schema
+ * writes it; none for a key left out, null or blank (as every key, b2c's default then); anything
+ * else is `invalid`.
+ */
+function authMethodOf(value: unknown): ClientAuthMethod | null | 'invalid' {
+  if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) return null
+  return (CLIENT_AUTH_METHODS as readonly unknown[]).includes(value) ? (value as ClientAuthMethod) : 'invalid'
 }
 
 export type FileSystem = { readText(path: string): Promise<string | null> }

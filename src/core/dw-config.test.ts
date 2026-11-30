@@ -348,3 +348,47 @@ test('a top-level name names the plain keys’ sandbox, for display only, by the
       await withConfigs(async (other) => assert.equal((await loadConfig({ root: other, configFile: '', suffixes: SUFFIXES })).plainName, null, JSON.stringify(bad)), file)
     }
   }, { ...INVENTED_DW_WITH_CONFIGS, name: 'garden' }))
+
+// ---------------------------------------------------------------------------------------------
+// How the client's secret is sent (`client-auth-method`)
+
+test('client-auth-method: each of b2c’s values is read for the plain keys, a suffixed role and an entry of configs', async () => {
+  {
+    // b2c's own values, as its dw.json schema and its --client-auth-method help list them.
+    for (const method of ['basic', 'basic-unencoded', 'body']) {
+      // The plain keys: the sandbox.
+      const plain = mapRole({ ...INVENTED_DW, 'client-auth-method': method }, 'sandbox', SUFFIXES)
+      assert.equal(plain.state, 'ready', method)
+      assert.equal(plain.clientAuthMethod, method)
+      assert.deepEqual(plain.vars, mapRole(INVENTED_DW, 'sandbox', SUFFIXES).vars, 'never among the values masked')
+      // A suffixed role, under its own suffix only: the plain key is no fallback, nor the other way.
+      const development = mapRole({ ...INVENTED_DW, 'client-auth-method-dev': method }, 'development', SUFFIXES)
+      assert.equal(development.clientAuthMethod, method)
+      assert.equal(mapRole({ ...INVENTED_DW, 'client-auth-method': method }, 'development', SUFFIXES).clientAuthMethod, undefined)
+      assert.equal(mapRole({ ...INVENTED_DW, 'client-auth-method-dev': method }, 'sandbox', SUFFIXES).clientAuthMethod, undefined)
+      // An entry of configs, chosen: its own key, never the plain keys'.
+      const dw = { ...INVENTED_DW, 'client-auth-method': 'basic', configs: [INVENTED_CONFIGS[0], { ...INVENTED_CONFIGS[1], 'client-auth-method': method }] }
+      await withConfigs(async (root) => {
+        const beta = await loadConfig({ root, configFile: '', suffixes: SUFFIXES, sandbox: chose('beta') })
+        assert.equal(beta.roles.sandbox.state, 'ready')
+        assert.equal(beta.roles.sandbox.clientAuthMethod, method)
+        const alpha = await loadConfig({ root, configFile: '', suffixes: SUFFIXES, sandbox: chose('alpha') })
+        assert.equal(alpha.roles.sandbox.clientAuthMethod, undefined, 'alpha names none: b2c’s default, not the plain keys’')
+        assert.ok(!JSON.stringify(beta.others).includes(`"${method}"`), 'not among the values masked')
+      }, dw)
+    }
+    // Left out, null or blank: none, as for every key.
+    for (const none of [undefined, null, '', '  ']) assert.equal(mapRole({ ...INVENTED_DW, 'client-auth-method': none }, 'sandbox', SUFFIXES).clientAuthMethod, undefined)
+  }
+})
+
+test('client-auth-method: any value b2c does not know leaves the role incomplete with a reason of its own, never the default', () => {
+  for (const bad of ['Body', 'BASIC', 'post', 'basic ', 'client_secret_post', 'body\n', 1, true, ['body'], { method: 'body' }]) {
+    const role = mapRole({ ...INVENTED_DW, 'client-auth-method': bad }, 'sandbox', SUFFIXES)
+    assert.deepEqual([role.state, role.reason, role.clientAuthMethod], ['incomplete', 'auth_method_invalid', undefined], JSON.stringify(bad))
+    const staging = mapRole({ ...INVENTED_DW, 'client-secret-stg': 'secret', 'client-auth-method-stg': bad }, 'staging', SUFFIXES)
+    assert.equal(staging.reason, 'auth_method_invalid', JSON.stringify(bad))
+  }
+  // A role with no host stays absent whatever the key holds.
+  assert.equal(mapRole({ ...INVENTED_DW, 'client-auth-method-prd': 'post' }, 'production', SUFFIXES).state, 'absent')
+})

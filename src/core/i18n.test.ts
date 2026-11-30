@@ -55,6 +55,7 @@ const CODES = [
   'role_not_configured',
   'credentials_missing',
   'value_invalid',
+  'auth_method_invalid',
   'flag_not_allowed',
   'unsafe_argument',
   'cwd_not_found',
