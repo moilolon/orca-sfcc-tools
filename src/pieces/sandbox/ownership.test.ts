@@ -1130,24 +1130,21 @@ test('review round 4: a delete of a copy and a deploy of that version on that sa
   await ownership.sandboxChanged()
   await settle()
   assert.equal(b2c.held.filter((held) => held.args[1] === 'delete').length, 1, 'the delete is under way')
-  // Deploy is pressed right away.
-  const deploy = ownership.redeploy()
+  // Deploy is pressed right away: it waits for nothing, and never goes over the copy being deleted.
+  await ownership.redeploy()
   await settle()
   const deploysOnFirst = () => b2c.runs.filter((run) => run.args.join(' ') === 'code deploy --code-version ws-shop --activate' && run.host === SANDBOX_HOST).length
   assert.equal(deploysOnFirst(), 1, 'only the first deploy of Shop on the first sandbox, none while its delete runs')
-  // The delete ends; only then does the deploy over that copy start.
-  b2c.onSandbox.set(SANDBOX_HOST, [{ id: 'ws-someone', active: true }])
+  assert.ok(b2c.runs.some((run) => run.args.join(' ') === 'code deploy --code-version ws-shop-2 --activate' && run.host === SANDBOX_HOST), 'a new name instead')
+  assert.equal(stateOf(ownership), 'watching')
+  // The delete ends: the old copy is gone from the first sandbox, the new one active there.
   b2c.hold.clear()
   b2c.release(b2c.held.findIndex((held) => held.args[1] === 'delete'))
-  await deploy
+  b2c.onSandbox.set(SANDBOX_HOST, b2c.versionsOn(SANDBOX_HOST).filter((version) => version.id !== 'ws-shop'))
   await settle()
-  const onFirst = b2c.runs.filter((run) => run.host === SANDBOX_HOST).map((run) => run.args.join(' '))
-  const deleted = onFirst.indexOf('code delete ws-shop --force')
-  const deployed = onFirst.lastIndexOf('code deploy --code-version ws-shop --activate')
-  assert.ok(deleted !== -1 && deployed > deleted, onFirst.join(' | '))
-  assert.ok(b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-shop' && version.active), 'the version just deployed is there, and active')
-  assert.equal(stateOf(ownership), 'watching')
-  // The copy queued on the other sandbox by that deploy is still in the queue.
+  assert.ok(b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-shop-2' && version.active))
+  assert.equal(deploysOnFirst(), 1)
+  // The old name's copy on the other sandbox is still in the queue, waiting for that sandbox.
   assert.deepEqual(ownership.stuckVersions(), ['ws-shop'])
 })
 
@@ -1187,4 +1184,68 @@ test('review round 4: a copy queued while a deletion pass runs is still in the q
   await ownership.deletePending()
   assert.ok(!b2c.versionsOn(OTHER_SANDBOX).some((version) => version.id === 'ws-checkout-fix'), 'deleted there in the end')
   assert.equal(ownership.pendingCount() + ownership.stuckVersions().length, 0)
+})
+
+test('review round 5: a copy whose delete timed out is never deployed over, even after a restart, until a fresh list shows it gone', async () => {
+  const storage = memoryStorage()
+  const b2c = new FakeB2c()
+  const first = setup({ storage, b2c })
+  // Shop deploys on the first sandbox, then on the other: its copy on the first is queued there.
+  await first.ownership.pick(SHOP.id)
+  await settle()
+  b2c.changeSandbox(OTHER_SANDBOX)
+  await first.ownership.sandboxChanged()
+  await first.ownership.redeploy()
+  await settle()
+  b2c.onSandbox.set(SANDBOX_HOST, [
+    { id: 'ws-shop', active: false },
+    { id: 'ws-someone', active: true }
+  ])
+  // Back on the first sandbox, the delete of that copy times out and the version is still listed:
+  // Salesforce may still be deleting it.
+  b2c.fail.set('code delete', 'b2c_timeout')
+  b2c.changeSandbox(SANDBOX_HOST)
+  await first.ownership.sandboxChanged()
+  await settle()
+  assert.deepEqual(storage.data.get('sandbox.unsettledCopies'), { 'ws-shop': [`id:${SANDBOX_HOST}`] }, 'kept as unsettled, in storage')
+  first.ownership.dispose()
+
+  // The worker restarts (its pass tries again, and times out again), and Deploy is pressed there.
+  const second = setup({ storage, b2c })
+  await second.ownership.restore()
+  await settle()
+  const before = b2c.runs.length
+  await second.ownership.redeploy()
+  await settle()
+  const commands = b2c.runs.slice(before).map((run) => `${run.args.join(' ')} @ ${run.host}`)
+  assert.ok(!commands.some((command) => command.startsWith('code deploy --code-version ws-shop --activate')), commands.join(' | '))
+  assert.ok(commands.includes(`code deploy --code-version ws-shop-2 --activate @ ${SANDBOX_HOST}`), 'a new name instead')
+  assert.equal(second.ownership.current()?.codeVersion, 'ws-shop-2')
+  // Salesforce ends the delete it went on with: renamed. The next pass sees it settled.
+  b2c.fail.clear()
+  b2c.onSandbox.set(
+    SANDBOX_HOST,
+    b2c.versionsOn(SANDBOX_HOST).map((version) => (version.id === 'ws-shop' ? { ...version, id: '.deleted_1_ws-shop' } : version))
+  )
+  await second.ownership.deletePending()
+  assert.equal(storage.data.get('sandbox.unsettledCopies') && Object.keys(storage.data.get('sandbox.unsettledCopies') as object).length, 0, 'settled')
+})
+
+test('review round 5: an unsettled copy a fresh list shows gone is settled, and its name is deployed there again', async () => {
+  const storage = memoryStorage({
+    'sandbox.owner': { workspaceId: SHOP.id, codeVersion: 'ws-shop', name: 'Shop' },
+    'sandbox.versions': { [SHOP.id]: 'ws-shop' },
+    'sandbox.deploys': { [SHOP.id]: { at: 1, complete: true, sandbox: `id:${SANDBOX_HOST}` } },
+    'sandbox.roots': { [SHOP.id]: SHOP.path },
+    'sandbox.unsettledCopies': { 'ws-shop': [`id:${SANDBOX_HOST}`] }
+  })
+  const b2c = new FakeB2c()
+  const { ownership } = setup({ storage, b2c })
+  await ownership.restore()
+  await settle()
+  b2c.watchers.forEach((watcher) => watcher.stop())
+  await ownership.redeploy()
+  await settle()
+  assert.ok(b2c.commands().includes('code deploy --code-version ws-shop --activate'), b2c.commands().join(' | '))
+  assert.deepEqual(storage.data.get('sandbox.unsettledCopies'), {})
 })

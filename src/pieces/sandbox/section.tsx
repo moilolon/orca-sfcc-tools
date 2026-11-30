@@ -372,7 +372,7 @@ function StuckGroup({ current, locale, busy }: { current: SandboxStatus; locale:
 /** What helps after a side action failed on its own: trying it again, or a deploy for a lost change. */
 function problemFix(action: SandboxAction, locale: string, busy: boolean): NoticeAction | undefined {
   const w = (key: SandboxMessageKey) => t(messages, locale, key)
-  const again: Partial<Record<SandboxAction, ActionRequest>> = { start: 'sandbox.start', stop: 'sandbox.stop', reload: 'sandbox.reload', upload: 'sandbox.deploy' }
+  const again: Partial<Record<SandboxAction, ActionRequest>> = { start: 'sandbox.start', stop: 'sandbox.stop', reload: 'sandbox.reload', upload: 'sandbox.deploy', deploy: 'sandbox.deploy' }
   const request = again[action]
   if (!request) return undefined
   return { label: request === 'sandbox.deploy' ? w('deployAgain') : w('retry'), icon: request === 'sandbox.deploy' ? 'upload' : 'refresh', disabled: busy, onPress: () => void act(request) }
