@@ -28,7 +28,8 @@ Use only the tools of the MCP server `sfcc-tools`, and only these, in this order
    both tools also says what it is: `message` (cut at 200 characters), `logger` and
    `controllers`.
 3. `sandbox_status`, once. The sandboxes to read are `sandbox`, and each `env` of `sandboxes`
-   whose `credentials` is true.
+   whose `credentials` is true. Each has a `name` (the main one's is `name` at the top of the
+   answer, and may be null): it is what the report calls that sandbox.
 4. For each of those sandboxes, `sandbox_errors` with its `env` and `days: 7`, once. It reads
    every error log of those days, the archived ones included, and answers: `files` (each with
    its `day`, its `entries`, or the `error` that kept it from being read), `entries` (the
@@ -50,7 +51,7 @@ Rules of the reading:
 ## 2. Write the report
 
 Start with a summary, then one section per environment, in this order: Production, Staging,
-Development, then each sandbox by its `env`.
+Development, then each sandbox, called by its `name`, or `sandbox` when it has none.
 
 **The summary,** under the title `📋 Summary`, is what a reader who stops there must know: one
 line per environment and per sandbox, led by its state, then at most three lines on what to look
@@ -117,6 +118,7 @@ environments) and which environments or sandboxes could not be read, if any.
 
 - Never write a host, a site, a URL, a user, an e-mail address, a session, an order, a customer
   or a product number, or a path that is not a signature's `location`. A log line holds them:
-  leave them out of what you quote.
+  leave them out of what you quote. A sandbox's `name` is the one value of its configuration
+  the report writes; the `host` beside it never.
 - Never add anything the tools did not return.
 - Never start, stop or restart a sandbox, change a file, or post anywhere but this chat.
