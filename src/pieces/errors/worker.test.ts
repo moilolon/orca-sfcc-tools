@@ -12,7 +12,7 @@ import { translator } from '../../core/i18n'
 import type { PieceContext } from '../../core/piece'
 import { createSettings } from '../../core/settings'
 import { createStore } from '../../core/store'
-import { assertNoSecrets, fakeSpawner, INVENTED_DW, makeWorkspace, type SpawnCall } from '../../core/test-support'
+import { assertNoSecrets, fakeSpawner, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace, type SpawnCall } from '../../core/test-support'
 import { createWorkspaces, isLocal } from '../../core/workspaces'
 import { createActivate, deactivate } from '../../worker/worker'
 import { DATA_FOLDER_ENV, SEEN_FILE } from './data-folder'
@@ -1087,5 +1087,82 @@ test('a read names its workspace’s folder in every b2c call: a focus moved mea
   } finally {
     rmSync(shop, { recursive: true, force: true })
     rmSync(other, { recursive: true, force: true })
+  }
+})
+
+test('one seen list per sandbox: the plain keys’ under sandbox, an entry’s under sandbox:<name>, each with its own cursor and state', async () => {
+  const root = makeWorkspace(JSON.stringify(INVENTED_DW_WITH_CONFIGS))
+  try {
+    const host = hostFor(root)
+    let runner: B2c | null = null
+    const { worker, logsCalls, orca } = await mountPiece(host, b2cAnswering(), {}, (b2c) => (runner = b2c))
+    const chosen = () => runner as unknown as B2c
+    const first = await readNow(worker, { role: 'sandbox' })
+    assert.equal(first.rows.length, 5)
+    assert.equal(logsCalls()[0].options.env.SFCC_SERVER, INVENTED_DW.hostname)
+    await worker.request('errors.mark', { role: 'sandbox', signatures: first.rows.map((row) => row.signature) })
+
+    // alpha chosen: its log goes to a list of its own, from its own first read, all new.
+    await chosen().chooseSandbox('alpha')
+    await settle()
+    const empty = await worker.request('errors.list', { role: 'sandbox' })
+    assert.deepEqual([empty.rows.length, empty.lastRead], [0, null], 'alpha’s list is empty and never read')
+    const alpha = await readNow(worker, { role: 'sandbox' })
+    assert.equal(logsCalls()[1].options.env.SFCC_SERVER, 'alpha-02.example.com')
+    assert.ok(logsCalls()[1].args.includes(`--since=${new Date(NOW - FIRST_READ_MS).toISOString()}`), 'its own cursor: a first read')
+    assert.equal(newCount(alpha), 5, 'nothing marked in the plain keys’ list counts here')
+
+    const file = seenFileOf(host)
+    assert.deepEqual(Object.keys(file?.roles ?? {}).sort(), ['sandbox', 'sandbox:alpha'])
+    const storage = orca().storage
+    assert.ok((await storage.get('errors.cursor.sandbox')) !== null)
+    assert.ok((await storage.get('errors.cursor.sandbox:alpha')) !== null)
+    assert.equal((await storage.get('errors.status.sandbox:alpha') as { lastRead: number }).lastRead, NOW)
+
+    // The plain keys again: their list as it was left, all marked.
+    await chosen().chooseSandbox(null)
+    const back = await worker.request('errors.list', { role: 'sandbox' })
+    assert.equal(back.rows.length, 5)
+    assert.equal(newCount(back), 0)
+    // The other environments keep their one list.
+    await readNow(worker, { role: 'development' })
+    assert.deepEqual(Object.keys(seenFileOf(host)?.roles ?? {}).sort(), ['development', 'sandbox', 'sandbox:alpha'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a read overtaken by another choice of sandbox records nothing; a name no longer listed is said, and nothing is read', async () => {
+  const root = makeWorkspace(JSON.stringify(INVENTED_DW_WITH_CONFIGS))
+  try {
+    const host = hostFor(root)
+    let runner: B2c | null = null
+    const held: SpawnCall[] = []
+    const script = (call: SpawnCall) => {
+      if (call.args[0] === 'logs' && call.args[1] === 'get' && held.length === 0) held.push(call)
+      else b2cAnswering()(call)
+    }
+    const { worker, logsCalls } = await mountPiece(host, script, {}, (b2c) => (runner = b2c))
+    const chosen = () => runner as unknown as B2c
+    await worker.request('errors.refresh', { role: 'sandbox' })
+    await until(() => held.length === 1, 'the read asked b2c')
+    await chosen().chooseSandbox('beta')
+    held[0].child.finish(0, JSON.stringify(LOGS_GET))
+    await settle()
+    const plain = await readEnded(worker, 'sandbox')
+    assert.equal(plain.rows.length, 0, 'beta’s list holds nothing of the plain keys’ log')
+    await chosen().chooseSandbox(null)
+    const before = await readEnded(worker, 'sandbox')
+    assert.deepEqual([before.rows.length, before.lastRead], [0, null], 'nor does the plain keys’ list: the read was dropped')
+
+    // beta is chosen, then the file no longer lists it.
+    await chosen().chooseSandbox('beta')
+    writeFileSync(join(root, 'dw.json'), JSON.stringify({ ...INVENTED_DW, configs: [] }))
+    const calls = logsCalls().length
+    const refused = await worker.request('errors.refresh', { role: 'sandbox' })
+    assert.equal(refused.error, 'sandbox_not_found')
+    assert.equal(logsCalls().length, calls)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })

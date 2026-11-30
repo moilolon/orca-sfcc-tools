@@ -3,7 +3,8 @@
 // lock, so two copies of the plugin lose each other's updates and a half write wipes it (spike
 // S8).
 //
-// A file here is a JSON object `{ version: 1, roles: { <role>: … } }`, read by anyone and written
+// A file here is a JSON object `{ version: 1, roles: { <list>: … } }` (a list is a role, or
+// `sandbox:<name>` for an entry of `configs` chosen as the sandbox), read by anyone and written
 // only through `updateDataFile`:
 //   1. the lock `<file>.lock` is taken with an exclusive create (`wx`, O_EXCL), retried with
 //      jitter for up to `LOCK_TIMEOUT_MS`. A lock older than `STALE_LOCK_MS` was left by a process
@@ -72,7 +73,7 @@ export function dataFolder({
   return posix.join(home, '.local', 'share', APP_FOLDER)
 }
 
-/** A data file's content: its version and one value per role. */
+/** A data file's content: its version and one value per list (a role, or `sandbox:<name>`). */
 export type DataFile<T> = { version: typeof DATA_VERSION; roles: Record<string, T> }
 
 /** Why a data file could not be used. Its message is the code and nothing else: never a path. */
@@ -311,8 +312,12 @@ export function dataFiles(folder: string = dataFolder()): { seen: string } {
   return { seen: join(folder, SEEN_FILE) }
 }
 
-/** The key prefix of the seen list's store (`listKey` of seen.ts): `seen.<role>`. */
-const SEEN_KEY = /^seen\.([a-z]+)$/
+/**
+ * The keys of the seen list's store (`listKey` of seen.ts): `seen.<role>`, or `seen.sandbox:<name>`
+ * for the sandbox of an entry of `configs` (a name as dw-config.ts lists one: no control character,
+ * at most 64 characters).
+ */
+const SEEN_KEY = /^seen\.([a-z]+|sandbox:[^\u0000-\u001f\u007f]{1,64})$/
 
 function roleOfKey(key: string): string {
   const match = SEEN_KEY.exec(key)
