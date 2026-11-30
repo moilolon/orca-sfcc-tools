@@ -62,7 +62,7 @@ time.
   It is the only thing the plugin needs installed: it ships no binaries of its own.
 - **Four environments.** The sandbox reads the plain keys of `dw.json`, or one of the other
   sandboxes it lists under `configs`, chosen in the setup view; development, staging
-  and production read the same keys with a suffix (`-dev`, `-stg`, `-prd`, set in Settings).
+  and production read the same keys with a suffix (`-dev`, `-stg`, `-prd`, set in the setup view).
   Only the sandbox can be uploaded to or debugged; the other three are read for logs only.
 - **One workspace uploads.** With several worktrees and one sandbox, the workspace that
   uploads is picked by hand; switching tabs never changes what the sandbox runs.
@@ -84,22 +84,20 @@ shown in the panel or passed as arguments.
 
 ## ⚙️ Configuration
 
-There are no environment variables. Settings live in Orca's plugin settings; the credentials
-are only read from `dw.json`, as described above.
+There are no environment variables, and nothing in Orca's settings page. The settings are
+chosen in the panel's setup view and kept per project (all its worktrees share them); the
+credentials are only read from `dw.json`, the workspace's or its main checkout's, as described
+above.
 
 | Setting or requirement | Default | What it does |
 |---|---|---|
-| `b2cPath` | `b2c` | The `b2c` CLI to run: a name on `PATH` or a full path |
-| `configFile` | empty | A `dw.json` to read instead of the workspace's own |
-| `developmentSuffix` | `-dev` | Suffix of the keys of the development instance in `dw.json` |
-| `stagingSuffix` | `-stg` | Suffix of the keys of the staging instance |
-| `productionSuffix` | `-prd` | Suffix of the keys of the production instance |
-| `codeVersionPrefix` | `ws-` | Put before the workspace name to make the code version it uploads to |
-| `errorsInterval` | `0` | Minutes between reads of the sandbox's log; 0 turns the timer off |
-| `errorsFilter` | `error,customerror` | The log file prefixes read for errors, separated by commas |
-| `metadataRef` | `origin/data/metadata` | A git ref whose site archives and metadata the analysis reads when the checkout has none; the default is read only when it exists |
+| Key suffixes | `-dev`, `-stg`, `-prd` | Suffix of the keys of the development, staging and production instances in `dw.json` (folded away) |
+| Code version prefix | `ws-` | Put before the workspace name to make the code version it uploads to |
+| Error reads | only when asked | How often the sandbox's log is read on its own: every 5, 15, 30 or 60 minutes |
+| Log files read | `error`, `customerror` | Which log files are read for errors: also `fatal`, `customfatal` and the named loggers' `custom-` |
+| Metadata git ref | on, `origin/data/metadata` | A git ref whose site archives and metadata the analysis reads when the checkout has none; the default is read only when it exists |
 | Orca | `>=1.4.248` | The host the plugin runs in |
-| `b2c` | n/a | Salesforce's CLI, installed and on `PATH` (or set in `b2cPath`) |
+| `b2c` | n/a | Salesforce's CLI, installed and on `PATH`; when it is not found, the setup view takes its path, for this machine |
 | Node | `>=22.18` | For development |
 
 ---
