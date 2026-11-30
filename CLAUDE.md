@@ -81,14 +81,17 @@ Changing it needs the owner's yes.
       `src/worker/worker.ts`, goes only to `bridgedOrca`. A bridged object inherits from Orca's
       (frozen, so neither changed nor proxied), holds its methods bound to Orca's, and changes only
       `request` (or `panels.handle`), so an alias, an element access, `.call` or taking it apart
-      still answers through the bridge. `src/core/bridge.test.ts` holds it on the raw text of every
-      module, comments and strings included: an import from `orca` or its subpaths only of names
-      (never `plugin` but in the panel's bridge, only types of `orca/worker` and `orca/frame`), no
-      `export … from` of them, no dynamic `import()`, `require` or `createRequire`; in what the
-      panel and the frame load (followed from their entries, type-only imports aside), the word
-      `orca` never written as a name and `globalThis`, `window`, `self`, `eval`, `Function`,
-      `Reflect` and `defaultView` never read but for a listed member; Orca's worker API used only
-      in `bridgedOrca(host)`. The tests stand in for
+      still answers through the bridge. `src/core/bridge.test.ts` holds it. On the raw text of every
+      module: an import from `orca` or its subpaths only of names (never `plugin` but in the
+      panel's bridge, only types of `orca/worker` and `orca/frame`), no `export … from` of them, no
+      dynamic `import()`, `require` or `createRequire`. On the code of what the panel and the frame
+      load (followed from their entries, type-only imports aside), with strings, template texts,
+      comments and regular expressions blanked by a small lexer (`codeOnly`) that takes as code
+      whatever it cannot tell (a quote right after a name, as in a JSX text's `it's`, starts no
+      string): the word `orca` never written as a name, and `globalThis`, `window`, `self`,
+      `frames`, `parent`, `top`, `opener`, `eval`, `Function`, `Reflect` and `defaultView` never
+      read but for a listed member, unless the module declares a local of that name itself. Orca's
+      worker API used only in `bridgedOrca(host)`. The tests stand in for
       Orca's bridge as Orca does: `throughOrca()` and `orcaHost()` of `src/core/test-support.ts` turn
       a thrown code that is not the host's into `action_failed`, so a test that expects a refusal's
       code passes only through the bridge.
@@ -135,8 +138,10 @@ Changing it needs the owner's yes.
       gives the delete up otherwise, leaving no mark of its own on a copy it did not delete. A
       mark stays until the delete ends cleanly or a fresh `code list` of
       that sandbox shows it gone or renamed `.deleted_…` (Salesforce can answer a timeout and go on
-      deleting), or a person forgets the version (`dropStuck` drops its marks with it). A pick or redeploy never deploys over an unsettled copy and never waits for a
-      delete: it looks at that sandbox's list once (with its id expected) and, while the copy is
+      deleting), or a person forgets the version (`dropStuck` drops its marks with it). A pick or
+      redeploy never deploys over an unsettled copy, nor over one whose `code delete` this worker
+      issued and b2c has not returned (`deletesInFlight`, in memory, until the call itself returns,
+      whatever a list shows meanwhile), and never waits for a delete: it looks at that sandbox's list once (with its id expected) and, while the copy is
       still there, takes a new name as for a taken one (`renameOn`; the unsettled copy stays queued
       on its own sandbox), then takes the copy off the queue with no wait after its last look; the
       pass removes from the queue only the copies it really deleted, never rewriting it from what
