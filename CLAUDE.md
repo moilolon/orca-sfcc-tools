@@ -638,7 +638,14 @@ Changing it needs the owner's yes.
       none; a setting can name another file) for one purpose: to hand `b2c` the host and
       credentials of each role, in the environment of the child process (`SFCC_SERVER`,
       `SFCC_CLIENT_ID`, …). Never in its arguments, never stored, logged, shown or put in an error
-      message. The rest of the plugin only learns the state of the file (`ok`, `missing`,
+      message. With them goes how the role's client sends its secret to Account Manager, when the
+      file says it: `client-auth-method` (under the role's suffix, or an entry's own; values
+      `basic`, b2c's default, `basic-unencoded` and `body`, as the installed b2c's `dw.schema.json`
+      and `--client-auth-method` help list them), as `SFCC_CLIENT_AUTH_METHOD`
+      (`RoleConfig.clientAuthMethod`), never the flag, which stays out of `ALLOWED_FLAGS`. Without
+      the key b2c gets no such variable (an inherited one is dropped with every `SFCC_*`), and any
+      other value leaves the role `incomplete` (`auth_method_invalid`), never taken as the
+      default, which would send the secret another way than the file asks. The rest of the plugin only learns the state of the file (`ok`, `missing`,
       `invalid`), of each role (`ready`, `incomplete`, `absent`), and, with `b2c.hasConfig(root)`,
       whether a workspace has a file at all (asked of `dw-config.ts` without reading it). One
       exception (ground rule 2): the names of the sandboxes the file lists under `configs`
@@ -712,7 +719,11 @@ Changing it needs the owner's yes.
       characters is masked only where it stands alone (a user `admin` leaves `admin-fix` whole),
       and a masked neighbour counts as an edge (`admin.<host>` gives `***.***`). Where two values
       overlap, both are masked whole (a client id that begins the secret leaves none of it). A
-      host the file does not hold, or an IP address, is not masked.
+      host the file does not hold, or an IP address, is not masked. `client-auth-method` is the
+      one value of a role neither masked nor shown: it is no secret and its values are ordinary
+      words (masking `body` or `basic` everywhere would destroy ordinary text), so it is kept apart
+      from the values the masker learns and refuses in arguments, and it is never put in a view, a
+      log or an error.
     - Error details, the stderr events of `start()` (raw lines without their ANSI escape
       sequences, and the strings and keys of a JSON line, once the line is whole; a line nested
       deeper than `MAX_JSON_DEPTH` arrives as its text with each string masked as the walk

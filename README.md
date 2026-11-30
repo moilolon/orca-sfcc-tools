@@ -76,7 +76,8 @@ time.
 This repo is **public** and holds only the plugin: nothing of any project it is used on.
 No hosts, sandbox names, credentials or customer data are written here. The plugin reads the
 workspace's `dw.json` for one purpose: to hand `b2c` the host and credentials of each
-environment, in the environment of the process it starts. They are never stored, logged,
+environment (and `client-auth-method`, when the API client takes its secret another way), in the
+environment of the process it starts. They are never stored, logged,
 shown in the panel or passed as arguments.
 
 ---
