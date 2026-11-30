@@ -9,7 +9,6 @@ import { translator } from '../../core/i18n'
 import type { B2c } from '../../core/b2c'
 import type { OpenFileRequest } from '../../core/open-file'
 import type { PieceContext } from '../../core/piece'
-import { createSettings } from '../../core/settings'
 import { createStore } from '../../core/store'
 import { createWorkspaces } from '../../core/workspaces'
 import type { CheckoutFiles } from './checkout/files'
@@ -20,7 +19,7 @@ import type { EngineProblems, ProblemsList, ProblemsOfFile } from './protocol'
 import { committedDw } from './query/testing'
 import { createEnginePiece, DEBOUNCE_MS, NOTICE_INTERVAL_MS, type EngineDeps } from './worker'
 import { bridgedOrca } from '../../core/bridge'
-import { throughOrca } from '../../core/test-support'
+import { storedSettings, throughOrca } from '../../core/test-support'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 const SHOP = { id: 'w-shop', kind: 'worktree', name: 'Shop', path: 'C:/work/shop', branch: 'main', hostId: 'local' }
@@ -82,7 +81,7 @@ async function mount(host: MockHost, roots: Record<string, CheckoutFiles>, extra
         const ctx: PieceContext = {
           orca: bridgedOrca(orca),
           b2c,
-          settings: createSettings(orca.settings),
+          settings: storedSettings(orca.storage),
           store: createStore(orca.storage, 'engine'),
           workspaces: createWorkspaces(orca.host, createStore(orca.storage, 'core')),
           t: translator(() => 'en'),

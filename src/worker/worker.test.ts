@@ -1,11 +1,13 @@
 // The worker over a mock host, a fake b2c and an invented dw.json: core.status, what reaches the
 // panel, storage and the log, and deactivation over pieces written here.
-import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import type { JsonValue } from 'orca'
+import { assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assertNoSecrets, fakeSpawner, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace, throughOrca, type SpawnCall } from '../core/test-support'
 import type { WorkerPiece } from '../core/piece'
+import { DEFAULT_SETTINGS, type SettingKey } from '../core/settings'
 import { createActivate, deactivate } from './worker'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
@@ -17,11 +19,12 @@ const MACHINE = {
   isDirectory: async () => true
 }
 const ABSENT = { sandbox: 'absent', development: 'absent', staging: 'absent', production: 'absent' }
+const { b2cPath: _machine, ...DEFAULT_VALUES } = DEFAULT_SETTINGS
 
-function hostFor(root: string | null, settings: Record<string, string> = {}, hostId: string | null = 'local') {
+function hostFor(root: string | null, storage: Record<string, JsonValue> = {}, hostId: string | null = 'local') {
   return mockHost({
     capabilities: CAPABILITIES,
-    settings,
+    storage,
     results: {
       'workspace.list': {
         workspaces: root ? [{ id: 'w1', kind: 'folder', name: 'shop', path: root, branch: null, hostId }] : [],
@@ -32,10 +35,10 @@ function hostFor(root: string | null, settings: Record<string, string> = {}, hos
   })
 }
 
-async function mount(root: string | null, script: (call: SpawnCall) => void, settings: Record<string, string> = {}, hostId: string | null = 'local') {
+async function mount(root: string | null, script: (call: SpawnCall) => void, storage: Record<string, JsonValue> = {}, hostId: string | null = 'local') {
   const spawn = fakeSpawner(script)
   // As a panel receives each answer across Orca (src/core/test-support.ts).
-  const worker = throughOrca(await mountWorker({ default: createActivate({ ...MACHINE, spawn: spawn.spawn, killTree: (child) => child.kill() }), deactivate }, { host: hostFor(root, settings, hostId) }))
+  const worker = throughOrca(await mountWorker({ default: createActivate({ ...MACHINE, spawn: spawn.spawn, killTree: (child) => child.kill() }), deactivate }, { host: hostFor(root, storage, hostId) }))
   return { worker, calls: spawn.calls }
 }
 
@@ -55,7 +58,9 @@ test('core.status: b2c found, the state of dw.json and of each role, every piece
       // The workspace the plugin is on, by name, and why: never its path.
       workspace: { name: 'shop', reason: 'focused' },
       // The file lists no other sandbox: its plain keys are the sandbox; the file has its token.
-      sandbox: { names: [], chosen: null, file: status.sandbox?.file ?? null, plain: null }
+      sandbox: { names: [], chosen: null, file: status.sandbox?.file ?? null, plain: null },
+      // The plugin's own settings: the defaults, kept for the folder of its dw.json (no project).
+      settings: { values: DEFAULT_VALUES, kept: true, b2cPath: '' }
     })
     assert.match(status.sandbox?.file ?? '', /^[0-9a-f]{64}$/)
     // The status asks b2c for its version, once. A piece may have asked for something of its
@@ -74,14 +79,14 @@ test('core.status: b2c found, the state of dw.json and of each role, every piece
 })
 
 test('core.status never throws: a missing or failing b2c is not found, with a reason', async () => {
-  const cases: [string, (call: SpawnCall) => void, Record<string, string>, string][] = [
-    ['wrong path', () => {}, { b2cPath: '/nowhere/b2c' }, 'b2c_not_found'],
+  const cases: [string, (call: SpawnCall) => void, Record<string, JsonValue>, string][] = [
+    ['wrong path', () => {}, { 'core.b2cPath': '/nowhere/b2c' }, 'b2c_not_found'],
     ['cannot start', (call) => call.child.emit('error', Object.assign(new Error('spawn failed'), { code: 'EACCES' })), {}, 'b2c_failed'],
     ['exits with an error', (call) => call.child.finish(126, '', 'ERROR: broken\n'), {}, 'b2c_failed'],
     ['prints no version', (call) => call.child.finish(0, 'hello\n'), {}, 'no_version']
   ]
-  for (const [name, script, settings, reason] of cases) {
-    const { worker } = await mount(null, script, settings)
+  for (const [name, script, storage, reason] of cases) {
+    const { worker } = await mount(null, script, storage)
     const status = await worker.request('core.status', {})
     assert.deepEqual(status.b2c, { found: false, version: null, reason }, name)
     assert.equal(status.config, 'missing', name)
@@ -461,3 +466,132 @@ test('review round 4: a refusal any piece throws crosses Orca to its caller with
   await worker.deactivate()
 })
 
+
+// ---------------------------------------------------------------------------------------------
+// The plugin's own settings, kept per project
+
+const focusOn = (id: string) => ({ workspaceId: id, branch: '', displayName: id, terminals: [] })
+const refusedWith = (expected: string) => (error: unknown) => {
+  assert.equal((error as { code?: string }).code, expected)
+  return true
+}
+
+/** Two projects, `shop` and `outlet`, each a workspace with a dw.json; and a piece that records the changes it hears. */
+async function twoProjects(check: (setup: { worker: TestWorker; host: ReturnType<typeof mockHost>; heard: SettingKey[]; read: () => Promise<Record<string, unknown>> }) => Promise<void>) {
+  const shop = makeWorkspace()
+  const outlet = makeWorkspace()
+  try {
+    const host = mockHost({
+      capabilities: CAPABILITIES,
+      results: {
+        'workspace.list': {
+          workspaces: [
+            { id: 'w-shop', kind: 'worktree', name: 'shop', path: shop, branch: 'main', hostId: 'local', projectId: 'p-shop' },
+            { id: 'w-outlet', kind: 'worktree', name: 'outlet', path: outlet, branch: 'main', hostId: 'local', projectId: 'p-outlet' }
+          ],
+          truncated: false
+        },
+        'workspace.readContext': focusOn('w-shop')
+      }
+    })
+    const heard: SettingKey[] = []
+    let read: () => Promise<Record<string, unknown>> = async () => ({})
+    // A piece written here: it reads the values as every piece does, and hears their changes.
+    const piece: WorkerPiece = {
+      id: 'isml',
+      activate(ctx) {
+        read = () => ctx.settings.read()
+        return ctx.settings.onDidChange((key) => heard.push(key))
+      }
+    }
+    const machine = { ...MACHINE, isFile: async (path: string) => path === '/fake/bin/b2c' || existsSync(path) }
+    const worker = throughOrca(await mountWorker({ default: createActivate({ ...machine, spawn: fakeSpawner((call) => call.child.finish(0, VERSION)).spawn, pieces: [piece] }), deactivate }, { host }))
+    await check({ worker, host, heard, read: () => read() })
+    await worker.deactivate()
+  } finally {
+    rmSync(shop, { recursive: true, force: true })
+    rmSync(outlet, { recursive: true, force: true })
+  }
+}
+
+/** Waits a little for what a focus change starts, which is taken in after its event. */
+async function until(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 400 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 5))
+}
+
+test('core.setSetting keeps a value for the project worked on, and the pieces that read it hear it', () =>
+  twoProjects(async ({ worker, heard, read }) => {
+    const set = await worker.request('core.setSetting', { key: 'codeVersionPrefix', value: 'shop_' })
+    assert.equal(set.settings?.values.codeVersionPrefix, 'shop_')
+    assert.equal(set.settings?.kept, true)
+    assert.equal((await read()).codeVersionPrefix, 'shop_', 'a piece reads it through its settings')
+    assert.ok(heard.includes('codeVersionPrefix'), 'and hears that it changed')
+    assert.deepEqual(worker.host.data().storage['core.settings'], { 'project:p-shop': { codeVersionPrefix: 'shop_' } })
+    // Orca's own settings are neither read nor written.
+    assert.deepEqual(worker.host.data().settings, {})
+    assert.ok(worker.posts.some((post) => post.event === 'core.changed'), 'the panel reads the setup again')
+  }))
+
+test('two projects keep their own values: moving to the other tells the pieces what differs', () =>
+  twoProjects(async ({ worker, host, heard, read }) => {
+    await worker.request('core.setSetting', { key: 'errorsInterval', value: 15 })
+    await worker.request('core.setSetting', { key: 'readMetadataRef', value: false })
+    heard.length = 0
+    host.respond('workspace.readContext', focusOn('w-outlet'))
+    await worker.emit('workspace.changed', { context: focusOn('w-outlet') })
+    await until(() => heard.length >= 2)
+    assert.deepEqual(heard.slice().sort(), ['errorsInterval', 'readMetadataRef'])
+    assert.deepEqual((await worker.request('core.status', {})).settings?.values, DEFAULT_VALUES, 'the outlet reads its defaults')
+    await worker.request('core.setSetting', { key: 'errorsInterval', value: 60 })
+    host.respond('workspace.readContext', focusOn('w-shop'))
+    await worker.emit('workspace.changed', { context: focusOn('w-shop') })
+    const shop = await read()
+    assert.deepEqual([shop.errorsInterval, shop.readMetadataRef], [15, false], 'the shop kept its own')
+  }))
+
+test('a value a setting does not take is refused across Orca with its own code, and nothing is kept', () =>
+  twoProjects(async ({ worker }) => {
+    await assert.rejects(worker.request('core.setSetting', { key: 'metadataRef', value: 'origin/a..b' }), refusedWith('ref_invalid'))
+    await assert.rejects(worker.request('core.setSetting', { key: 'codeVersionPrefix', value: '' }), refusedWith('prefix_invalid'))
+    await assert.rejects(worker.request('core.setSetting', { key: 'stagingSuffix', value: '-stg"' }), refusedWith('suffix_invalid'))
+    await assert.rejects(worker.request('core.setSetting', { key: 'errorsInterval', value: 7 }), refusedWith('interval_invalid'))
+    await assert.rejects(worker.request('core.setSetting', { key: 'errorsFilter', value: ['warn'] }), refusedWith('log_files_invalid'))
+    await assert.rejects(worker.request('core.setSetting', { key: 'configFile', value: 'other.json' }), refusedWith('setting_unknown'))
+    await assert.rejects(worker.request('core.setSetting', { key: 42 as never, value: 'x' }), refusedWith('invalid_params'))
+    assert.equal(worker.host.data().storage['core.settings'], undefined)
+    assert.deepEqual((await worker.request('core.status', {})).settings?.values, DEFAULT_VALUES)
+  }))
+
+test('a workspace with no project keeps its values by its dw.json folder; one with neither keeps none', async () => {
+  const root = makeWorkspace()
+  try {
+    const { worker } = await mount(root, (call) => call.child.finish(0, VERSION))
+    await worker.request('core.setSetting', { key: 'developmentSuffix', value: '.dev' })
+    const kept = worker.host.data().storage['core.settings'] as Record<string, unknown>
+    assert.deepEqual(Object.values(kept), [{ developmentSuffix: '.dev' }])
+    assert.match(Object.keys(kept)[0], /^folder:/)
+    await worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+  const { worker } = await mount(null, (call) => call.child.finish(0, VERSION))
+  const status = await worker.request('core.status', {})
+  assert.deepEqual([status.settings?.kept, status.settings?.values], [false, DEFAULT_VALUES])
+  await assert.rejects(worker.request('core.setSetting', { key: 'codeVersionPrefix', value: 'dev_' }), refusedWith('settings_no_project'))
+  await worker.deactivate()
+})
+
+test('b2c not found: a path set for the machine is used, shown with the home folder as ~', async () => {
+  const spawn = fakeSpawner((call) => call.child.finish(0, VERSION))
+  const machine = { ...MACHINE, env: { PATH: '/empty' }, isFile: async (path: string) => path === '/home/someone/tools/b2c' }
+  const worker = throughOrca(await mountWorker({ default: createActivate({ ...machine, spawn: spawn.spawn, pieces: [] }), deactivate }, { host: hostFor(null) }))
+  const before = await worker.request('core.status', {})
+  assert.deepEqual([before.b2c.found, before.b2c.reason, before.settings?.b2cPath], [false, 'b2c_not_found', ''])
+  const after = await worker.request('core.setSetting', { key: 'b2cPath', value: '~/tools/b2c' })
+  assert.deepEqual(after.b2c, { found: true, version: '9.8.7' })
+  assert.equal(after.settings?.b2cPath, '~/tools/b2c', 'never the home folder itself')
+  assert.equal(spawn.calls.at(-1)?.file, '/home/someone/tools/b2c', 'the path set is the b2c run')
+  assert.equal(worker.host.data().storage['core.b2cPath'], '/home/someone/tools/b2c')
+  await assert.rejects(worker.request('core.setSetting', { key: 'b2cPath', value: '/tools/b2c\u0007' }), refusedWith('b2c_path_invalid'))
+  await worker.deactivate()
+})

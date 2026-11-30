@@ -3,6 +3,7 @@
 // src/pieces/<piece>/protocol.ts, prefixed with the piece id (`sandbox.status`, `errors.list`).
 import type { ConfigState, Role, RoleState } from './core/instances'
 import type { ActiveReason, PieceId } from './core/piece'
+import type { ProjectValues } from './core/settings'
 import './pieces/sandbox/protocol'
 import './pieces/errors/protocol'
 import './pieces/debugger/protocol'
@@ -35,6 +36,13 @@ export type CoreStatus = {
    * longer lists. Absent from a stand-in: the plain keys, and no other.
    */
   sandbox?: { names: string[]; chosen: string | null; file?: string | null; plain?: string | null }
+  /**
+   * The plugin's own settings (src/core/settings.ts): the values of the project the plugin works on;
+   * whether they are kept (false: the workspace has neither a project nor a dw.json, or there is
+   * none, so they are the defaults and cannot be set); and the b2c path set for this machine, with
+   * the home folder as `~`, empty when none is. Nothing of dw.json. Absent from a stand-in.
+   */
+  settings?: { values: ProjectValues; kept: boolean; b2cPath: string }
 }
 
 declare module 'orca' {
@@ -52,9 +60,17 @@ declare module 'orca' {
      * of the plugin is: carried to the caller by src/core/refusal.ts.
      */
     'core.chooseSandbox': { input: { name: string | null; file: string }; output: CoreStatus }
+    /**
+     * Sets one setting, of the project the plugin works on (`b2cPath`: of this machine, where a
+     * leading `~` is the home folder). Answers the setup after it. Refused, with nothing kept, when
+     * the value is not one the setting takes (`suffix_invalid`, `ref_invalid`, `prefix_invalid`,
+     * `interval_invalid`, `log_files_invalid`, `b2c_path_invalid`, `setting_invalid`), the key is
+     * none (`setting_unknown`) or there is nowhere to keep it (`settings_no_project`).
+     */
+    'core.setSetting': { input: { key: string; value: string | number | boolean | string[] }; output: CoreStatus }
   }
   interface PluginPanelEvents {
-    /** A setting changed: the panel asks for `core.status` again. */
+    /** A setting changed, or the workspace worked on: the panel asks for `core.status` again. */
     'core.changed': { key: string }
   }
 }

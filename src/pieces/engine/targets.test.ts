@@ -7,7 +7,6 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import type { B2c } from '../../core/b2c'
 import { translator } from '../../core/i18n'
 import type { PieceContext, Workspaces } from '../../core/piece'
-import { createSettings } from '../../core/settings'
 import { createStore } from '../../core/store'
 import { createWorkspaces } from '../../core/workspaces'
 import { MemoryFiles } from './checkout/memory'
@@ -15,7 +14,7 @@ import { fixtureFiles, FakeRef } from './checkout/testing'
 import type { EngineIndexStatus, ProblemsList } from './protocol'
 import { createEnginePiece, DEBOUNCE_MS, KEPT_INDEXES } from './worker'
 import { bridgedOrca } from '../../core/bridge'
-import { throughOrca } from '../../core/test-support'
+import { storedSettings, throughOrca } from '../../core/test-support'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 const listed = (id: string, path: string, hostId = 'local') => ({ id, kind: 'worktree', name: id, path, branch: 'main', hostId })
@@ -78,7 +77,7 @@ async function mount(roots: Record<string, MemoryFiles>, storage: Record<string,
         const ctx: PieceContext = {
           orca: bridgedOrca(orca),
           b2c: { mask: async (text: string) => text } as unknown as B2c,
-          settings: createSettings(orca.settings),
+          settings: storedSettings(orca.storage),
           store: createStore(orca.storage, 'engine'),
           workspaces,
           t: translator(() => 'en'),

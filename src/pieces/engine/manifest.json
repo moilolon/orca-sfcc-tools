@@ -1,15 +1,5 @@
 {
   "contributes": {
-    "settings": [
-      {
-        "key": "metadataRef",
-        "title": "Analysis: metadata git ref",
-        "description": "A git ref (a branch or tag) whose site archives and metadata the analysis reads, without checking it out, when the checkout has none. Default: origin/data/metadata, read only when it exists; nothing is said while it does not.",
-        "type": "string",
-        "default": "origin/data/metadata",
-        "placeholder": "origin/data/metadata"
-      }
-    ],
     "hooks": [
       {
         "event": "editor.save.before"

@@ -11,9 +11,9 @@ import type { Role } from '../../core/instances'
 import type { OpenFileRequest } from '../../core/open-file'
 import { translator } from '../../core/i18n'
 import type { PieceContext } from '../../core/piece'
-import { createSettings } from '../../core/settings'
+import { DEFAULT_SETTINGS, ERRORS_INTERVALS, type CoreSettings, type ProjectValues } from '../../core/settings'
 import { createStore } from '../../core/store'
-import { assertNoSecrets, fakeSpawner, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace, throughOrca, type SpawnCall } from '../../core/test-support'
+import { assertNoSecrets, fakeSpawner, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace, seededSettings, storedSettings, throughOrca, type SpawnCall } from '../../core/test-support'
 import { createWorkspaces, isLocal } from '../../core/workspaces'
 import { createActivate, deactivate } from '../../worker/worker'
 import { DATA_FOLDER_ENV, SEEN_FILE } from './data-folder'
@@ -50,13 +50,13 @@ function seenFileOf(host: MockHost): { version: number; roles: Record<string, Re
   }
 }
 
-function hostFor(root: string, settings: Record<string, string | number> = {}, storage: Record<string, never> = {}) {
+/** `settings`: the settings of the workspace's project, `test`, as the setup view keeps them. */
+function hostFor(root: string, settings: Partial<Record<keyof ProjectValues, unknown>> = {}, storage: Record<string, never> = {}) {
   return mockHost({
     capabilities: CAPABILITIES,
-    settings,
-    storage,
+    storage: { ...seededSettings(settings as Partial<ProjectValues>), ...storage },
     results: {
-      'workspace.list': { workspaces: [{ id: 'w1', kind: 'folder', name: 'shop', path: root, branch: null, hostId: 'local' }], truncated: false },
+      'workspace.list': { workspaces: [{ id: 'w1', kind: 'folder', name: 'shop', path: root, branch: null, hostId: 'local', projectId: 'test' }], truncated: false },
       'workspace.readContext': { workspaceId: 'w1', branch: '', displayName: 'shop', terminals: [] }
     }
   })
@@ -129,11 +129,13 @@ async function mountPiece(host: MockHost, script: (call: SpawnCall) => void, dep
   })
   let disposable: { dispose(): void } | void = undefined
   let api: OrcaWorkerApi | null = null
+  let kept: CoreSettings | null = null
   const worker = tracked(throughOrca(await mountWorker(
     {
       default: async (orca: OrcaWorkerApi) => {
         api = orca
-        const settings = createSettings(orca.settings)
+        const settings = storedSettings(orca.storage)
+        kept = settings
         const workspaces = createWorkspaces(orca.host, createStore(orca.storage, 'core'))
         // As the worker builds it: only a listed local workspace's folder may be named.
         const knownRoots = async () => (await workspaces.list()).filter(isLocal).map((workspace) => workspace.path)
@@ -151,7 +153,7 @@ async function mountPiece(host: MockHost, script: (call: SpawnCall) => void, dep
     if (!api) throw new Error('the worker did not start')
     return api
   }
-  return { worker, orca, calls: spawn.calls, logsCalls, listCalls, timers, live: () => timers.filter((timer) => !timer.cleared && !timer.fired) }
+  return { worker, orca, settings: () => kept as CoreSettings, calls: spawn.calls, logsCalls, listCalls, timers, live: () => timers.filter((timer) => !timer.cleared && !timer.fired) }
 }
 
 
@@ -737,13 +739,14 @@ test('the timer reads the sandbox every interval and never overlaps two reads', 
 test('the timer follows its setting', async () => {
   const root = makeWorkspace()
   try {
-    const { worker, live, orca } = await mountPiece(hostFor(root, { errorsInterval: 0 }), b2cAnswering())
+    const { worker, live, settings } = await mountPiece(hostFor(root, { errorsInterval: 0 }), b2cAnswering())
     await settle()
+    await settings().refresh()
     assert.equal(live().length, 0)
-    await orca().settings.set('errorsInterval', 10)
+    await settings().set('errorsInterval', 15)
     await until(() => live().length === 1, 'a timer once the interval is set')
-    assert.deepEqual(live().map((timer) => timer.ms), [10 * 60_000])
-    await orca().settings.set('errorsInterval', 0)
+    assert.deepEqual(live().map((timer) => timer.ms), [15 * 60_000])
+    await settings().set('errorsInterval', 0)
     await until(() => live().length === 0, 'set back to 0, the timer stops')
     await worker.deactivate()
   } finally {
@@ -815,7 +818,7 @@ test('entries of any other level than ERROR and FATAL are never read as errors',
     const at = '2026-11-26 11:00:00.000 GMT'
     const warning = { ...paymentError(at, '1', 'a@example.com', '1'), level: 'WARN', file: 'custom-payment-blade0.log' }
     const info = { ...paymentError(at, '2', 'b@example.com', '2'), level: 'INFO', file: 'custom-payment-blade0.log' }
-    const { worker, logsCalls } = await mountPiece(hostFor(root, { errorsFilter: 'custom-' }), b2cAnswering(() => ({ entries: [warning, info] })))
+    const { worker, logsCalls } = await mountPiece(hostFor(root, { errorsFilter: ['custom-'] }), b2cAnswering(() => ({ entries: [warning, info] })))
     const list = await readNow(worker, { role: 'sandbox' })
     assert.ok(logsCalls()[0].args.includes('--filter=custom-') && logsCalls()[0].args.includes('--level=ERROR') && logsCalls()[0].args.includes('--level=FATAL'))
     assert.equal(list.rows.length, 0)
@@ -957,6 +960,11 @@ test('an entry another server wrote late is read; one read before from its own f
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('every interval the setup view offers is the interval read', () => {
+  for (const minutes of ERRORS_INTERVALS) assert.equal(intervalOf(minutes), minutes)
+  assert.equal(intervalOf(DEFAULT_SETTINGS.errorsInterval), 0)
 })
 
 test('intervalOf and readArguments', () => {

@@ -6,7 +6,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { translator } from '../../../core/i18n'
 import type { B2c } from '../../../core/b2c'
 import type { PieceContext } from '../../../core/piece'
-import { createSettings } from '../../../core/settings'
+import { storedSettings } from '../../../core/test-support'
 import { createStore } from '../../../core/store'
 import { createWorkspaces } from '../../../core/workspaces'
 import { MemoryFiles } from '../../engine/checkout/memory'
@@ -266,7 +266,7 @@ export async function realEngine(extra: Record<string, string> = {}): Promise<{ 
         const ctx: PieceContext = {
           orca,
           b2c: { mask: async (text: string) => text } as unknown as B2c,
-          settings: createSettings(orca.settings),
+          settings: storedSettings(orca.storage),
           store: createStore(orca.storage, 'engine'),
           workspaces: createWorkspaces(orca.host, createStore(orca.storage, 'core')),
           t: translator(() => 'en'),

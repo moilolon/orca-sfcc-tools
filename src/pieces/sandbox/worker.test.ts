@@ -7,17 +7,19 @@ import { bridgedOrca } from '../../core/bridge'
 import { translator } from '../../core/i18n'
 import { acrossOrca, answered } from '../../core/refusal'
 import type { PieceContext } from '../../core/piece'
+import { checkSetting, DEFAULT_SETTINGS, MAX_PREFIX as SETTINGS_MAX_PREFIX, memorySettings, type SettingsValues } from '../../core/settings'
 import { plainSettings } from '../../core/test-support'
 import type { SandboxStatus } from './protocol'
 import { STATUS_ITEM, UPLOAD_ITEM } from './status-bar'
 import { coded, FakeB2c, FakeTimers, FIX, fakeWorkspaces, memoryStorage, pieceStore, REMOTE, SANDBOX_HOST, settle, SHOP, type Listed } from './testing'
 import { FOLLOW_INTERVAL_MS } from './status'
 import { HOST_TIMEOUT_MS } from './ownership'
+import { DEFAULT_PREFIX, MAX_PREFIX, prefixOf } from './code-version'
 import { ANSWER_WITHIN_MS, COMMANDS, startSandbox } from './worker'
 
 type Handler = (input: unknown) => Promise<unknown>
 
-function fakeOrca(settings: Record<string, unknown> = {}) {
+function fakeOrca() {
   const handlers = new Map<string, Handler>()
   const commands = new Map<string, () => Promise<unknown>>()
   const events = new Map<string, ((payload: unknown) => unknown)[]>()
@@ -49,7 +51,12 @@ function fakeOrca(settings: Record<string, unknown> = {}) {
         return { ok: true }
       }
     },
-    settings: { get: async (key: string) => settings[key] },
+    // Orca's own settings are never read: the plugin's are kept in its storage (src/core/settings.ts).
+    settings: {
+      get: async () => {
+        throw new Error('Orca’s settings were read')
+      }
+    },
     log: () => {}
   } as unknown as OrcaWorkerApi
   return {
@@ -79,20 +86,21 @@ function fakeOrca(settings: Record<string, unknown> = {}) {
  * gives each folder's dw.json (its sandbox host): b2c then reads the one `configRoot()` names.
  */
 async function start(
-  options: { b2c?: FakeB2c; settings?: Record<string, unknown>; locale?: string; listed?: Listed[]; focused?: string; files?: Record<string, string> } = {}
+  options: { b2c?: FakeB2c; settings?: Partial<SettingsValues>; locale?: string; listed?: Listed[]; focused?: string; files?: Record<string, string> } = {}
 ) {
   const b2c = options.b2c ?? new FakeB2c()
   const storage = memoryStorage()
   const host = fakeWorkspaces(options.listed, storage)
   host.state.focused = options.focused ?? null
   if (options.files) b2c.files = { configRoot: () => host.workspaces.configRoot(), hosts: options.files }
-  const fake = fakeOrca(options.settings)
+  const fake = fakeOrca()
+  const settings = plainSettings(options.settings)
   const timers = new FakeTimers()
   const ctx: PieceContext = {
     // The `orca` core gives every piece: its handlers cross the bridge.
     orca: bridgedOrca(fake.orca),
     b2c,
-    settings: plainSettings(),
+    settings,
     store: pieceStore(storage),
     workspaces: host.workspaces,
     t: translator(() => options.locale ?? 'en'),
@@ -101,7 +109,7 @@ async function start(
   const sandbox = startSandbox(ctx, timers, host.listing)
   await sandbox.ready
   await settle()
-  return { b2c, host, fake, timers, sandbox }
+  return { b2c, host, fake, timers, sandbox, settings: settings as ReturnType<typeof memorySettings> }
 }
 
 test('on start it reads the sandbox list once and shows the state in the status bar', async () => {
@@ -207,6 +215,24 @@ test('the prefix setting names new code versions', async () => {
   const picked = await fake.request('sandbox.pick', { workspaceId: FIX.id })
   assert.equal(picked.upload.codeVersion, 'dev_checkout-fix')
   sandbox.dispose()
+})
+
+test('a prefix changed in the setup view names the next code version, never one already named', async () => {
+  const { fake, sandbox, settings } = await start()
+  await settings.set('codeVersionPrefix', 'next_')
+  const picked = await fake.request('sandbox.pick', { workspaceId: FIX.id })
+  assert.equal(picked.upload.codeVersion, 'next_checkout-fix')
+  sandbox.dispose()
+})
+
+test('every prefix the setup view takes is the prefix a code version gets', () => {
+  for (const prefix of ['ws-', 'dev_', 'A1', 'x'.repeat(MAX_PREFIX)]) {
+    assert.ok(checkSetting('codeVersionPrefix', prefix).ok, prefix)
+    assert.equal(prefixOf(prefix), prefix)
+  }
+  assert.equal(MAX_PREFIX, SETTINGS_MAX_PREFIX)
+  assert.equal(DEFAULT_PREFIX, DEFAULT_SETTINGS.codeVersionPrefix)
+  for (const refused of ['', 'ws.', 'a b', 'x'.repeat(MAX_PREFIX + 1)]) assert.equal(checkSetting('codeVersionPrefix', refused).ok, false, refused)
 })
 
 test('"Upload from this workspace" picks the workspace it is run in, by hand', async () => {

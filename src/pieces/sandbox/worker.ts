@@ -12,7 +12,7 @@ import type { SandboxAction, SandboxStatus } from './protocol'
 import { codeOf, REAL_TIMERS, SandboxError, SandboxWatch, type Timers } from './status'
 import { sandboxWord, statusBarUpdates, wordCode } from './status-bar'
 
-/** The setting that holds the prefix of code version names. */
+/** The setting that holds the prefix of code version names (src/core/settings.ts). */
 export const PREFIX_SETTING = 'codeVersionPrefix'
 
 /** The palette commands, as `contributes.commands` in manifest.json names them. */
@@ -95,7 +95,7 @@ export function startSandbox(ctx: PieceContext, timers: Timers = REAL_TIMERS, li
     timers,
     async prefix() {
       try {
-        return prefixOf(await orca.settings.get(PREFIX_SETTING))
+        return prefixOf((await ctx.settings.read()).codeVersionPrefix)
       } catch {
         return DEFAULT_PREFIX
       }

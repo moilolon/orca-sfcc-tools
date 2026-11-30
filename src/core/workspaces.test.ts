@@ -306,3 +306,28 @@ test('a kept workspace whose file is gone is let go: the focused one, labelled a
   files.add('/work/shop')
   assert.deepEqual(await machine.where(), { root: '/home/notes', id: 'w-notes', reason: 'focused' }, 'not taken back until focused again')
 })
+
+test('the project of a workspace is the id Orca gives it; a folder workspace has none', async () => {
+  const workspaces = workspacesOver([{ ...LOCAL, projectId: 'p-shop' } as Listed, REMOTE], 'w1')
+  assert.equal(await workspaces.projectOf('w1'), 'p-shop')
+  assert.equal(await workspaces.projectOf('w2'), null)
+  assert.equal(await workspaces.projectOf('gone'), null)
+  // The project is never part of a workspace as the pieces see it.
+  assert.deepEqual(await workspaces.list(), [LOCAL, REMOTE])
+})
+
+test('picking or releasing the uploading workspace is told, so the settings of its project are read', async () => {
+  let told = 0
+  const workspaces = workspacesOver([LOCAL, REMOTE], 'w2', null, { onUploadingChanged: () => void told++ })
+  await workspaces.setUploading('w1', 'ws-shop')
+  await workspaces.setUploading(null)
+  assert.equal(told, 2)
+  // A listener that throws never undoes the change.
+  const throwing = workspacesOver([LOCAL], null, null, {
+    onUploadingChanged: () => {
+      throw new Error('listener')
+    }
+  })
+  await throwing.setUploading('w1', 'ws-shop')
+  assert.deepEqual(await throwing.uploading(), LOCAL)
+})

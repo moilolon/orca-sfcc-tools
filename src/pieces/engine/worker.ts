@@ -11,8 +11,8 @@
 // for a worktree (whose refs live in the main checkout, outside the folder watched) or a
 // workspace below its repository's root. The indexes and problems of the last `KEPT_INDEXES`
 // targets stay in memory, the least recently used dropped first: only the target's folder is
-// watched, and going back to another reads again only the files whose time changed. The setting
-// `metadataRef` rebuilds the paths when changed. When the workspace's folder is gone (a worktree
+// watched, and going back to another reads again only the files whose time changed. The settings
+// `readMetadataRef` and `metadataRef` rebuild the paths when changed. When the workspace's folder is gone (a worktree
 // removed), the index says so (`failed`, `folder_missing`) and the folder is looked for again on
 // every status request and every `FOLDER_RETRY_MS`, at most `FOLDER_RETRIES` times; once it is
 // back, it is watched again and the index rebuilt.
@@ -37,6 +37,7 @@
 // Whatever names a problem holds goes through `b2c.mask` before it leaves the worker.
 import { readFile, stat } from 'node:fs/promises'
 import type { B2c } from '../../core/b2c'
+import type { SettingsValues } from '../../core/settings'
 import type { Disposable, PieceContext, WorkerPiece, Workspace } from '../../core/piece'
 import { activeWorkspace, isLocal } from '../../core/workspaces'
 import { CheckoutIndex, DEFAULT_METADATA_REF, type CheckoutSettings, type RefReader } from './checkout/checkout'
@@ -77,8 +78,9 @@ import type { QueryContext } from './query/modules'
 import { references } from './query/references'
 import { signatureHelp } from './query/signature'
 
-/** The piece's setting, declared in its manifest. */
+/** The piece's settings (src/core/settings.ts): whether the metadata ref is read, and which. */
 export const SETTING_METADATA_REF = 'metadataRef'
+export const METADATA_SETTINGS: readonly string[] = ['readMetadataRef', SETTING_METADATA_REF]
 
 /** How long the watcher must be quiet before the changed paths are taken in; each change restarts it. */
 export const DEBOUNCE_MS = 300
@@ -220,13 +222,11 @@ function mergePass(a: PassRequest | null, b: PassRequest): PassRequest {
 const CANNOT_RUN: ReadonlySet<OpenFileFailure> = new Set(['orca_not_found', 'orca_shim_refused', 'orca_failed'])
 
 /**
- * The settings as the index takes them. A value the person set wins, the empty one included; an
- * absent one, or one that is not a string, falls back as the manifest declares (`metadataRef`:
- * `DEFAULT_METADATA_REF`). Orca hands a setting never set as its manifest default already.
+ * The settings as the index takes them (src/core/settings.ts): the ref while it is read, else none
+ * (`''`). The default ref, `DEFAULT_METADATA_REF`, is the one read only while it exists.
  */
-export function settingsOf(raw: Record<string, unknown>): Required<CheckoutSettings> {
-  const text = (value: unknown, fallback: string) => (typeof value === 'string' ? value : fallback)
-  return { metadataRef: text(raw[SETTING_METADATA_REF], DEFAULT_METADATA_REF) }
+export function settingsOf(values: Pick<SettingsValues, 'readMetadataRef' | 'metadataRef'>): Required<CheckoutSettings> {
+  return { metadataRef: values.readMetadataRef ? values.metadataRef : '' }
 }
 
 export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
@@ -293,9 +293,9 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
 
       async function settings(): Promise<Required<CheckoutSettings>> {
         try {
-          return settingsOf(await ctx.orca.settings.get())
+          return settingsOf(await ctx.settings.read())
         } catch {
-          return settingsOf({})
+          return { metadataRef: DEFAULT_METADATA_REF }
         }
       }
 
@@ -942,7 +942,7 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
           return { ...answer, signature: result }
         }),
         ctx.settings.onDidChange((key) => {
-          if (key !== SETTING_METADATA_REF) return
+          if (!METADATA_SETTINGS.includes(key)) return
           // Kept indexes would start with the old settings: drop them.
           for (const entry of entries.splice(current ? 1 : 0)) entry.dropped = true
           const entry = current

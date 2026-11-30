@@ -240,6 +240,7 @@ export function outOf(argv: readonly string[], base: string = process.cwd()): st
 const NO_SETTINGS: Settings = {
   read: async () => ({ ...DEFAULT_SETTINGS }),
   suffixes: async () => ({ development: DEFAULT_SETTINGS.developmentSuffix, staging: DEFAULT_SETTINGS.stagingSuffix, production: DEFAULT_SETTINGS.productionSuffix }),
+  b2cPath: async () => DEFAULT_SETTINGS.b2cPath,
   onDidChange: () => ({ dispose() {} })
 }
 

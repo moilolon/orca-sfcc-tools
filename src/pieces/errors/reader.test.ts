@@ -2,7 +2,8 @@
 // the text and the frames of the trace. Over invented entries only.
 import { assert, test } from 'orca/testing'
 import { cartError, importError, jobError, LOGS_GET, nullError, paymentError, templateError } from './fixtures/logs'
-import { filtersOf, parseFrame, parseLogEntries, parseMessage, parseTimestamp } from './reader'
+import { DEFAULT_SETTINGS, LOG_FILES } from '../../core/settings'
+import { ERROR_LEVELS, filtersOf, parseFrame, parseLogEntries, parseMessage, parseTimestamp } from './reader'
 
 test('parseTimestamp reads the GMT form b2c prints, and nothing else', () => {
   assert.equal(parseTimestamp('2026-11-26 10:15:02.123 GMT'), Date.UTC(2026, 10, 26, 10, 15, 2, 123))
@@ -178,6 +179,14 @@ test('parseFrame reads each form of a frame, and refuses other lines', () => {
   assert.deepEqual(parseFrame('\tat example.A.b(A.java:3)'), { file: 'A.java', function: 'example.A.b', line: 3, script: false })
   assert.deepEqual(parseFrame('\tat example.A.<init>(Native Method)'), { file: 'Native Method', function: 'example.A.<init>', line: null, script: false })
   for (const line of ['Stack trace', 'System Information', 'at', '\tat ', 'URI: /on/demandware.store/x', 'what is at stake']) assert.equal(parseFrame(line), null, line)
+})
+
+test('every log file the setup view offers is read as it is, and the default is the reader’s', () => {
+  for (const file of LOG_FILES) assert.deepEqual(filtersOf([file]), [file], file)
+  assert.deepEqual(filtersOf(LOG_FILES), [...LOG_FILES])
+  assert.deepEqual(filtersOf(null), [...DEFAULT_SETTINGS.errorsFilter])
+  // A read keeps only these levels, so a file offered must be one the platform writes them to.
+  assert.deepEqual([...ERROR_LEVELS].sort(), ['ERROR', 'FATAL'])
 })
 
 test('filtersOf keeps plain prefixes and falls back to the error logs', () => {

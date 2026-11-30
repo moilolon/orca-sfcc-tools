@@ -1679,7 +1679,7 @@ test('isHost() is true for the whole host of the role in any letter case, false 
     assert.equal(await b2c.isHost(undefined as unknown as Role, host), false)
     assert.equal(await runner(null).b2c.isHost('sandbox', host), false)
     // Even when the settings cannot be read.
-    const broken = createB2c({ settings: { read: () => Promise.reject(new Error('no settings')), suffixes: () => Promise.reject(new Error('no settings')), onDidChange: () => ({ dispose() {} }) }, configRoot: async () => root })
+    const broken = createB2c({ settings: { suffixes: () => Promise.reject(new Error('no settings')), b2cPath: () => Promise.reject(new Error('no settings')) }, configRoot: async () => root })
     assert.equal(await broken.isHost('sandbox', host), false)
     assert.equal(calls.length, 0, 'it starts no process')
   }, ADMIN_DW))

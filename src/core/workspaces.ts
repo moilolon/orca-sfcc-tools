@@ -79,6 +79,11 @@ export type WorkspacesOptions = {
    * out, every local folder counts as having one, so the focused workspace always wins.
    */
   hasConfig?: (root: string) => Promise<boolean>
+  /**
+   * Called once the uploading workspace was set or released (`setUploading`): the workspace the
+   * plugin works on may be another one now.
+   */
+  onUploadingChanged?: () => void
 }
 
 /** How long a focus change waits for Orca's list before it lets that change go. */
@@ -93,6 +98,8 @@ export type CoreWorkspaces = Workspaces & {
    * came, so a slow check never keeps an older workspace over a newer one. Never throws.
    */
   focusMoved(workspaceId: string | null | undefined): Promise<void>
+  /** The id Orca gives the project of a workspace it lists; null for none (a folder workspace). */
+  projectOf(workspaceId: string): Promise<string | null>
 }
 
 export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, options: WorkspacesOptions = {}): CoreWorkspaces {
@@ -184,6 +191,9 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
     uploading,
     active,
     focusMoved,
+    async projectOf(workspaceId) {
+      return (await listWorkspaces(host)).workspaces.find((workspace) => workspace.id === workspaceId)?.projectId ?? null
+    },
     async upload() {
       const workspace = await uploading()
       const codeVersion = await store.get<string | null>(UPLOADING_VERSION_KEY, null)
@@ -199,6 +209,11 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
       else await store.set(UPLOADING_KEY, workspaceId)
       if (workspaceId === null || !codeVersion) await store.delete(UPLOADING_VERSION_KEY)
       else await store.set(UPLOADING_VERSION_KEY, codeVersion)
+      try {
+        options.onUploadingChanged?.()
+      } catch {
+        // The listener's failure is its own: the workspace was set.
+      }
     },
     async configRoot() {
       const workspace = (await active())?.workspace

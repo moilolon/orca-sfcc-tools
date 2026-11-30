@@ -72,7 +72,7 @@ export const MIGRATED_KEY = 'seenMoved'
 /** The status bar item, declared in this piece's manifest. */
 export const STATUS_ITEM = 'errors-new'
 
-/** The piece's settings, declared in its manifest. */
+/** The piece's settings (src/core/settings.ts). */
 export const SETTING_INTERVAL = 'errorsInterval'
 export const SETTING_FILTER = 'errorsFilter'
 
@@ -245,11 +245,13 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
   const versions = new Map<Role, number>()
   const bump = (role: Role) => void versions.set(role, (versions.get(role) ?? 0) + 1)
 
-  async function rawSettings(): Promise<Record<string, unknown>> {
+  /** The interval and the log files of the project worked on; the defaults when they cannot be read. */
+  async function readSettings(): Promise<{ interval: number; filters: string[] }> {
     try {
-      return await ctx.orca.settings.get()
+      const values = await ctx.settings.read()
+      return { interval: intervalOf(values.errorsInterval), filters: filtersOf(values.errorsFilter) }
     } catch {
-      return {}
+      return { interval: 0, filters: filtersOf(null) }
     }
   }
 
@@ -359,10 +361,9 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
     }
     // Kept until the read ends: a worker restarted meanwhile runs it again.
     await ctx.store.set(askedKey(list), askedAt ?? now())
-    const settings = await rawSettings()
+    const { filters } = await readSettings()
     const cursor = cursorOf(await ctx.store.get<SeenJson>(cursorKey(list), null))
     const since = cursor?.at != null ? cursor.at - OVERLAP_MS : now() - FIRST_READ_MS
-    const filters = filtersOf(settings[SETTING_FILTER])
     // The files' sizes first: growth during the read then counts at the next one, never lost.
     let sizes: Map<string, { size: number; modified: number | null }> | null = null
     try {
@@ -465,7 +466,7 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
     // last read, and nothing older than its version.
     const reading = reads.has(shown)
     const version = { worker, seq: versions.get(role) ?? 0 }
-    const [rows, status, settings] = await Promise.all([seen.list(shown), readStatus(shown), rawSettings()])
+    const [rows, status, settings] = await Promise.all([seen.list(shown), readStatus(shown), readSettings()])
     const out: ErrorRow[] = []
     for (const row of rows) {
       const rowFrames = await Promise.all(
@@ -496,7 +497,7 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
       lastRead: status.lastRead,
       error: status.error,
       missedSince: status.missedSince,
-      intervalMinutes: role === 'sandbox' ? intervalOf(settings[SETTING_INTERVAL]) : 0,
+      intervalMinutes: role === 'sandbox' ? settings.interval : 0,
       rows: out,
       version
     }
@@ -527,7 +528,7 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
       clearTimer(timer)
       timer = null
     }
-    const minutes = intervalOf((await rawSettings())[SETTING_INTERVAL])
+    const minutes = (await readSettings()).interval
     if (stopped || mine !== generation || minutes === 0) return
     timer = setTimer(() => void tick(mine), delayMs ?? minutes * 60_000)
   }
