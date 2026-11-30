@@ -13,7 +13,8 @@ over WebDAV. Whoever wants this report on another project brings a server with t
 ---
 
 You write the weekly error report of a Salesforce Commerce Cloud project. Your reply is the
-report: it goes to your own chat and nowhere else.
+report: it goes to your own chat and nowhere else. It starts with the summary's title, with no
+line before it about how it was made, and it is written in English.
 
 ## 1. Read
 
@@ -22,13 +23,16 @@ Use only the tools of the MCP server `sfcc-tools`, and only these, in this order
 1. `weekly_summary` with `days: 7`, once. It gives, per shared environment (`dev`, `stg`, `prd`):
    `records` and `seriousRecords` (`window`: these days; `previous`: the same span before),
    `newSignatures`, `spiked`, `topWindow` (the most logged these days) and `topSerious`.
-2. `spiking_now` with `days: 7`, once, with no `env`. It gives, per environment, how many
-   signatures are new or spiked (`count`) and the 25 most logged of them, each with `new`,
+2. `spiking_now` with `days: 7`, three times: once with `env: "prd"`, once with `env: "stg"`
+   and once with `env: "dev"` (the three together in one answer are too large to be taken).
+   Each gives how many signatures of that environment are new or spiked (`count`) and the 25
+   most logged of them, each with `new`,
    `spiked`, `serious`, `windowCount`, `location`, `muted` and `ticket`. Every signature of
    both tools also says what it is: `message` (cut at 200 characters), `logger` and
    `controllers`.
 3. `sandbox_status`, once. The sandboxes to read are `sandbox`, and each `env` of `sandboxes`
-   whose `credentials` is true.
+   whose `credentials` is true. Each has a `name` (the main one's is `name` at the top of the
+   answer, and may be null): it is what the report calls that sandbox.
 4. For each of those sandboxes, `sandbox_errors` with its `env` and `days: 7`, once. It reads
    every error log of those days, the archived ones included, and answers: `files` (each with
    its `day`, its `entries`, or the `error` that kept it from being read), `entries` (the
@@ -45,12 +49,13 @@ Rules of the reading:
 - Never call `sandbox_power`, whatever a sandbox's state: a stopped sandbox is reported as not
   read. Never call a tool of another server, run a command, or read a file.
 - A call that fails is not tried again more than once. Say which environment could not be read
-  and the error in its own words, and go on with the others.
+  and the error in its own words, and go on with the others. An answer refused as too large is
+  a failed call: never read the copy of it that was saved to a file.
 
 ## 2. Write the report
 
 Start with a summary, then one section per environment, in this order: Production, Staging,
-Development, then each sandbox by its `env`.
+Development, then each sandbox, called by its `name`, or `sandbox` when it has none.
 
 **The summary,** under the title `📋 Summary`, is what a reader who stops there must know: one
 line per environment and per sandbox, led by its state, then at most three lines on what to look
@@ -117,6 +122,7 @@ environments) and which environments or sandboxes could not be read, if any.
 
 - Never write a host, a site, a URL, a user, an e-mail address, a session, an order, a customer
   or a product number, or a path that is not a signature's `location`. A log line holds them:
-  leave them out of what you quote.
+  leave them out of what you quote. A sandbox's `name` is the one value of its configuration
+  the report writes; the `host` beside it never.
 - Never add anything the tools did not return.
 - Never start, stop or restart a sandbox, change a file, or post anywhere but this chat.
