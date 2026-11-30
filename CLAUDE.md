@@ -22,9 +22,13 @@ Changing it needs the owner's yes.
       differ.
     - `src/core/`: what every piece shares. `piece.ts` (the piece contracts and `PIECE_IDS`),
       `b2c.ts` (the only module that starts `b2c`), `dw-config.ts` (the only module that
-      reads `dw.json`, called only by `b2c.ts`), `instances.ts` (the four roles, the role guard
-      with `ALLOWED_COMMANDS`, and `ALLOWED_FLAGS`), `settings.ts`, `store.ts` (storage, one
-      namespace per piece), `workspaces.ts` (the workspace list; the uploading workspace
+      reads `dw.json`, called only by `b2c.ts`; the sandbox role reads the plain keys or the entry
+      of `configs` chosen, see *Rules*), `instances.ts` (the four roles, the role guard
+      with `ALLOWED_COMMANDS`, and `ALLOWED_FLAGS`), `settings.ts`, `sandbox-choice.ts` (the
+      sandbox chosen per configuration file, `sandboxChoices` in core's storage, keyed by the
+      folder `b2c.configFolder()` names so worktrees that share a file share it; and
+      `sandboxSalt`, 32 random bytes made once per machine; read only by `b2c.ts`), `store.ts`
+      (storage, one namespace per piece), `workspaces.ts` (the workspace list; the uploading workspace
       with its code version: `uploading()`, `upload()`; and the workspace the plugin works on,
       `active()` (read through `activeWorkspace()`) with its reason, whose folder `configRoot()`
       names: the uploading one; else the focused one when it has a configuration file
@@ -50,14 +54,18 @@ Changing it needs the owner's yes.
       `test-support.ts` holds the invented `dw.json` and the fake process the tests use;
       `b2c-commands-fixture.ts` lists every command of the b2c the allow list was checked
       against, for the tests that walk it.
-    - `src/protocol.ts`: the panel–worker contract (`core.status`), importing each piece's
+    - `src/protocol.ts`: the panel–worker contract (`core.status`, whose `sandbox` gives the
+      names the file lists under `configs` and the one chosen; `core.chooseSandbox { name | null }`
+      sets it, `sandbox_not_found` for a name the file does not list), importing each piece's
       `protocol.ts`. Request names start with the piece id.
     - `src/worker/worker.ts` builds core and starts every piece of `src/worker/pieces.ts`; its
       `deactivate()` awaits every piece's `dispose()` (which may be async) side by side, each
       within `DISPOSE_BOUND_MS`, then core's own handlers, logging only piece ids and codes;
       `src/panel/panel.tsx` draws a bar with one view per delivered piece of
       `src/panel/sections.ts` that has one, the status line and the setup view (the whole panel
-      while no piece has a view), knowing no piece by name; `src/panel/ui.tsx` holds the blocks
+      while no piece has a view; when the file lists other sandboxes under `configs`, a `Select`
+      of *dw.json keys* or one name, and a notice back to the plain keys for a name no longer
+      listed), knowing no piece by name; `src/panel/ui.tsx` holds the blocks
       every view is built from (see *Panel look*); `src/panel/navigation.ts` keeps the view
       open and gives a view `openSetup()`, for a notice whose fix is in the setup view;
       `src/panel/checks.ts` merges core's check
@@ -74,13 +82,21 @@ Changing it needs the owner's yes.
       its own files. A section whose `setup` throws is shown as not started until the panel is
       opened again.
     - `src/pieces/sandbox/`: `ownership.ts` (who uploads: none, deploying, watching,
-      uploading, failed; deletes the version of a removed workspace, deferred while active),
+      uploading, failed; deletes the version of a removed workspace, deferred while active; each
+      deploy record, and each version queued for deletion (`pendingSandboxes`), keeps the
+      `b2c.sandboxId()` it went to; a change of sandbox (`b2c.onSandboxChanged`) whose id is not
+      the owner's deploy's stops its watcher and deploy, marks the record not deployed and fails it
+      `sandbox_changed`, shown as a deploy needed; a restart watches a version only when its record
+      is complete and its id is the role's now, else `deploy_needed` (no id: an older worker's) or
+      `sandbox_changed`),
       `code-version.ts` (`<prefix><slug>`, kept per workspace id), `uploader.ts` (reads
       `code watch --jsonl` lines), `status.ts` (the sandbox state from `sandbox list`, start and
       stop followed on it: each takes the configuration in force when it is asked, the folder
       whose `dw.json` is read and the id the list gives under it, and every call of its follow
       names that folder (`configRoot` of a call), so moving the focus never loses the sandbox;
-      an answer made with another `dw.json` does not count for it), `status-bar.ts` (its two
+      an answer made with another `dw.json` does not count for it; a change of sandbox
+      (`sandboxChanged()`) stops following, drops the id and every list asked before it, and the
+      worker reads the list again), `status-bar.ts` (its two
       items' texts), `worker.ts` (requests, commands, `workspace.removed`; its state gives each
       workspace's branch and whether it is of a project in use, which only chooses what the
       view lists first: the uploading workspace's project; else that of the workspace the plugin
@@ -104,7 +120,12 @@ Changing it needs the owner's yes.
       folder in every test process that loads it, and **under a test runner the real folder is
       refused** (`data_folder_in_test`) unless the override is set, so no test can touch the
       owner's list; a test that does not load test-support sets it or the piece's `dataFolder`),
-      `{ version: 1, roles: { <role>: table } }`, shared by every copy of the plugin, written by
+      `{ version: 1, roles: { <list>: table } }` (a list is a role's; the sandbox has one per
+      sandbox: `sandbox` for the plain keys, as before the selector, and `sandbox:<name>` for an
+      entry of `configs`, `sandboxListKey()` of `b2c.ts`; the cursor, the read's state and its
+      `asked` mark are per list too, `cursor.<list>`, `status.<list>`, `asked.<list>`; a read takes
+      its list when asked and records nothing once another sandbox was chosen meanwhile; a name no
+      longer listed refuses the read with `sandbox_not_found`), shared by every copy of the plugin, written by
       the worker only, under an exclusive lock file and an atomic rename, read by anyone. A lock
       older than 30 s is taken over atomically (under a second `wx` lock, `.lock.break`, checked
       again, renamed to a name of the writer's own, then removed), and what a killed process left
@@ -198,7 +219,9 @@ Changing it needs the owner's yes.
       (looked at for `SAVE_WAIT_MS`; a save that failed or was refused moves nothing), so the
       store, the session and every view keep the lines that now run. The saves of one file move
       it one after another: a save made while another waits starts from that one's text, and a
-      save counts as written once the disk holds its text or a later one's. Every
+      save counts as written once the disk holds its text or a later one's. A session belongs to
+      the sandbox it began on (its `b2c.sandboxId()`, kept at its start): a change of sandbox
+      whose id for the debugged folder is another one stops it, `sandbox_changed`. Every
       way out of a session disconnects first (a halted request is otherwise held), and a flag
       in its storage makes the next start run a cleanup session after an unclean end.
     - `src/pieces/engine/` (phase 6, delivered with its **Problems** view since 6.5): the syntax
@@ -539,8 +562,19 @@ Changing it needs the owner's yes.
       `SFCC_CLIENT_ID`, …). Never in its arguments, never stored, logged, shown or put in an error
       message. The rest of the plugin only learns the state of the file (`ok`, `missing`,
       `invalid`), of each role (`ready`, `incomplete`, `absent`), and, with `b2c.hasConfig(root)`,
-      whether a workspace has a file at all (asked of `dw-config.ts` without reading it).
-    - Roles: `sandbox` reads the plain keys; `development`, `staging` and `production` the same
+      whether a workspace has a file at all (asked of `dw-config.ts` without reading it). One
+      exception (ground rule 2): the names of the sandboxes the file lists under `configs`
+      (`InstancesState.sandbox`, `CoreStatus.sandbox`), shown in the setup view to choose one; the
+      name chosen is kept in core's storage and may key a list (`sandbox:<name>`), never logged.
+      A piece tells one sandbox from another with `b2c.sandboxId(options)` (SHA-256 of the host in
+      lower case, salted with `sandboxSalt`; null with no host), never by holding the host, and
+      hears a change with `b2c.onSandboxChanged`.
+    - Roles: `sandbox` reads the plain keys, or the entry of the file's `configs` chosen in the
+      setup view (an object with a `name`, a `hostname` and credentials under the plain keys, as
+      `b2c` reads them; a name of 1 to 64 characters, no control character, listed once, the
+      first entry of a name read), with no fallback either way: a name chosen that the file no
+      longer lists leaves the role `incomplete` (`sandbox_not_found`), and the entry's `active`
+      flag is ignored. One sandbox at a time; `development`, `staging` and `production` the same
       keys with their suffix (`-dev`, `-stg`, `-prd` by default), with no fallback to the plain
       ones. The guard is an allow list of whole commands, `ALLOWED_COMMANDS`: the sandbox runs
       `code list`, `deploy`, `watch`, `activate` and `delete`, `sandbox list`, `start` and
@@ -580,7 +614,8 @@ Changing it needs the owner's yes.
     - Masking is by exact value, never by shape: guessing what looks like a host destroys
       ordinary names (`jquery.min.js`, `dw.order.calculate`, a Java package in a stack trace).
       What is masked is every value the runner has read from a `dw.json` since the worker
-      started, for every role and from every file, so it does not depend on the workspace
+      started, for every role, every entry of `configs` (chosen or not, and the plain keys once
+      an entry is chosen) and from every file, all refused in arguments too, so it does not depend on the workspace
       focused at the moment: each value as written; a host in any letter case, and its first
       label on its own when it has six characters or more and holds a digit or a hyphen
       (`abcd-005`; a plain word such as `staging` is masked only within the whole host); the
@@ -628,7 +663,10 @@ Changing it needs the owner's yes.
       When there is none, or it no longer holds a ready sandbox role (a removed worktree whose
       file went with it), nothing is deleted: the version stays queued and the view lists it as
       not deletable, for a person to forget. Never the focused workspace's file, which may name
-      another sandbox holding a version of the same name. A
+      another sandbox holding a version of the same name. Nor on another sandbox: a version is
+      queued with the `b2c.sandboxId()` it was deployed to and deleted only while its folder's
+      sandbox role has that id; one of another sandbox, or one an older worker kept with no id
+      (nothing proves where it is), is listed as not deletable the same way. A
       worker restart restarts the
       watcher without a redeploy, but only for a version whose last full deploy ended; the
       others show that a deploy is needed and are never reloaded.
@@ -737,7 +775,8 @@ control, ASCII boxes).
   names are cut by `truncate`, never by code. Monospace (`Code`) only for code, paths and code
   versions, inside a `Text` so it wraps. Every text in English and Spanish in the piece's
   `i18n.ts`; the Spanish one is often longer, so check it wraps.
-- **Never** a host, a path, a credential or a value of `dw.json`, in any block: whatever a view
+- **Never** a host, a path, a credential or a value of `dw.json`, in any block (the names of its
+  `configs` in the setup view's sandbox choice are the one exception): whatever a view
   shows of `b2c`'s output, or of a script, goes through `b2c.mask(text)` first.
 - **Check it** at a narrow width (`orca plugin shot … --width 300`) as well as the default one.
 - **Scenarios name their view:** each one opens the view in its `persisted.plugin.view`. A

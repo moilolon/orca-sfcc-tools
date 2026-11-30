@@ -60,7 +60,8 @@ time.
 - **On the official CLI.** Upload, logs, the sandbox and debugging go through `b2c`,
   Salesforce's CLI.
   It is the only thing the plugin needs installed: it ships no binaries of its own.
-- **Four environments.** The sandbox reads the plain keys of `dw.json`; development, staging
+- **Four environments.** The sandbox reads the plain keys of `dw.json`, or one of the other
+  sandboxes it lists under `configs`, chosen in the setup view; development, staging
   and production read the same keys with a suffix (`-dev`, `-stg`, `-prd`, set in Settings).
   Only the sandbox can be uploaded to or debugged; the other three are read for logs only.
 - **One workspace uploads.** With several worktrees and one sandbox, the workspace that
