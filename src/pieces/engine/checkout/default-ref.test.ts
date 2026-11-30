@@ -66,3 +66,30 @@ test('the manifest’s default of metadataRef is the one the code falls back to'
   const setting = manifest.contributes.settings.find((entry) => entry.key === 'metadataRef')
   assert.equal(setting?.default, DEFAULT_METADATA_REF)
 })
+
+test('review round 10: one failed check of the default ref keeps its last good paths and metadata, quietly, as a typed ref keeps its own', async () => {
+  const tree = { 'sites/x/sites/GardenShop/site.xml': '<site site-id="GardenShop"><custom-cartridges>app_garden_base</custom-cartridges></site>' }
+  const shown = (index: CheckoutIndex) => [index.storefronts().map((s) => [s.id, s.source]), index.status().gitError]
+  for (const ref of [DEFAULT_METADATA_REF, 'origin/main']) {
+    const git = new FakeRef({ [ref]: COMMIT }, { [COMMIT]: tree })
+    const index = await built(withoutArchives(), { metadataRef: ref, git })
+    assert.deepEqual(shown(index), [[['GardenShop', 'git-ref']], null], `${ref} read`)
+    // One periodic check finds git failing (busy, a timeout): the last good data of that ref stays.
+    git.failure = new GitError('git_failed')
+    await index.refreshRef()
+    const said = ref === DEFAULT_METADATA_REF ? null : 'git_failed'
+    assert.deepEqual(shown(index), [[['GardenShop', 'git-ref']], said], `${ref} after a failed check`)
+    // Git answers again: as before.
+    git.failure = null
+    git.commits[ref] = 'd'.repeat(40)
+    git.trees['d'.repeat(40)] = tree
+    await index.refreshRef()
+    assert.deepEqual(shown(index), [[['GardenShop', 'git-ref']], null], `${ref} read again`)
+  }
+  // The default gone for real (git answers it names nothing): dropped, quietly.
+  const git = new FakeRef({ [DEFAULT_METADATA_REF]: COMMIT }, { [COMMIT]: tree })
+  const index = await built(withoutArchives(), { metadataRef: DEFAULT_METADATA_REF, git })
+  git.commits = {}
+  await index.refreshRef()
+  assert.deepEqual(shown(index), [[], null])
+})

@@ -372,9 +372,13 @@ Changing it needs the owner's yes.
       storefront says its `source`. `metadataRef` defaults to `origin/data/metadata`
       (`DEFAULT_METADATA_REF` of `checkout.ts`, the manifest's default too, a test keeps them
       equal; the worker falls back to it when the setting is absent or not a string, and a value
-      set wins, the empty one included). The default is read only when it exists: while git cannot
-      resolve it nothing is read, no `gitError` is said and each check is one `rev-parse`; it is read
-      once it appears. It is told from a typed ref by its value alone, since Orca hands an unset
+      set wins, the empty one included). The default is read only when it exists: while git
+      answers that it names no commit (or cannot resolve it before it was ever read) nothing is
+      read, no `gitError` is said and each check is one `rev-parse`; it is read once it appears.
+      A failed check of git (busy, a timeout) keeps the default's last good paths and metadata, as
+      for any ref, with no `gitError` said; the default gone for real (a `fetch --prune`) is
+      dropped, quietly, where a typed ref that no longer exists keeps its last good data and says
+      `ref_not_found`. It is told from a typed ref by its value alone, since Orca hands an unset
       setting as its default; any other ref that does not exist says `ref_not_found` as before.
       Orca's Settings stores an emptied text field as unset (it reads as the default again), so the
       Settings field cannot turn the ref off; only a stored empty value does. Metadata (custom attributes per object type, site

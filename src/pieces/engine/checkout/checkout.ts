@@ -773,8 +773,9 @@ export class CheckoutIndex {
   private async readRef(ref: string): Promise<GitCache | null> {
     const git = this.git as RefReader
     try {
-      // The default ref is read only when it exists: one git cannot resolve is no failure.
-      const commit = ref === DEFAULT_METADATA_REF ? await git.commit(ref).catch(() => null) : await git.commit(ref)
+      const commit = await git.commit(ref)
+      // The default ref is read only when it exists: git answering that it names no commit drops it,
+      // quietly. A failure of git (busy, a timeout) is no answer: it is caught below like any other.
       if (commit === null && ref === DEFAULT_METADATA_REF) {
         this.gitCache = null
         this.gitError = null
@@ -804,10 +805,11 @@ export class CheckoutIndex {
       this.gitError = null
       return this.gitCache
     } catch (error) {
-      this.gitError = error instanceof GitError ? error.code : 'git_failed'
+      // Said for a ref the person typed; never for the default, read only when it can be.
+      this.gitError = ref === DEFAULT_METADATA_REF ? null : error instanceof GitError ? error.code : 'git_failed'
       // Only a successful read replaces what the ref gave: one failed check (git busy, a timeout,
-      // a fetch rewriting the refs) keeps the last good paths and metadata of the same ref, and
-      // says why in `gitError`. Another ref, or none read yet, gives nothing.
+      // a fetch rewriting the refs) keeps the last good paths and metadata of the same ref, the
+      // default's included, and says why in `gitError`. Another ref, or none read yet, gives nothing.
       if (this.gitCache && this.gitCache.ref === ref) return this.gitCache
       this.gitCache = null
       return null
