@@ -236,6 +236,8 @@ export class Ownership {
    * sandboxes: Salesforce may still be deleting them. Never deployed over (`movingTo`).
    */
   private unsettled: Record<string, string[]> = {}
+  /** The writes of `unsettled` to storage, in order. */
+  private unsettledWrites: Promise<void> = Promise.resolve()
   /**
    * Queued versions the last pass could not delete: no folder, one without a ready sandbox role, or
    * one whose sandbox is no longer the one its version was deployed to.
@@ -361,9 +363,13 @@ export class Ownership {
       this.pendingRoots = rest
       const { [version]: _id, ...others } = this.pendingSandboxes
       this.pendingSandboxes = others
+      // Its marks go with it: a version forgotten leaves nothing that keeps its name from use.
+      const { [version]: _marks, ...unsettled } = this.unsettled
+      this.unsettled = unsettled
       await live(this.deps.store.set(KEYS.pending, [...this.pending]))
       await live(this.deps.store.set(KEYS.pendingRoots, { ...this.pendingRoots }))
       await live(this.deps.store.set(KEYS.pendingSandboxes, { ...this.pendingSandboxes }))
+      await live(this.writeUnsettled())
       this.deps.log(`forgot the code version ${version}, which could not be deleted`)
       this.deps.onChange()
     })
@@ -613,7 +619,17 @@ export class Ownership {
   private markUnsettled(version: string, sandbox: string): Promise<void> {
     const ids = this.unsettled[version] ?? []
     if (!ids.includes(sandbox)) this.unsettled = { ...this.unsettled, [version]: [...ids, sandbox] }
-    return this.deps.store.set(KEYS.unsettled, { ...this.unsettled })
+    return this.writeUnsettled()
+  }
+
+  /**
+   * Writes the marks to storage, one write after the other, each the marks as they are when it
+   * runs: two writes never land out of order with an older state last.
+   */
+  private writeUnsettled(): Promise<void> {
+    const write = this.unsettledWrites.catch(() => undefined).then(() => this.deps.store.set(KEYS.unsettled, { ...this.unsettled }))
+    this.unsettledWrites = write
+    return write
   }
 
   /** The copy is settled (its delete ended, or it is gone or renamed): no longer unsettled. */
@@ -621,7 +637,7 @@ export class Ownership {
     const left = (this.unsettled[version] ?? []).filter((id) => id !== sandbox)
     const { [version]: _gone, ...others } = this.unsettled
     this.unsettled = left.length > 0 ? { ...others, [version]: left } : others
-    const write = this.deps.store.set(KEYS.unsettled, { ...this.unsettled })
+    const write = this.writeUnsettled()
     return live ? live(write) : this.bounded(write, HOST_LIMIT).catch(() => undefined)
   }
 
@@ -879,13 +895,22 @@ export class Ownership {
         if (this.isUnsettled(version, sandbox)) await this.settleCopy(null, version, sandbox)
         return 'done'
       }
+      // A mark kept from before (a restart, an earlier timeout) is not this pass's to clear.
+      const already = this.isUnsettled(version, sandbox)
       const marked = this.markUnsettled(version, sandbox)
       try {
         // Stored before the delete starts: a worker restarted meanwhile still sees it unsettled.
         await this.bounded(marked, HOST_LIMIT)
       } catch (error) {
-        await this.settleCopy(null, version, sandbox)
+        if (!already) await this.settleCopy(null, version, sandbox)
         return { failure: codeOf(error) }
+      }
+      // Looked at again after that wait, with no other wait before the delete is issued: a deploy
+      // may have settled the copy and taken it off the queue meanwhile, or the owner may now be
+      // deploying it here. Then nothing is deleted, and no mark of this pass is left on it.
+      if (!this.isUnsettled(version, sandbox) || !this.pendingSandboxes[version]?.includes(sandbox) || this.ownedOn(version, sandbox)) {
+        if (!already && this.isUnsettled(version, sandbox)) await this.settleCopy(null, version, sandbox)
+        return 'skipped'
       }
       try {
         await this.bounded(this.deps.b2c.run(['code', 'delete', version, '--force'], { role: 'sandbox', timeoutMs: DELETE_TIMEOUT_MS, sandboxId: sandbox, ...choiceOf(root) }), {

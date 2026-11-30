@@ -1249,3 +1249,67 @@ test('review round 5: an unsettled copy a fresh list shows gone is settled, and 
   assert.ok(b2c.commands().includes('code deploy --code-version ws-shop --activate'), b2c.commands().join(' | '))
   assert.deepEqual(storage.data.get('sandbox.unsettledCopies'), {})
 })
+
+test('review round 6: a deploy that lands while the pass stores its mark is never deleted after it', async () => {
+  const storage = memoryStorage()
+  // The write of the marks can be held, as a slow storage would.
+  const write = storage.source.set
+  let gate: Promise<void> | null = null
+  let opened: () => void = () => {}
+  storage.source.set = async (key, value) => {
+    if (key === 'sandbox.unsettledCopies' && gate) {
+      const wait = gate
+      gate = null
+      await wait
+    }
+    return write(key, value)
+  }
+  const b2c = new FakeB2c()
+  const { ownership } = setup({ storage, b2c })
+  // Shop on the first sandbox, then the other: its copy on the first is queued there.
+  await ownership.pick(SHOP.id)
+  await settle()
+  b2c.changeSandbox(OTHER_SANDBOX)
+  await ownership.sandboxChanged()
+  await ownership.redeploy()
+  await settle()
+  b2c.onSandbox.set(SANDBOX_HOST, [
+    { id: 'ws-shop', active: false },
+    { id: 'ws-someone', active: true }
+  ])
+  // The first sandbox again: the pass decides to delete that copy, marks it, and its write waits.
+  gate = new Promise<void>((resolve) => (opened = resolve))
+  b2c.changeSandbox(SANDBOX_HOST)
+  await ownership.sandboxChanged()
+  await settle()
+  // Meanwhile the copy is gone from the sandbox (an earlier delete Salesforce finished), and
+  // Deploy is pressed: the deploy finds it gone, settles it and deploys the name there.
+  b2c.onSandbox.set(SANDBOX_HOST, [{ id: 'ws-someone', active: true }])
+  const deploying = ownership.redeploy()
+  await settle()
+  // The mark's write lands: the pass looks again and deletes nothing; the deploy goes on.
+  opened()
+  await deploying
+  await settle()
+  await ownership.deletePending()
+  assert.ok(b2c.runs.some((run) => run.args.join(' ') === 'code deploy --code-version ws-shop --activate' && run.host === SANDBOX_HOST), 'deployed there')
+  const onFirst = b2c.runs.filter((run) => run.host === SANDBOX_HOST).map((run) => run.args.join(' '))
+  assert.ok(!onFirst.includes('code delete ws-shop --force'), onFirst.join(' | '))
+  assert.ok(b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-shop' && version.active), 'still there, and active')
+  assert.deepEqual(storage.data.get('sandbox.unsettledCopies'), {}, 'no mark left on a copy not deleted')
+})
+
+test('review round 6: a stuck version a person forgets takes its unsettled mark with it', async () => {
+  const storage = memoryStorage({
+    'sandbox.pending': ['ws-old'],
+    'sandbox.pendingRoots': { 'ws-old': SHOP.path },
+    'sandbox.pendingSandboxes': { 'ws-old': ['id:sandbox-09.example.com'] },
+    'sandbox.unsettledCopies': { 'ws-old': ['id:sandbox-09.example.com'] }
+  })
+  const { ownership } = setup({ storage })
+  await ownership.restore()
+  await settle()
+  assert.deepEqual(ownership.stuckVersions(), ['ws-old'])
+  await ownership.dropStuck('ws-old')
+  assert.deepEqual(storage.data.get('sandbox.unsettledCopies'), {})
+})
