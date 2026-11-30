@@ -64,6 +64,15 @@ const CODES = [
   'sandbox_not_found',
   'sandbox_changed',
   'sandbox_file_changed',
+  'setting_unknown',
+  'setting_invalid',
+  'suffix_invalid',
+  'prefix_invalid',
+  'ref_invalid',
+  'interval_invalid',
+  'log_files_invalid',
+  'b2c_path_invalid',
+  'settings_no_project',
   'timeout',
   'action_failed'
 ]
