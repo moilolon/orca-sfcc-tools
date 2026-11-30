@@ -24,7 +24,9 @@ Use only the tools of the MCP server `sfcc-tools`, and only these, in this order
    `newSignatures`, `spiked`, `topWindow` (the most logged these days) and `topSerious`.
 2. `spiking_now` with `days: 7`, once, with no `env`. It gives, per environment, how many
    signatures are new or spiked (`count`) and the 25 most logged of them, each with `new`,
-   `spiked`, `serious`, `windowCount`, `location`, `muted` and `ticket`.
+   `spiked`, `serious`, `windowCount`, `location`, `muted` and `ticket`. Every signature of
+   both tools also says what it is: `message` (cut at 200 characters), `logger` and
+   `controllers`.
 3. `sandbox_status`, once. The sandboxes to read are `sandbox`, and each `env` of `sandboxes`
    whose `credentials` is true.
 4. For each of those sandboxes, `list_sandbox_logs` with its `env`, `archive: true`,
@@ -71,17 +73,21 @@ other emoji, and none inside a line.
 - **Title line:** the environment, its records these days against the span before with the change
   in percent, and the same for the serious ones: `Production: 14.1 M records (−9 %), 117 k
   serious (−7 %)`. Then `N new, M spiked`.
+- **A row** is one signature, on two lines. The first: the short signature (the first eight
+  characters of its `id`), its level (`label`), its numbers, and its `ticket` when it has one.
+  The second, indented, says what it is: its `message`, then where, from what the row has: the
+  `location`, else the `logger`, and the `controllers` it was logged under (`in Cart-Show,
+  Search-Show`). A row with no `message` gives its `headline` there; a `headline` that is only
+  the name of a level or the word `Error` is never written. A row never leaves its second line
+  empty: with nothing to say, it says `no message kept`.
 - **Most logged:** of `topWindow`, the errors and fatals first (a `label` that is not `warn` or
-  `customwarn`), at most five: the short signature (the first eight characters of its `id`), its
-  level (`label`), `windowCount` against `previousCount`, the `headline`, the `location` when it
-  has one, `new` when it is, and its `ticket` when it has one. Then one line for the warnings
-  among them: how many, and their records together. A `headline` that is only the name of a
-  level says nothing: write the level once and leave the headline out.
+  `customwarn`), at most five rows, with `windowCount` against `previousCount` and `new` when it
+  is. Then one line for the warnings among them: how many, their records together, and the
+  `message` of the most logged one.
 - **New this week:** of `spiking_now`, the rows with `new` true, errors and fatals before
-  warnings, at most five: short signature, `windowCount`, headline, location. Then `and N more`.
+  warnings, at most five, with `windowCount`. Then `and N more`.
 - **Spiking:** the rows with `new` false, at most five, the same way, with the day it spiked.
-- **Serious:** the rows of `topSerious` whose `windowCount` is above zero: short signature,
-  `windowCount`, headline.
+- **Serious:** the rows of `topSerious` whose `windowCount` is above zero, with `windowCount`.
 - A group with nothing in it is left out. With nothing new, nothing spiked and fewer records than
   before, the section is its title line and `nothing to look at`.
 
@@ -98,8 +104,10 @@ other emoji, and none inside a line.
 
 **In every section:**
 
-- **Never quote a message beyond its first 80 characters**: cut it there and add `…`; say what
-  kind of error it is in your own words if the 80 are not enough.
+- **Never quote a message beyond its first 160 characters**: cut it there and add `…`. A
+  signature's `message` is quoted as it comes, its placeholders (`<email>`, `<uuid>`, `<id>`)
+  included: never guess what they hide. A sandbox's log line is not: leave out of it what the
+  last section forbids.
 - No stack, no advice, no guess at causes.
 
 End with one line: when the ledger was last updated (the oldest `updated` of the three
