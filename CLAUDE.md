@@ -73,7 +73,11 @@ Changing it needs the owner's yes.
       is thrown as before. The worker side is `bridgedOrca()` of `src/core/bridge.ts`, which core
       builds once: it is the only `orca` a piece is given (`PieceContext.orca`) and the one core's
       own handlers use, so no handler is left out. Every `plugin.request` of a panel or a frame is
-      written `answered(plugin.request(…))` (a test walks the sources). The tests stand in for
+      written `answered(plugin.request(…))`, and every handler `orca.panels.handle(…)` on the
+      bridged `orca`: a test walks the sources (comments aside) and refuses any other form, an
+      alias of either (`const r = plugin.request`, `.bind`, `{ request } = plugin`,
+      `{ panels } = orca`) or the host's own panels; `src/core/bridge.ts` is the one module that
+      takes Orca's panels apart. The tests stand in for
       Orca's bridge as Orca does: `throughOrca()` and `orcaHost()` of `src/core/test-support.ts` turn
       a thrown code that is not the host's into `action_failed`, so a test that expects a refusal's
       code passes only through the bridge.
@@ -111,12 +115,17 @@ Changing it needs the owner's yes.
       only; a pick or redeploy on a sandbox other than the one its record names queues the copy
       left there (a failed deploy's too: the record names its sandbox from the deploy's start), and
       takes out of the queue a copy of the name on the sandbox it now deploys to; a deletion
-      pass and a deploy of one version on one sandbox never overlap: the deletes under way are
-      kept by copy (`deletingCopies`), a pick or redeploy waits for that copy's delete to end
-      (bounded, `DELETE_WAIT_MS`) and takes the copy off the queue with no wait after its last
-      look, the pass looks again at the queue as it is (and at the owner's version and sandbox)
-      right before each `code delete`, registers it before anything else runs, and removes from
-      the queue only the copies it really deleted, never rewriting it from what it read; and every b2c call of an operation (the name's `code list`, the
+      pass and a deploy of one version on one sandbox never overlap: the pass looks again at the
+      queue as it is (and at the owner's version and sandbox) right before each `code delete` and
+      marks the copy unsettled at once (`unsettledCopies`, stored before the delete starts, so it
+      holds across a restart); it stays so until the delete ends cleanly or a fresh `code list` of
+      that sandbox shows it gone or renamed `.deleted_…` (Salesforce can answer a timeout and go on
+      deleting). A pick or redeploy never deploys over an unsettled copy and never waits for a
+      delete: it looks at that sandbox's list once (with its id expected) and, while the copy is
+      still there, takes a new name as for a taken one (`renameOn`; the unsettled copy stays queued
+      on its own sandbox), then takes the copy off the queue with no wait after its last look; the
+      pass removes from the queue only the copies it really deleted, never rewriting it from what
+      it read; and every b2c call of an operation (the name's `code list`, the
       deploy, the watcher, a reload, a deletion pass's lists and deletes) passes that id as
       `sandboxId`, so the runner refuses it on any other sandbox; a change of sandbox
       (`b2c.onSandboxChanged`) whose id is not the owner's deploy's stops its watcher and deploy and
@@ -139,7 +148,10 @@ Changing it needs the owner's yes.
       of them said `sandbox_switched` (worded for the sandbox's state, not the upload's); a change of
       sandbox (`sandboxChanged()`) stops following, drops the id and every list asked before it, and
       the worker reads the list again), `status-bar.ts` (its two
-      items' texts), `worker.ts` (requests, commands, `workspace.removed`; its state gives each
+      items' texts), `worker.ts` (requests, commands, `workspace.removed`; a request still running
+      after `ANSWER_WITHIN_MS` (20 s, under the view's 90 s) is answered with the state as it is and
+      goes on behind it, a later refusal shown as the problem of its action (`pick`, `deploy`,
+      `release`, `forget`, …); its state gives each
       workspace's branch and whether it is of a project in use, which only chooses what the
       view lists first: the uploading workspace's project; else that of the workspace the plugin
       works on (`activeWorkspace()`) when it has a configuration file; else every project with
