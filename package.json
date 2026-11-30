@@ -2,7 +2,7 @@
   "name": "orca-sfcc-tools",
   "version": "0.1.0",
   "private": true,
-  "description": "Development tooling only: Orca loads the plugin from source, with no build step.",
+  "description": "Development tooling and the plugin's version: Orca loads the plugin from source, with no build step.",
   "type": "module",
   "engines": { "node": ">=22.18" },
   "volta": { "node": "24.22.3" },
