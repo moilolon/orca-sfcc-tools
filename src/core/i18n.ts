@@ -136,6 +136,8 @@ export const CORE_MESSAGES = defineMessages(
     'error.data_file_failed': 'The seen list could not be read or written.',
     'error.config_root_refused': 'That folder is not a workspace Orca lists, so its dw.json is not read.',
     'error.sandbox_not_found': 'The sandbox chosen is no longer in dw.json.',
+    'error.sandbox_changed': 'The sandbox changed meanwhile: nothing was run on the new one.',
+    'error.sandbox_file_changed': 'The workspace changed: choose again in its own dw.json.',
     'error.timeout': 'The plugin took too long to answer.',
     'error.action_failed': 'The action could not be completed.',
     'error.unknown': 'Unexpected error ({code}).'
@@ -237,6 +239,8 @@ export const CORE_MESSAGES = defineMessages(
     'error.data_file_failed': 'No se ha podido leer o escribir la lista de vistos.',
     'error.config_root_refused': 'Esa carpeta no es un workspace que Orca liste, así que no se lee su dw.json.',
     'error.sandbox_not_found': 'El sandbox elegido ya no está en dw.json.',
+    'error.sandbox_changed': 'El sandbox ha cambiado mientras tanto: no se ha ejecutado nada en el nuevo.',
+    'error.sandbox_file_changed': 'El workspace ha cambiado: vuelve a elegir en su propio dw.json.',
     'error.timeout': 'El plugin ha tardado demasiado en responder.',
     'error.action_failed': 'No se ha podido completar la acción.',
     'error.unknown': 'Error inesperado ({code}).'

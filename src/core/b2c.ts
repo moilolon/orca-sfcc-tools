@@ -44,6 +44,8 @@ export type B2cErrorCode =
   | 'config_invalid'
   | 'config_root_refused'
   | 'sandbox_not_found'
+  | 'sandbox_changed'
+  | 'sandbox_file_changed'
 
 /**
  * Its message is its code and nothing else. `detail` is b2c's own error text when it gave one,
@@ -106,6 +108,13 @@ export type RunOptions = {
   signal?: AbortSignal
   /** Default two minutes. */
   timeoutMs?: number
+  /**
+   * The id of the sandbox this call must reach (`sandboxId()`), for an operation that began on
+   * one sandbox. The call is refused before anything starts (`sandbox_changed`) when the dw.json
+   * read for this very call names another sandbox (another entry chosen, or the file edited), or
+   * none. The check and the environment handed to b2c come from one read of the file.
+   */
+  sandboxId?: string
 } & ConfigChoice
 
 /**
@@ -176,7 +185,16 @@ export type Running = {
  * and the one chosen for the sandbox role (null: the plain keys). `chosen` may be a name the file
  * no longer lists: the role is then `incomplete`.
  */
-export type SandboxChoiceState = { names: string[]; chosen: string | null }
+export type SandboxChoiceState = {
+  names: string[]
+  chosen: string | null
+  /**
+   * The token of the file these names come from (a salted hash of its folder, never the path);
+   * `chooseSandbox` refuses a choice whose token is not that of the file it would apply to. Null
+   * with no file; absent from a stand-in.
+   */
+  file?: string | null
+}
 
 /**
  * What dw.json configures: the file's own state and each role's, and the sandboxes it lists. A
@@ -250,9 +268,11 @@ export type B2c = {
    * Chooses the sandbox the sandbox role reads in the file the call reads (`configRoot`, else the
    * folder `configRoot()` names): an entry of `configs` by its name, or null for the plain keys.
    * Kept per file, by the folder `configFolder()` names. Refused (`sandbox_not_found`) for a name
-   * the file does not list, or when there is no file. A change is told to every `onSandboxChanged`.
+   * the file does not list, or when there is no file; with `file`, refused (`sandbox_file_changed`)
+   * unless it is the token (`SandboxChoiceState.file`) of the file this call reads. A change is
+   * told to every `onSandboxChanged`.
    */
-  chooseSandbox(name: string | null, options?: ConfigChoice): Promise<void>
+  chooseSandbox(name: string | null, options?: ConfigChoice & { file?: string }): Promise<void>
   /** Called after each change of a choice, whichever file it was made for. */
   onSandboxChanged(listener: () => void): Disposable
 }
@@ -1053,7 +1073,23 @@ export function createB2c(deps: B2cDeps): B2c {
    * Guard, flags, credentials, arguments, the folder and the command to spawn; throws a B2cError
    * before any start.
    */
-  async function prepare(args: readonly string[], options: { role?: Role; cwd?: string } & ConfigChoice, flag: '--json' | '--jsonl' | null) {
+  /** The id of the sandbox role's host in one read of the file; null when it has no host. */
+  async function idOf(config: LoadedConfig): Promise<string | null> {
+    const host = config.roles.sandbox.vars.SFCC_SERVER?.trim().toLowerCase()
+    if (!host) return null
+    return createHash('sha256').update(`${await choices.salt()}\n${host}`).digest('hex')
+  }
+
+  /**
+   * The token of the configuration file `config` was read from: an opaque value of its folder (a
+   * salted hash, never the path), so a request can say which file it was made for. Null with none.
+   */
+  async function fileTokenOf(config: LoadedConfig): Promise<string | null> {
+    if (config.folder === null) return null
+    return createHash('sha256').update(`${await choices.salt()}\nfile\n${folderKey(config.folder)}`).digest('hex')
+  }
+
+  async function prepare(args: readonly string[], options: { role?: Role; cwd?: string; sandboxId?: string } & ConfigChoice, flag: '--json' | '--jsonl' | null) {
     const { role } = options
     const verdict = guard(args, role)
     if (!verdict.ok) throw new B2cError(verdict.code)
@@ -1071,6 +1107,8 @@ export function createB2c(deps: B2cDeps): B2c {
       // Without usable credentials b2c would fall back to a browser sign-in: never start it.
       if (own.state === 'incomplete') throw new B2cError(own.reason ?? 'credentials_missing')
       vars = own.vars
+      // Checked on this read, the one whose variables b2c gets: no other read can come between.
+      if (options.sandboxId !== undefined && (role !== 'sandbox' || (await idOf(config)) !== options.sandboxId)) throw new B2cError('sandbox_changed')
       const valueAt = argumentWithValue(args, known)
       if (valueAt !== -1) throw new B2cError('unsafe_argument', { argument: valueAt })
     }
@@ -1268,14 +1306,12 @@ export function createB2c(deps: B2cDeps): B2c {
       const config = await readConfig(options)
       const instances = {} as Record<Role, RoleState>
       for (const role of ROLES) instances[role] = config.roles[role].state
-      return { config: config.state, instances, sandbox: { names: [...config.sandboxes], chosen: config.chosen } }
+      return { config: config.state, instances, sandbox: { names: [...config.sandboxes], chosen: config.chosen, file: await fileTokenOf(config) } }
     },
 
     async sandboxId(options = {}) {
       try {
-        const host = (await readConfig(options)).roles.sandbox.vars.SFCC_SERVER?.trim().toLowerCase()
-        if (!host) return null
-        return createHash('sha256').update(`${await choices.salt()}\n${host}`).digest('hex')
+        return await idOf(await readConfig(options))
       } catch {
         return null
       }
@@ -1284,6 +1320,9 @@ export function createB2c(deps: B2cDeps): B2c {
     async chooseSandbox(name, options = {}) {
       const config = await readConfig(options)
       if (config.folder === null || config.state !== 'ok') throw new B2cError('sandbox_not_found')
+      // Made for another file than the one this call reads (the workspace worked on changed since
+      // its names were shown): refused, so a name never lands in a file it was not chosen for.
+      if (options.file !== undefined && options.file !== (await fileTokenOf(config))) throw new B2cError('sandbox_file_changed')
       // Only a name the file lists; the plain keys at any time.
       if (name !== null && !config.sandboxes.includes(name)) throw new B2cError('sandbox_not_found')
       if (!(await choices.set(folderKey(config.folder), name))) return

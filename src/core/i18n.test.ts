@@ -61,6 +61,8 @@ const CODES = [
   'config_invalid',
   'config_root_refused',
   'sandbox_not_found',
+  'sandbox_changed',
+  'sandbox_file_changed',
   'timeout',
   'action_failed'
 ]

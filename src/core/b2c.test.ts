@@ -52,6 +52,13 @@ function runner(root: string | null, spawn = fakeSpawner(), extra: Partial<Param
   return { b2c, calls: spawn.calls, logs }
 }
 
+/** The state without the token of its file, which is a salted hash: tested on its own. */
+function withoutFile<T extends { sandbox?: { file?: string | null } }>(state: T): T {
+  if (!state.sandbox) return state
+  const { file: _file, ...choice } = state.sandbox
+  return { ...state, sandbox: choice }
+}
+
 async function failureOf(promise: Promise<unknown>): Promise<B2cError | string> {
   try {
     await promise
@@ -294,7 +301,7 @@ test('a role is ready, incomplete or absent, and only a ready one is ever starte
   withWorkspace(async (root) => {
     const { b2c, calls } = runner(root)
     // Production has no hostname-prd; staging has a host and a client id but an empty secret.
-    assert.deepEqual(await b2c.instances(), {
+    assert.deepEqual(withoutFile(await b2c.instances()), {
       config: 'ok',
       instances: { sandbox: 'ready', development: 'ready', staging: 'incomplete', production: 'absent' },
       sandbox: { names: [], chosen: null }
@@ -320,11 +327,11 @@ test('a sandbox is ready with a user and password alone; another role with only 
 test('no dw.json is missing, one that is not a JSON object is invalid: neither is four absent roles in silence', async () => {
   const absent = { sandbox: 'absent', development: 'absent', staging: 'absent', production: 'absent' }
   const none = { names: [], chosen: null }
-  assert.deepEqual(await runner(null).b2c.instances(), { config: 'missing', instances: absent, sandbox: none })
+  assert.deepEqual(await runner(null).b2c.instances(), { config: 'missing', instances: absent, sandbox: { ...none, file: null } })
   for (const text of [`{ "hostname": "${INVENTED_DW.hostname}", broken`, '["hostname"]', '"text"', 'null', '']) {
     await withWorkspace(async (root) => {
       const { b2c, calls } = runner(root)
-      assert.deepEqual(await b2c.instances(), { config: 'invalid', instances: absent, sandbox: none }, text)
+      assert.deepEqual(withoutFile(await b2c.instances()), { config: 'invalid', instances: absent, sandbox: none }, text)
       const broken = await failureOf(b2c.run(['code', 'list'], { role: 'sandbox' }))
       assert.ok(broken instanceof B2cError)
       assert.equal(broken.code, 'config_invalid')
@@ -2237,7 +2244,7 @@ test('the sandbox chosen is the one b2c is given, the plain keys until then; the
   withWorkspace(async (root) => {
     const spawn = fakeSpawner()
     const { b2c } = runner(root, spawn)
-    assert.deepEqual((await b2c.instances()).sandbox, { names: ['alpha', 'beta'], chosen: null })
+    assert.deepEqual(withoutFile(await b2c.instances()).sandbox, { names: ['alpha', 'beta'], chosen: null })
     await b2c.run(['code', 'list'], { role: 'sandbox' })
     assert.equal(spawn.calls[0].options.env.SFCC_SERVER, INVENTED_DW.hostname)
 
@@ -2246,7 +2253,7 @@ test('the sandbox chosen is the one b2c is given, the plain keys until then; the
     await b2c.chooseSandbox('alpha')
     await b2c.chooseSandbox('alpha')
     assert.equal(heard, 1, 'told once, for the one change')
-    assert.deepEqual((await b2c.instances()).sandbox, { names: ['alpha', 'beta'], chosen: 'alpha' })
+    assert.deepEqual(withoutFile(await b2c.instances()).sandbox, { names: ['alpha', 'beta'], chosen: 'alpha' })
     await b2c.run(['code', 'list'], { role: 'sandbox' })
     const env = spawn.calls[1].options.env
     assert.deepEqual([env.SFCC_SERVER, env.SFCC_USERNAME, env.SFCC_CLIENT_ID], ['alpha-02.example.com', 'alpha.user@example.com', 'invented-alpha-client-id'])
@@ -2272,7 +2279,7 @@ test('a name the file does not list is refused; one it no longer lists leaves th
     writeFileSync(join(root, 'dw.json'), JSON.stringify({ ...INVENTED_DW, configs: [INVENTED_CONFIGS[0]] }))
     const state = await b2c.instances()
     assert.equal(state.instances.sandbox, 'incomplete')
-    assert.deepEqual(state.sandbox, { names: ['alpha'], chosen: 'beta' })
+    assert.deepEqual(withoutFile(state).sandbox, { names: ['alpha'], chosen: 'beta' })
     assert.equal(sandboxMissing(state), true)
     assert.equal(await codeOf(b2c.run(['code', 'list'], { role: 'sandbox' })), 'sandbox_not_found')
     assert.equal(await codeOf(b2c.start(['code', 'watch'], { role: 'sandbox' })), 'sandbox_not_found')
@@ -2354,4 +2361,35 @@ test('the choice is kept per configuration file: worktrees that read their main 
   } finally {
     rmSync(base, { recursive: true, force: true })
   }
+})
+
+test('review fault 1: a call that expects a sandbox runs only when the very read of dw.json it uses names that sandbox', async () => {
+  const plain = JSON.stringify(INVENTED_DW_WITH_CONFIGS)
+  const other = JSON.stringify({ ...INVENTED_DW_WITH_CONFIGS, hostname: 'sandbox-02.example.com' })
+  // The file changes after every read of it: a runner that read it twice for one call (once to
+  // check, once for the environment) would check one sandbox and hand b2c the other.
+  let reads = 0
+  const flipping: FileSystem = {
+    async readText(path) {
+      if (!path.endsWith('dw.json')) return null
+      reads++
+      return reads % 2 === 1 ? plain : other
+    }
+  }
+  const core = memoryCore()
+  const spawn = fakeSpawner()
+  const { b2c } = runner('/work/shop', spawn, { fs: flipping, choices: core.choices })
+  const first = await b2c.sandboxId() // read 1: the plain keys' host
+  const second = await b2c.sandboxId() // read 2: sandbox-02
+  assert.ok(first && second && first !== second)
+  // Read 3 names the plain keys' host: expected, it runs with that host.
+  await b2c.run(['code', 'list'], { role: 'sandbox', sandboxId: first ?? '' })
+  assert.equal(spawn.calls.at(-1)?.options.env.SFCC_SERVER, INVENTED_DW.hostname)
+  // Read 4 names sandbox-02: refused before anything starts, whatever the next read would say.
+  const started = spawn.calls.length
+  assert.equal(await codeOf(b2c.run(['code', 'delete', 'v1', '--force'], { role: 'sandbox', sandboxId: first ?? '' })), 'sandbox_changed')
+  assert.equal(await codeOf(b2c.start(['code', 'watch'], { role: 'sandbox', sandboxId: 'not-an-id' })), 'sandbox_changed')
+  assert.equal(spawn.calls.length, started)
+  // Only the sandbox role can be expected to be a sandbox.
+  assert.equal(await codeOf(b2c.run(['logs', 'get'], { role: 'development', sandboxId: first ?? '' })), 'sandbox_changed')
 })
