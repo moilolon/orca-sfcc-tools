@@ -39,6 +39,27 @@ export const INVENTED_DW = {
 /** Every value of the invented file that must never leave the child's environment. */
 export const SECRET_VALUES = Object.values(INVENTED_DW).filter((value) => value.length > 0)
 
+/** Two other sandboxes of an invented file, under `configs`, as b2c reads them: each its name, host and credentials. */
+export const INVENTED_CONFIGS = [
+  {
+    name: 'alpha',
+    hostname: 'alpha-02.example.com',
+    username: 'alpha.user@example.com',
+    password: 'Invented-Alpha-Password-2',
+    'client-id': 'invented-alpha-client-id',
+    'client-secret': 'invented-alpha-client-secret'
+  },
+  {
+    name: 'beta',
+    hostname: 'beta-03.example.com',
+    'client-id': 'invented-beta-client-id',
+    'client-secret': 'invented-beta-client-secret'
+  }
+]
+
+/** The invented file with its two other sandboxes. */
+export const INVENTED_DW_WITH_CONFIGS = { ...INVENTED_DW, configs: INVENTED_CONFIGS }
+
 /** A temporary workspace folder holding the invented dw.json. */
 export function makeWorkspace(dw: Record<string, string> | string = INVENTED_DW): string {
   const root = mkdtempSync(join(tmpdir(), 'sfcc-tools-'))

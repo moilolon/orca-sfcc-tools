@@ -4,7 +4,7 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assertNoSecrets, fakeSpawner, INVENTED_DW, makeWorkspace, type SpawnCall } from '../core/test-support'
+import { assertNoSecrets, fakeSpawner, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace, type SpawnCall } from '../core/test-support'
 import type { WorkerPiece } from '../core/piece'
 import { createActivate, deactivate } from './worker'
 
@@ -52,7 +52,9 @@ test('core.status: b2c found, the state of dw.json and of each role, every piece
       instances: { sandbox: 'ready', development: 'ready', staging: 'incomplete', production: 'absent' },
       pieces: ['isml', 'sandbox', 'errors', 'debugger', 'engine', 'editor'],
       // The workspace the plugin is on, by name, and why: never its path.
-      workspace: { name: 'shop', reason: 'focused' }
+      workspace: { name: 'shop', reason: 'focused' },
+      // The file lists no other sandbox: its plain keys are the sandbox.
+      sandbox: { names: [], chosen: null }
     })
     // The status asks b2c for its version, once. A piece may have asked for something of its
     // own when it started: that is its business, and its own tests'.
@@ -324,4 +326,25 @@ test('a piece that throws or rejects while stopping keeps none of the others fro
     ['[engine] failed to stop: error', '[sandbox] failed to stop: EBUSY']
   )
   assertNoSecrets(worker.logs.join('\n'), 'the log')
+})
+
+test('core.chooseSandbox chooses among the names the file lists, keeps the choice in core’s storage, and answers the setup', async () => {
+  const root = makeWorkspace(JSON.stringify(INVENTED_DW_WITH_CONFIGS))
+  try {
+    const { worker } = await mount(root, (call) => call.child.finish(0, VERSION))
+    assert.deepEqual((await worker.request('core.status', {})).sandbox, { names: ['alpha', 'beta'], chosen: null })
+    const chosen = await worker.request('core.chooseSandbox', { name: 'beta' })
+    assert.deepEqual(chosen.sandbox, { names: ['alpha', 'beta'], chosen: 'beta' })
+    assert.equal(chosen.instances.sandbox, 'ready')
+    // Kept in core's storage, with the salt of the ids once one is asked; never a host or a secret.
+    const storage = worker.host.data().storage
+    assert.deepEqual(Object.values(storage['core.sandboxChoices'] as Record<string, string>), ['beta'])
+    assertNoSecrets(JSON.stringify(storage), 'storage')
+    await assert.rejects(worker.request('core.chooseSandbox', { name: 'gamma' }), (error: unknown) => (error as { code?: string }).code === 'sandbox_not_found')
+    await assert.rejects(worker.request('core.chooseSandbox', { name: 42 as never }), (error: unknown) => (error as { code?: string }).code === 'invalid_params')
+    assert.deepEqual((await worker.request('core.chooseSandbox', { name: null })).sandbox, { names: ['alpha', 'beta'], chosen: null })
+    await worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

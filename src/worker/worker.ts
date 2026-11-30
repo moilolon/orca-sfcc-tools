@@ -5,6 +5,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { createB2c, B2cError, type B2cDeps } from '../core/b2c'
 import { translator } from '../core/i18n'
 import { PIECE_IDS, type Disposable, type PieceContext, type PieceId, type WorkerPiece } from '../core/piece'
+import { createSandboxChoices } from '../core/sandbox-choice'
 import { createSettings } from '../core/settings'
 import { createStore } from '../core/store'
 import { createWorkspaces, isLocal } from '../core/workspaces'
@@ -50,7 +51,9 @@ export function createActivate(overrides: WorkerOverrides = {}) {
     const { pieces = WORKER_PIECES, disposeBoundMs: _bound, ...machine } = overrides
     // A call may name only the folder of a local workspace Orca lists (or its main checkout).
     const knownRoots = async () => (await workspaces.list()).filter(isLocal).map((workspace) => workspace.path)
-    const b2c = createB2c({ ...machine, settings, configRoot: () => workspaces.configRoot(), knownRoots, log: (message) => log(`[core] ${message}`) })
+    // The sandbox chosen per configuration file, and the salt of the sandbox ids, in core's storage.
+    const choices = createSandboxChoices(coreStore)
+    const b2c = createB2c({ ...machine, settings, configRoot: () => workspaces.configRoot(), knownRoots, choices, log: (message) => log(`[core] ${message}`) })
     const t = translator(() => locale)
 
     const handlers: Disposable[] = [
@@ -59,6 +62,13 @@ export function createActivate(overrides: WorkerOverrides = {}) {
           locale = input.locale
           await coreStore.set('locale', locale)
         }
+        return status()
+      }),
+      // The sandbox the sandbox role reads, in the file of the workspace the plugin works on.
+      orca.panels.handle('core.chooseSandbox', async (input) => {
+        const name = input?.name
+        if (name !== null && typeof name !== 'string') throw Object.assign(new Error('invalid_params'), { code: 'invalid_params' })
+        await b2c.chooseSandbox(name || null)
         return status()
       }),
       settings.onDidChange((key) => orca.panels.post('core.changed', { key })),
@@ -80,10 +90,10 @@ export function createActivate(overrides: WorkerOverrides = {}) {
 
     async function status(): Promise<CoreStatus> {
       const found = await probe()
-      const { config, instances } = await b2c.instances()
+      const { config, instances, sandbox } = await b2c.instances()
       const active = await workspaces.active?.().catch(() => null)
       const workspace = active ? { name: active.workspace.name, reason: active.reason } : null
-      return { b2c: found, config, instances, pieces: [...PIECE_IDS], workspace }
+      return { b2c: found, config, instances, pieces: [...PIECE_IDS], workspace, sandbox: sandbox ?? { names: [], chosen: null } }
     }
 
     for (const piece of pieces) {

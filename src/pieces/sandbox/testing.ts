@@ -89,6 +89,43 @@ export class FakeB2c implements B2c {
   sideEffects = new Map<string, (args: readonly string[]) => void>()
   /** The workspace folders that have a configuration file. */
   configured = new Set<string>()
+  /** The sandbox host when no `files` are given: changed by `changeSandbox`. */
+  sandboxHost = SANDBOX_HOST
+  /** The names `configs` lists and the one chosen, as `instances()` gives them. */
+  sandboxChoice: { names: string[]; chosen: string | null } = { names: [], chosen: null }
+  private readonly sandboxListeners = new Set<() => void>()
+
+  /** As the runner: the id of the sandbox host the call's dw.json names; here the host, marked. */
+  async sandboxId(options: ConfigChoice = {}): Promise<string | null> {
+    const host = this.files ? (await this.fileHost(options).catch(() => ({ host: undefined }))).host : this.sandboxHost
+    return host ? `id:${host.toLowerCase()}` : null
+  }
+
+  async chooseSandbox(name: string | null): Promise<void> {
+    if (name !== null && !this.sandboxChoice.names.includes(name)) throw new B2cError('sandbox_not_found')
+    if (this.sandboxChoice.chosen === name) return
+    this.sandboxChoice = { ...this.sandboxChoice, chosen: name }
+    this.tellSandboxChanged()
+  }
+
+  onSandboxChanged(listener: () => void): { dispose(): void } {
+    this.sandboxListeners.add(listener)
+    return { dispose: () => void this.sandboxListeners.delete(listener) }
+  }
+
+  /**
+   * Another sandbox is chosen: its host from now on (in `files` mode, the host of the folder
+   * `root`), and every listener told, as the runner tells them.
+   */
+  changeSandbox(host: string, root?: string): void {
+    if (this.files && root !== undefined) this.files.hosts[root] = host
+    else this.sandboxHost = host
+    this.tellSandboxChanged()
+  }
+
+  private tellSandboxChanged(): void {
+    for (const listener of [...this.sandboxListeners]) listener()
+  }
 
   async hasConfig(root: string): Promise<boolean> {
     return this.configured.has(root)
@@ -195,14 +232,14 @@ export class FakeB2c implements B2c {
     return '2.11.0'
   }
   async instances(options: ConfigChoice = {}): Promise<InstancesState> {
-    if (this.files) return (await this.fileHost(options)).host === undefined ? MISSING : READY
-    return this.state
+    if (this.files) return { ...((await this.fileHost(options)).host === undefined ? MISSING : READY), sandbox: { ...this.sandboxChoice } }
+    return { ...this.state, sandbox: { ...this.sandboxChoice } }
   }
   async mask(text: string): Promise<string> {
     return text
   }
   async isHost(role: string, value: unknown, options: ConfigChoice = {}): Promise<boolean> {
-    const host = this.files ? (await this.fileHost(options).catch(() => ({ host: undefined }))).host : SANDBOX_HOST
+    const host = this.files ? (await this.fileHost(options).catch(() => ({ host: undefined }))).host : this.sandboxHost
     return role === 'sandbox' && typeof value === 'string' && host !== undefined && value.toLowerCase() === host
   }
 }

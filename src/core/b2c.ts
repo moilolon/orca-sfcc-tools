@@ -18,12 +18,14 @@
 // with `--jsonl` writes one JSON event per line on stderr; `debug` speaks the debug adapter
 // protocol, framed in bytes, on stdin and stdout.
 import { spawn as nodeSpawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { extname, posix, resolve as resolvePath, win32 } from 'node:path'
 import { configFolderOf, DW_KEYS, hasConfigFile, loadConfig, mainCheckoutOf, type B2cEnvironment, type FileSystem, type LoadedConfig } from './dw-config.ts'
 import { commandOf, guard, isRole, refusedFlag, ROLES, topicOf, type ConfigState, type Role, type RoleState } from './instances.ts'
-import type { Logger } from './piece.ts'
+import type { Disposable, Logger } from './piece.ts'
+import { memoryChoices, type SandboxChoices } from './sandbox-choice.ts'
 import type { Settings } from './settings.ts'
 
 export type B2cErrorCode =
@@ -41,6 +43,7 @@ export type B2cErrorCode =
   | 'cwd_not_found'
   | 'config_invalid'
   | 'config_root_refused'
+  | 'sandbox_not_found'
 
 /**
  * Its message is its code and nothing else. `detail` is b2c's own error text when it gave one,
@@ -168,8 +171,34 @@ export type Running = {
   stop(): void
 }
 
-/** What dw.json configures: the file's own state and each role's. */
-export type InstancesState = { config: ConfigState; instances: Record<Role, RoleState> }
+/**
+ * The sandboxes a file lists under `configs`, by name (the one value of dw.json a view may show),
+ * and the one chosen for the sandbox role (null: the plain keys). `chosen` may be a name the file
+ * no longer lists: the role is then `incomplete`.
+ */
+export type SandboxChoiceState = { names: string[]; chosen: string | null }
+
+/**
+ * What dw.json configures: the file's own state and each role's, and the sandboxes it lists. A
+ * stand-in may leave `sandbox` out: then the plain keys, and no other.
+ */
+export type InstancesState = { config: ConfigState; instances: Record<Role, RoleState>; sandbox?: SandboxChoiceState }
+
+/** Whether the sandbox chosen is one the file no longer lists. */
+export function sandboxMissing(state: Pick<InstancesState, 'sandbox'>): boolean {
+  const chosen = state.sandbox?.chosen ?? null
+  return chosen !== null && !(state.sandbox?.names ?? []).includes(chosen)
+}
+
+/**
+ * The key a list kept per sandbox is kept under: the role's own name, and for the sandbox role
+ * with an entry of `configs` chosen, `sandbox:<name>`. The plain keys' sandbox stays `sandbox`, as
+ * before the choice existed.
+ */
+export function sandboxListKey(role: Role, state: Pick<InstancesState, 'sandbox'>): string {
+  const chosen = state.sandbox?.chosen ?? null
+  return role === 'sandbox' && chosen !== null ? `sandbox:${chosen}` : role
+}
 
 export type B2c = {
   /** A one-shot command; `--json` is added. Throws a B2cError unless b2c exits 0. */
@@ -210,6 +239,22 @@ export type B2c = {
    * later, even once `root` is gone. Refused (`config_root_refused`) like a named root.
    */
   configFolder(root: string): Promise<string | null>
+  /**
+   * A stable id of the sandbox role's host, for a piece to tell one sandbox from another without
+   * holding the host: a SHA-256 of the host in lower case, salted with a random value created once
+   * per machine and kept in core's storage. Null when the role has no host (none configured, or a
+   * name chosen that the file no longer lists) or the file cannot be read. Never throws.
+   */
+  sandboxId(options?: ConfigChoice): Promise<string | null>
+  /**
+   * Chooses the sandbox the sandbox role reads in the file the call reads (`configRoot`, else the
+   * folder `configRoot()` names): an entry of `configs` by its name, or null for the plain keys.
+   * Kept per file, by the folder `configFolder()` names. Refused (`sandbox_not_found`) for a name
+   * the file does not list, or when there is no file. A change is told to every `onSandboxChanged`.
+   */
+  chooseSandbox(name: string | null, options?: ConfigChoice): Promise<void>
+  /** Called after each change of a choice, whichever file it was made for. */
+  onSandboxChanged(listener: () => void): Disposable
 }
 
 export type B2cDeps = {
@@ -230,6 +275,8 @@ export type B2cDeps = {
   isDirectory?: (path: string) => Promise<boolean>
   killTree?: (child: ChildLike) => void
   fs?: FileSystem
+  /** The sandbox chosen per file and the salt of the ids, in core's storage. Default: in memory. */
+  choices?: SandboxChoices
   /** The user's home folder: the default `cwd`, and the base of the profile variables. */
   homedir?: string
   /** How long a process that ended is given to close its pipes. Default one second. */
@@ -954,13 +1001,20 @@ export function createB2c(deps: B2cDeps): B2c {
    */
   const masker = createMasker(home)
   let everRead = false
+  const choices = deps.choices ?? memoryChoices()
+  const sandboxListeners = new Set<() => void>()
 
-  /** Every value the file holds, of every role: none of them may be in an argument. */
+  /** Every role's values and every other sandbox's (`configs`, chosen or not): what is masked and refused. */
+  function varsOf(config: LoadedConfig): B2cEnvironment[] {
+    return [...ROLES.map((each) => config.roles[each].vars), ...config.others]
+  }
+
+  /** Every value the file holds, of every role and every sandbox it lists: none of them may be in an argument. */
   function valuesOf(config: LoadedConfig): string[] {
     // The base64 forms of its Basic pairs count too: they are masked, so they may not go in an argument.
-    return ROLES.flatMap((each) => [...Object.values(config.roles[each].vars), ...basicForms(config.roles[each].vars)]).filter(
-      (value): value is string => !!value
-    )
+    return varsOf(config)
+      .flatMap((vars) => [...Object.values(vars), ...basicForms(vars)])
+      .filter((value): value is string => !!value)
   }
 
   /** A folder as compared: absolute, one kind of slash, no trailing one, in one case on Windows. */
@@ -987,8 +1041,10 @@ export function createB2c(deps: B2cDeps): B2c {
     const values = await deps.settings.read()
     if (typeof choice.configRoot === 'string') await checkRoot(choice.configRoot)
     const root = choice.configRoot !== undefined ? choice.configRoot : await deps.configRoot()
-    const config = await loadConfig({ root, configFile: values.configFile, suffixes: await deps.settings.suffixes() }, deps.fs)
-    for (const role of ROLES) masker.remember(config.roles[role].vars)
+    // The sandbox chosen for that file, kept by its folder: the worktrees that share a file share it.
+    const sandbox = (folder: string) => choices.get(folderKey(folder))
+    const config = await loadConfig({ root, configFile: values.configFile, suffixes: await deps.settings.suffixes(), sandbox }, deps.fs)
+    for (const vars of varsOf(config)) masker.remember(vars)
     everRead = true
     return config
   }
@@ -1212,7 +1268,38 @@ export function createB2c(deps: B2cDeps): B2c {
       const config = await readConfig(options)
       const instances = {} as Record<Role, RoleState>
       for (const role of ROLES) instances[role] = config.roles[role].state
-      return { config: config.state, instances }
+      return { config: config.state, instances, sandbox: { names: [...config.sandboxes], chosen: config.chosen } }
+    },
+
+    async sandboxId(options = {}) {
+      try {
+        const host = (await readConfig(options)).roles.sandbox.vars.SFCC_SERVER?.trim().toLowerCase()
+        if (!host) return null
+        return createHash('sha256').update(`${await choices.salt()}\n${host}`).digest('hex')
+      } catch {
+        return null
+      }
+    },
+
+    async chooseSandbox(name, options = {}) {
+      const config = await readConfig(options)
+      if (config.folder === null || config.state !== 'ok') throw new B2cError('sandbox_not_found')
+      // Only a name the file lists; the plain keys at any time.
+      if (name !== null && !config.sandboxes.includes(name)) throw new B2cError('sandbox_not_found')
+      if (!(await choices.set(folderKey(config.folder), name))) return
+      log(`the sandbox role now reads ${name === null ? 'the plain keys' : 'an entry of configs'}`)
+      for (const listener of [...sandboxListeners]) {
+        try {
+          listener()
+        } catch {
+          // A listener's failure is its own: the others still hear the change.
+        }
+      }
+    },
+
+    onSandboxChanged(listener) {
+      sandboxListeners.add(listener)
+      return { dispose: () => void sandboxListeners.delete(listener) }
     },
 
     async hasConfig(root) {

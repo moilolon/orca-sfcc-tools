@@ -60,6 +60,7 @@ const CODES = [
   'cwd_not_found',
   'config_invalid',
   'config_root_refused',
+  'sandbox_not_found',
   'timeout',
   'action_failed'
 ]

@@ -1,7 +1,14 @@
 // The only module that reads dw.json. It turns each role's keys into the environment b2c reads,
 // and that answer goes to src/core/b2c.ts and nowhere else: the rest of the plugin only learns
-// the state of the file and of each role. Nothing read here is stored, logged or put in an error
-// message.
+// the state of the file and of each role, and the names of the sandboxes the file lists under
+// `configs` (the one value of the file a view may show). Nothing else read here is stored, logged
+// or put in an error message.
+//
+// A file may hold other sandboxes under `configs`, as b2c reads them: an array of objects, each
+// with a `name`, a `hostname` and credentials of its own under the plain keys. The sandbox role
+// reads the entry chosen (by name), else the plain keys; never one for the other: a name chosen
+// that the file no longer lists leaves the role `incomplete` (`sandbox_not_found`). Every entry's
+// values, chosen or not, are handed back too, so they are masked and refused in arguments.
 import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { ROLES, suffixFor, type ConfigState, type Role, type RoleState, type Suffixes } from './instances.ts'
@@ -23,7 +30,7 @@ export type B2cEnvironment = Partial<Record<(typeof DW_KEYS)[keyof typeof DW_KEY
  * Why a role with a host cannot run: it has no credentials one of its sign-in methods can use,
  * or one of its values holds a control character (a NUL cannot go in an environment at all).
  */
-export type IncompleteReason = 'credentials_missing' | 'value_invalid'
+export type IncompleteReason = 'credentials_missing' | 'value_invalid' | 'sandbox_not_found'
 
 /**
  * One role as dw.json has it. `vars` holds every value found under the role's keys, whatever the
@@ -31,7 +38,43 @@ export type IncompleteReason = 'credentials_missing' | 'value_invalid'
  */
 export type RoleConfig = { readonly state: RoleState; readonly reason?: IncompleteReason; readonly vars: B2cEnvironment }
 
-export type LoadedConfig = { readonly state: ConfigState; readonly roles: Readonly<Record<Role, RoleConfig>> }
+export type LoadedConfig = {
+  readonly state: ConfigState
+  readonly roles: Readonly<Record<Role, RoleConfig>>
+  /** The names of the entries of `configs` that can be chosen, in the file's order, each once. */
+  readonly sandboxes: readonly string[]
+  /** The name the sandbox role was read from; null for the plain keys. */
+  readonly chosen: string | null
+  /**
+   * The values of every other sandbox the file holds (the plain keys' when an entry is chosen,
+   * and every entry of `configs`, listed or not): never handed to b2c, only masked and refused in
+   * arguments like the rest of the file.
+   */
+  readonly others: readonly B2cEnvironment[]
+  /**
+   * The folder the choice is kept for: the one `configFolderOf` names (the workspace, or its main
+   * checkout when only that one holds the file). Null when no file was found.
+   */
+  readonly folder: string | null
+}
+
+/** The longest name of a `configs` entry that can be chosen. */
+export const MAX_SANDBOX_NAME = 64
+
+/**
+ * A name of `configs` that can be chosen: a text of 1 to `MAX_SANDBOX_NAME` characters, not only
+ * spaces, with no control character. Any other entry is never listed, though its values are masked.
+ */
+export function sandboxName(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim() || value.length > MAX_SANDBOX_NAME || CONTROL_CHARACTER.test(value)) return null
+  return value
+}
+
+/** The entries of `configs` that are objects; anything else there is left out. */
+function entriesOf(config: Record<string, unknown>): Record<string, unknown>[] {
+  const list = config.configs
+  return Array.isArray(list) ? list.filter((entry): entry is Record<string, unknown> => !!entry && typeof entry === 'object' && !Array.isArray(entry)) : []
+}
 
 function present(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== ''
@@ -139,7 +182,16 @@ export async function hasConfigFile(root: string, configFile: string, isFile: (p
   return main !== null && (await isFile(join(main, 'dw.json')))
 }
 
-export type DwConfigOptions = { root: string | null; configFile: string; suffixes: Suffixes }
+export type DwConfigOptions = {
+  root: string | null
+  configFile: string
+  suffixes: Suffixes
+  /**
+   * The name chosen for the sandbox role in the file kept for `folder` (null or empty: the plain
+   * keys). Left out, the plain keys.
+   */
+  sandbox?: (folder: string) => Promise<string | null>
+}
 
 function everyRole(map: (role: Role) => RoleConfig): Record<Role, RoleConfig> {
   const roles = {} as Record<Role, RoleConfig>
@@ -153,16 +205,39 @@ function everyRole(map: (role: Role) => RoleConfig): Record<Role, RoleConfig> {
  * every role absent (JSON.parse's own message quotes the text, so it is never passed on).
  */
 export async function loadConfig(options: DwConfigOptions, fs: FileSystem = nodeFiles): Promise<LoadedConfig> {
-  const none = (state: ConfigState): LoadedConfig => ({ state, roles: everyRole(() => ({ state: 'absent', vars: {} })) })
+  const none = (state: ConfigState, folder: string | null = null): LoadedConfig => ({
+    state,
+    roles: everyRole(() => ({ state: 'absent', vars: {} })),
+    sandboxes: [],
+    chosen: null,
+    others: [],
+    folder
+  })
   if (!options.root) return none('missing')
   const found = await locateConfig(options.root, options.configFile, fs)
   if (!found) return none('missing')
+  // As `configFolderOf` names it, without reading the file again: the setting's file is kept for
+  // the workspace; else the folder the file was found in, the workspace's or its main checkout's.
+  const folder = options.configFile.trim() ? options.root : dirname(found.path)
   let parsed: unknown
   try {
     parsed = JSON.parse(found.text.replace(/^﻿/, ''))
   } catch {
-    return none('invalid')
+    return none('invalid', folder)
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return none('invalid')
-  return { state: 'ok', roles: everyRole((role) => mapRole(parsed, role, options.suffixes)) }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return none('invalid', folder)
+  const source = parsed as Record<string, unknown>
+  const entries = entriesOf(source)
+  const sandboxes = [...new Set(entries.map((entry) => sandboxName(entry.name)).filter((name): name is string => name !== null))]
+  const wanted = options.sandbox ? await options.sandbox(folder) : null
+  const chosen = typeof wanted === 'string' && wanted ? wanted : null
+  const plain = mapRole(parsed, 'sandbox', options.suffixes)
+  const roles = everyRole((role) => (role === 'sandbox' ? plain : mapRole(parsed, role, options.suffixes)))
+  if (chosen !== null) {
+    // The first entry of that name, never the plain keys in its place.
+    const entry = entries.find((candidate) => sandboxName(candidate.name) === chosen)
+    roles.sandbox = entry ? mapRole(entry, 'sandbox', options.suffixes) : { state: 'incomplete', reason: 'sandbox_not_found', vars: {} }
+  }
+  const others = [...(chosen !== null ? [plain.vars] : []), ...entries.map((entry) => mapRole(entry, 'sandbox', options.suffixes).vars)]
+  return { state: 'ok', roles, sandboxes, chosen, others, folder }
 }
