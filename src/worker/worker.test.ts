@@ -494,21 +494,21 @@ function bridgeViolations(source: string): string[] {
 test('review round 5: the walk refuses a request or a handler that could slip by the bridge, an alias included', () => {
   // Scratch modules: each would lose a refusal, and each is found.
   const scratch = [
-    `const ask = plugin.request\nask('sandbox.status', {})`,
-    `const ask = api.plugin.request.bind(api.plugin)\nawait ask('debugger.file', input)`,
-    `const { request } = plugin\nawait request('errors.list', { role })`,
-    `await plugin.request('engine.hover', query)`,
-    `const handle = ctx.orca.panels.handle\nhandle('sandbox.pick', pick)`,
-    `const { panels } = ctx.orca\npanels.handle('sandbox.pick', pick)`,
+    `const ask = plugin.request\nask('probe.status', {})`,
+    `const ask = api.plugin.request.bind(api.plugin)\nawait ask('probe.file', input)`,
+    `const { request } = plugin\nawait request('probe.list', { role })`,
+    `await plugin.request('probe.hover', query)`,
+    `const handle = ctx.orca.panels.handle\nhandle('probe.pick', pick)`,
+    `const { panels } = ctx.orca\npanels.handle('probe.pick', pick)`,
     `const panels = orca.panels\npanels.handle('core.status', status)`,
     `host.panels.handle('core.status', status)`
   ]
   for (const source of scratch) assert.ok(bridgeViolations(source).length > 0, source)
   // What the plugin writes passes, comments that name them included.
   for (const source of [
-    `await answered(plugin.request('sandbox.status', {}))`,
-    `file: (input) => answered(api.plugin.request('debugger.file', input)),`,
-    `ctx.orca.panels.handle('sandbox.pick', (input) => pick(input))`,
+    `await answered(plugin.request('probe.status', {}))`,
+    `file: (input) => answered(api.plugin.request('probe.file', input)),`,
+    `ctx.orca.panels.handle('probe.pick', (input) => pick(input))`,
     `orca.panels.handle('core.status', async () => status())`,
     `// every plugin.request goes through answered(); orca.panels.handle is bridged\nconst x = 1`
   ]) assert.deepEqual(bridgeViolations(source), [], source)
