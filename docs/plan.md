@@ -162,8 +162,7 @@ thrown away; an answered spike moves to the second table with what follows from 
 
 | Id | Question | Before | If no |
 | --- | --- | --- | --- |
-
-None is open.
+| S10 | Once a setting is no longer declared in the manifest, can the plugin still read the value a person had stored for it, and remove it? And is a project (not a workspace) something the plugin can name stably, so a value kept per project survives its worktrees coming and going? | Phase 9 | The values are not carried over: each starts at its default and the pull request says so. Without a stable project, a value is kept per configuration file, as the sandbox choice is. |
 
 ### Answered
 
@@ -567,6 +566,64 @@ each, `CLAUDE.md`.
 **Risks.** Deleting a code version on the wrong sandbox, which the sandbox id is there to
 prevent. A name shown in a capture: fixtures use invented names.
 
+### Phase 9. Settings in the setup view
+
+**Scope.** The plugin's settings leave Orca's settings page and are chosen in the setup view,
+with controls that fit each (a switch, a select, checkboxes, a text field), kept per project.
+The manifest declares no setting any more.
+
+- **Gone.** `configFile`: the plugin reads the workspace's `dw.json`, else its main checkout's,
+  and nothing else. (`cartridgePath` was removed before this phase.)
+- **`b2c`.** No setting while `b2c` is found on `PATH`. When it is not, the setup view shows a
+  field for its path, kept for the machine, not per project.
+- **Key suffixes** (development, staging, production): three text fields, folded away.
+- **Metadata ref:** a switch to read it and a field for the ref, which keeps its default.
+- **Error reads:** how often, as a select (off, 5, 15, 30 or 60 minutes), and which log files,
+  as checkboxes.
+- **Code version prefix:** a text field.
+
+**Out.** New settings. A settings page of the plugin's own outside the panel. Editing
+`dw.json`. Values per workspace: a project's worktrees share its values.
+
+**Files.** `src/core/{settings,store,workspaces,b2c,dw-config,i18n}.ts`, `src/protocol.ts`,
+`src/manifest.base.json` and every piece's `manifest.json` that declares a setting, the setup
+view of `src/panel/panel.tsx` with the blocks it needs in `src/panel/ui.tsx`, the pieces'
+workers where they read a setting, tests beside each, `CLAUDE.md`, `README.md`. It rewrites
+`src/core/settings.ts`, which every piece reads: no other phase runs beside it.
+
+**Contract.**
+- `settings.ts` stays the one place a piece reads a value from, typed as today; where the value
+  is kept changes under it. A piece learns of a change as it does today.
+- A value is kept per project in the plugin's storage; the path of `b2c` per machine. A project
+  with nothing kept reads the defaults, which are today's.
+- `core.status` gives the values of the project the plugin works on;
+  `core.setSetting { key, value }` sets one, refused through the common bridge when the value is
+  not one the setting takes (a ref `git.ts` would refuse, an empty prefix, a suffix with a
+  character a key cannot hold).
+- The values a person had in Orca's settings are carried over once, to the project the plugin
+  works on at that moment, if S10 says they can be read; they are then removed from Orca's
+  settings if S10 says they can be.
+- Nothing of `dw.json` is shown or kept by this phase: the setup view shows the plugin's own
+  values only.
+- The setup view stays within the panel's size budget and the panel's look: what is rarely
+  changed is folded away, and every text is in both languages within `NOTICE_MAX_CHARS`.
+
+**Accepted when.**
+- Tests: each value read per project with its default; a change reaching the pieces that read
+  it; a refused value; the carry-over, once; `b2c` not found showing its field and a path set
+  there being used.
+- Captures of the setup view at the default width and at 300 px: the settings as they come,
+  the folded group open, and `b2c` not found.
+- With the plugin loaded: a value changed in the setup view takes effect (the metadata ref
+  switched off empties the storefronts; the prefix changes the next code version's name) and
+  another project keeps its own.
+
+**Spikes.** S10. **Depends on** phase 8.
+
+**Risks.** A value lost in the carry-over: the pull request lists what a person must set again.
+The setup view growing past the panel's budget. An approval in Orca again, since the manifest
+changes.
+
 ## 7. Task graph
 
 ```mermaid
@@ -589,6 +646,7 @@ graph TD
   P2 --> P8[8 Sandbox selector]
   P3 --> P8
   P5 --> P8
+  P8 --> P9[9 Settings in the setup view]
 ```
 
 Every phase node stands for the same chain: implementer, reviewer, fixer until the reviewer
