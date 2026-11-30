@@ -2,7 +2,8 @@
 // debugging commands, and the `debugger.state` event, coalesced so a burst of adapter events
 // reaches the panel as one post. A session runs on the sandbox only, in the debugged workspace's
 // folder (src/pieces/debugger/workspace.ts), and is always disconnected on stop and when the
-// worker goes away.
+// worker goes away. A session belongs to the sandbox it began on: choosing another sandbox for its
+// workspace's dw.json ends it, disconnecting first like every way out.
 import { readFile, stat } from 'node:fs/promises'
 import { posix, win32 } from 'node:path'
 import type { RoleState } from '../../core/instances'
@@ -108,6 +109,8 @@ export function activateDebugger(ctx: PieceContext, options: DebuggerOptions = {
   let lastPosted: DebuggerState | null = null
   /** The workspace the running session debugs; the breakpoints shown are its own while it runs. */
   let sessionWorkspace: Workspace | null = null
+  /** The id of the sandbox the running session began on (`b2c.sandboxId`). */
+  let sessionSandbox: string | null = null
   /** The remaps of each saved file waiting their turn, by workspace and path, oldest first. */
   const remaps = new Map<string, { entries: SaveRemap[]; tail: Promise<void> }>()
   /** The hover's listings, kept for the halted stack they were read in. */
@@ -430,6 +433,7 @@ export function activateDebugger(ctx: PieceContext, options: DebuggerOptions = {
     // the dw.json of every b2c call of the session, so a focus change meanwhile mixes nothing.
     const workspace = await localWorkspace()
     if ((await sandboxState(workspace.path)) !== 'ready') throw new DebuggerError('sandbox_not_ready')
+    sessionSandbox = await ctx.b2c.sandboxId({ configRoot: workspace.path })
     sessionWorkspace = workspace
     const files = await breakpoints.list(workspace.id)
     void session.start(workspace.path, files)
@@ -439,6 +443,26 @@ export function activateDebugger(ctx: PieceContext, options: DebuggerOptions = {
   async function stop(): Promise<void> {
     await session.stop()
     sessionWorkspace = null
+    sessionSandbox = null
+  }
+
+  /**
+   * Another sandbox was chosen: a session (running or starting) whose workspace's sandbox role no
+   * longer has the id it began on ends, with `sandbox_changed`. The stop disconnects first.
+   */
+  async function sandboxChanged(): Promise<void> {
+    const workspace = sessionWorkspace
+    if (!workspace || disposed) return
+    const began = sessionSandbox
+    const now = await ctx.b2c.sandboxId({ configRoot: workspace.path })
+    if (began !== null && now === began) return
+    if (sessionWorkspace !== workspace || disposed) return
+    ctx.log('another sandbox was chosen: the session ends')
+    await session.stop('sandbox_changed')
+    if (sessionWorkspace === workspace) {
+      sessionWorkspace = null
+      sessionSandbox = null
+    }
   }
 
   function step(kind: StepKind, threadId?: number): void {
@@ -466,6 +490,7 @@ export function activateDebugger(ctx: PieceContext, options: DebuggerOptions = {
 
   const disposables: Disposable[] = [
     breakpoints.onChange(() => schedule()),
+    ctx.b2c.onSandboxChanged(() => void sandboxChanged().catch(() => undefined)),
     ctx.orca.panels.handle('debugger.state', () => guarded(current)),
     ctx.orca.panels.handle('debugger.start', () =>
       guarded(async () => {

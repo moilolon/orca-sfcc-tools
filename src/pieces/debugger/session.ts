@@ -583,9 +583,10 @@ export function createSession(deps: SessionDeps) {
      * Disconnects (which releases a halted request), closes the adapter and answers once it ended.
      * A start under way is overtaken: it writes nothing more, and what it opened is closed. Ends
      * with `disconnect_unconfirmed` when the instance may still hold the debugger client (a
-     * disconnect got no answer), which the next start cleans up.
+     * disconnect got no answer), which the next start cleans up; else with `reason`, why it was
+     * stopped when not by a person (`sandbox_changed`: another sandbox was chosen).
      */
-    async stop(): Promise<SessionSnapshot> {
+    async stop(reason: string | null = null): Promise<SessionSnapshot> {
       if (stopping) {
         await stopping
         return state
@@ -610,7 +611,7 @@ export function createSession(deps: SessionDeps) {
         halted.clear()
         framePaths = new Map()
         const unconfirmed = await deps.unclean.get().catch(() => true)
-        update({ ...empty('ended'), reason: unconfirmed ? 'disconnect_unconfirmed' : null })
+        update({ ...empty('ended'), reason: unconfirmed ? 'disconnect_unconfirmed' : reason })
       }
       return state
     },

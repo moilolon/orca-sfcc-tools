@@ -122,13 +122,22 @@ async function mount({
   }
   /** The folder each `instances` call named (`configRoot`), or undefined when it named none. */
   const asked: (string | null | undefined)[] = []
+  /** The sandbox the role reads now, by its id, and who hears it change (as the runner tells them). */
+  const choice = { id: 'sandbox-one' as string | null, listeners: new Set<() => void>() }
   const b2c = {
     ...adapter.b2c,
     instances: async (options: { configRoot?: string | null } = {}) => (
       asked.push(options.configRoot), { config: 'ok', instances: { sandbox, development: 'absent', staging: 'absent', production: 'absent' } }
     ),
-    isHost: async () => false
+    isHost: async () => false,
+    sandboxId: async () => choice.id,
+    onSandboxChanged: (listener: () => void) => (choice.listeners.add(listener), { dispose: () => void choice.listeners.delete(listener) })
   } as unknown as B2c
+  /** Another sandbox is chosen: its id from now on, and every listener told. */
+  const changeSandbox = (id: string | null) => {
+    choice.id = id
+    for (const listener of [...choice.listeners]) listener()
+  }
   const options = { coalesceMs: 20, platform: 'linux', readDir, sourceFs, openFile: opening.openFile, readText: async (file: string) => DISK[file] ?? null, saveWaitMs: 300, savePollMs: 5, timeouts: { requestMs: 500, launchMs: 500, disconnectMs: 300, exitMs: 50 } }
   const module = throughCore
     ? {
@@ -153,7 +162,7 @@ async function mount({
       }
   const worker = await mountWorker(module, { host: mockHost({ capabilities: CAPABILITIES, storage, results: { 'editor.open': { opened: true } } }), commands: COMMANDS, hooks: ['editor.save.before'] })
   const states = () => worker.posts.filter((post) => post.event === 'debugger.state').map((post) => post.payload as DebuggerState)
-  return { worker, adapter, logs, states, opened: opening.calls, asked }
+  return { worker, adapter, logs, states, opened: opening.calls, asked, changeSandbox }
 }
 
 async function codeOf(promise: Promise<unknown>): Promise<string> {
@@ -349,6 +358,30 @@ test('the commands start, step and stop the session, and say when there is nothi
   )
   assert.equal(await worker.command('debugger.stop'), 'Debugger stopped.')
   assert.ok(adapter.last.commands.includes('disconnect'))
+})
+
+test('a session belongs to the sandbox it began on: choosing another one ends it, disconnecting first', async () => {
+  const { worker, adapter, states, changeSandbox } = await mount()
+  await worker.request('debugger.start', {})
+  await until(() => states().some((state) => state.status === 'attached'), 'attached')
+  adapter.last.event('stopped', { reason: 'breakpoint', threadId: 7 })
+  await until(() => states().at(-1)?.status === 'halted', 'halted')
+  // Another entry with the same sandbox (the same id): the session goes on.
+  changeSandbox('sandbox-one')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(states().at(-1)?.status, 'halted')
+  assert.ok(!adapter.last.commands.includes('disconnect'))
+  // Another sandbox: the halted request is released by a disconnect, and the session ends saying why.
+  changeSandbox('sandbox-two')
+  await until(() => states().at(-1)?.status === 'ended', 'ended')
+  assert.ok(adapter.last.commands.includes('disconnect') && adapter.last.ended, 'disconnected, then closed')
+  assert.equal(states().at(-1)?.reason, 'sandbox_changed')
+  assert.equal(worker.host.data().storage['debugger.unclean'], undefined, 'a clean end leaves no flag')
+  // A new session begins on the sandbox chosen now, and a change back ends it too.
+  await worker.request('debugger.start', {})
+  await until(() => states().at(-1)?.status === 'attached', 'attached again')
+  changeSandbox('sandbox-one')
+  await until(() => states().at(-1)?.status === 'ended', 'ended again')
 })
 
 test('deactivating the worker disconnects a running session at once', async () => {
