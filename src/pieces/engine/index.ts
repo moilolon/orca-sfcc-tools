@@ -124,7 +124,7 @@ export { type CheckoutFiles, type DirEntry, type EntryKind } from './checkout/fi
 export { MemoryFiles } from './checkout/memory'
 export { SITE_PREFERENCES, type AttributeDefinition, type ObjectTypeKind } from './checkout/metadata'
 export { type PropertyKey } from './checkout/properties'
-export { SETTING_STOREFRONT, type PathSource, type SiteArchive } from './checkout/sites'
+export { type PathSource, type SiteArchive } from './checkout/sites'
 export {
   type ControllerBase,
   type ControllerFacts,

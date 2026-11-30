@@ -1,6 +1,6 @@
-// SFRA routes when the checkout gives no storefront path (no site archive, no `cartridgePath`
-// setting, no ref): which chain runs cannot be known, so every cartridge's controllers are read on
-// their own, each declaration labelled with its cartridge. With a path, the index's route chains
+// SFRA routes when the checkout gives no storefront path (no site archive in the checkout or in the
+// ref): which chain runs cannot be known, so every cartridge's controllers are read on their own,
+// each declaration labelled with its cartridge. With a path, the index's route chains
 // per storefront answer instead. Pure: no Node, no Orca.
 import type { RouteOperation } from '../checkout/scan'
 import type { QueryContext } from './modules'

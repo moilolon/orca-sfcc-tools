@@ -1,15 +1,11 @@
-// Where a storefront's cartridge path comes from, in this order of preference: the plugin's
-// `cartridgePath` setting (one path, colon-separated, for every storefront); else the site
-// archives of the checkout (`sites/<site>/site.xml` of a site import folder, its
-// `<custom-cartridges>`), one path per site; else the same files at a git ref the owner names
-// (`metadataRef`), read without checking it out. Pure: no Node, no Orca.
+// Where a storefront's cartridge path comes from, in this order of preference: the site archives
+// of the checkout (`sites/<site>/site.xml` of a site import folder, its `<custom-cartridges>`),
+// one path per site; else the same files at a git ref the owner names (`metadataRef`), read
+// without checking it out. Pure: no Node, no Orca.
 import { lineAt, lineStarts } from './files'
 import { attributeOf, decodeXml, scanXml } from './xml'
 
-export type PathSource = 'setting' | 'site-archive' | 'git-ref'
-
-/** The id of the one storefront the setting describes. */
-export const SETTING_STOREFRONT = 'setting'
+export type PathSource = 'site-archive' | 'git-ref'
 
 export type SiteArchive = {
   siteId: string

@@ -13,7 +13,7 @@ import { bundleBase, isBundleOf } from './locales'
 import { isMetadataPath, parseMetadata, SITE_PREFERENCES, type AttributeDefinition, type ObjectTypeDefinition, type ObjectTypeKind } from './metadata'
 import { parseProperties, type PropertyKey } from './properties'
 import { DEFINING_METHODS, scanScript, scanTemplate, type ControllerFacts, type RouteOperation, type ScriptFileFacts, type TemplateFileFacts } from './scan'
-import { isSiteArchivePath, parseSiteArchive, SETTING_STOREFRONT, splitCartridgePath, type PathSource, type SiteArchive } from './sites'
+import { isSiteArchivePath, parseSiteArchive, type PathSource, type SiteArchive } from './sites'
 
 // ---------------------------------------------------------------------------------------------
 // The git ref, read without checking it out
@@ -59,15 +59,15 @@ export type Cartridge = {
 }
 
 export type Storefront = {
-  /** The site id; `setting` for the path of the setting. */
+  /** The site id. */
   id: string
   source: PathSource
   /** The path as written, first cartridge first. */
   cartridges: string[]
   /** Cartridges of the path the checkout does not hold. */
   missing: string[]
-  /** The site archive it came from (a path in the checkout, or in the ref); null for the setting. */
-  file: string | null
+  /** The site archive it came from (a path in the checkout, or in the ref). */
+  file: string
   /** Other site archives of the same site with another path, left out. */
   conflicts: number
 }
@@ -252,8 +252,6 @@ export type IndexStatus = {
 export const DEFAULT_METADATA_REF = 'origin/data/metadata'
 
 export type CheckoutSettings = {
-  /** The `cartridgePath` setting: colon-separated; empty when unset. */
-  cartridgePath?: string
   /** The `metadataRef` setting: a git ref read for site archives and metadata; empty when unset. */
   metadataRef?: string
 }
@@ -436,7 +434,7 @@ export class CheckoutIndex {
 
   constructor(files: CheckoutFiles, options: CheckoutOptions = {}) {
     this.files = files
-    this.settings = { cartridgePath: options.cartridgePath ?? '', metadataRef: options.metadataRef ?? '' }
+    this.settings = { metadataRef: options.metadataRef ?? '' }
     this.git = options.git ?? null
     this.dw = options.dw ?? null
     this.now = options.now ?? (() => Date.now())
@@ -554,7 +552,7 @@ export class CheckoutIndex {
   /** A change of the settings: the paths are rebuilt, the git ref read again when it changed. */
   configure(settings: CheckoutSettings): Promise<void> {
     return this.serial(async () => {
-      const next = { cartridgePath: settings.cartridgePath ?? this.settings.cartridgePath, metadataRef: settings.metadataRef ?? this.settings.metadataRef }
+      const next = { metadataRef: settings.metadataRef ?? this.settings.metadataRef }
       this.settings = next
       await this.derive(true)
     })
@@ -817,13 +815,7 @@ export class CheckoutIndex {
   }
 
   private derivePaths(next: Published, fromRef: GitCache | null): void {
-    const setting = splitCartridgePath(this.settings.cartridgePath)
     const missing = (cartridges: string[]) => cartridges.filter((name) => !next.byName.has(name))
-    if (setting.length > 0) {
-      next.pathSource = 'setting'
-      next.storefrontList = [{ id: SETTING_STOREFRONT, source: 'setting', cartridges: setting, missing: missing(setting), file: null, conflicts: 0 }]
-      return
-    }
     let archives = this.recordsOf(next.records, 'site').flatMap(([, record]) => (record.site ? [record.site] : []))
     let source: PathSource = 'site-archive'
     if (archives.length === 0 && fromRef && fromRef.archives.length > 0) {
