@@ -179,14 +179,20 @@ test('a changed file reported by the watcher is taken in after the debounce; a r
   assert.equal((await ready()).state, 'ready')
 })
 
-test('a changed setting rebuilds the paths: the setting wins over the site archives', async () => {
-  const { ready, orca } = await mount(hostFor('w-shop'), { 'C:/work/shop': fixtureFiles() })
-  await ready()
-  await orca().settings.set('cartridgePath', 'app_garden_core:app_garden_base')
+test('a cartridgePath value stored by an earlier version is never read: the site archives give the paths, and changing it rebuilds nothing', async () => {
+  // A rebuild of the paths asks git about the ref: no call to it means no rebuild.
+  const ref = new FakeRef({}, {})
+  const { ready, orca } = await mount(hostFor('w-shop', { cartridgePath: 'app_garden_core:app_garden_base' }), { 'C:/work/shop': fixtureFiles() }, { git: () => ref })
+  const first = await ready()
+  assert.equal(first.index?.pathSource, 'site-archive')
+  assert.deepEqual(first.index?.storefronts.map((s) => s.id), ['GardenOutlet', 'GardenShop'])
+  const before = ref.calls.length
+  await orca().settings.set('cartridgePath', 'app_garden_outlet')
   await settle()
   const answer = await ready()
-  assert.equal(answer.index?.pathSource, 'setting')
-  assert.deepEqual(answer.index?.storefronts.map((s) => s.id), ['setting'])
+  assert.deepEqual(ref.calls.slice(before), [], 'nothing was rebuilt')
+  assert.equal(answer.index?.pathSource, 'site-archive')
+  assert.deepEqual(answer.index?.storefronts.map((s) => s.id), ['GardenOutlet', 'GardenShop'])
 })
 
 test('the git ref setting is read when the checkout has no site archive, and its failure is a code', async () => {
@@ -290,7 +296,14 @@ test('while the folder is gone, git is never asked about the ref; a setting chan
   const files = fixtureFiles()
   files.delete('sites')
   const commit = 'a'.repeat(40)
-  const ref = new FakeRef({ 'origin/main': commit }, { [commit]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_base</custom-cartridges></site>' } })
+  const other = 'b'.repeat(40)
+  const ref = new FakeRef(
+    { 'origin/main': commit, 'origin/other': other },
+    {
+      [commit]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_base</custom-cartridges></site>' },
+      [other]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_core:app_garden_base</custom-cartridges></site>' }
+    }
+  )
   const { ready, status, watched, fire, orca, dispose } = await mount(hostFor('w-shop', { metadataRef: 'origin/main' }), { 'C:/work/shop': files }, { git: () => ref, exists: async () => there })
   assert.equal((await ready()).index?.pathSource, 'git-ref')
   there = false
@@ -299,13 +312,13 @@ test('while the folder is gone, git is never asked about the ref; a setting chan
   assert.equal((await status()).error, 'folder_missing')
   const before = ref.calls.length
   fire(REF_CHECK_MS)
-  await orca().settings.set('cartridgePath', 'app_garden_core:app_garden_base')
+  await orca().settings.set('metadataRef', 'origin/other')
   await settle()
   assert.deepEqual(ref.calls.slice(before), [], 'neither the ref timer nor the setting asked git')
   assert.equal((await status()).error, 'folder_missing')
   there = true
   const back = await ready()
-  assert.deepEqual([back.state, back.index?.pathSource, back.index?.storefronts.map((s) => s.cartridges)], ['ready', 'setting', [['app_garden_core', 'app_garden_base']]])
+  assert.deepEqual([back.state, back.index?.pathSource, back.index?.storefronts.map((s) => s.cartridges)], ['ready', 'git-ref', [['app_garden_core', 'app_garden_base']]])
   await dispose()
 })
 
@@ -374,7 +387,14 @@ test('a timer asks every REF_CHECK_MS whether the ref moved: a worktree’s refs
   const files = fixtureFiles()
   files.delete('sites')
   const commit = 'a'.repeat(40)
-  const ref = new FakeRef({ 'origin/main': commit }, { [commit]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_base</custom-cartridges></site>' } })
+  const other = 'b'.repeat(40)
+  const ref = new FakeRef(
+    { 'origin/main': commit, 'origin/other': other },
+    {
+      [commit]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_base</custom-cartridges></site>' },
+      [other]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_core:app_garden_base</custom-cartridges></site>' }
+    }
+  )
   const { ready, fire } = await mount(hostFor('w-shop', { metadataRef: 'origin/main' }), { 'C:/work/shop': files }, { git: () => ref })
   assert.deepEqual((await ready()).index?.storefronts.map((s) => s.cartridges), [['app_garden_base']])
   const before = ref.calls.length
@@ -651,7 +671,6 @@ test('metadataRef: the default when the setting is absent or not a string; a val
   assert.equal(settingsOf({ metadataRef: 7 }).metadataRef, 'origin/data/metadata')
   assert.equal(settingsOf({ metadataRef: 'origin/main' }).metadataRef, 'origin/main', 'a value set wins')
   assert.equal(settingsOf({ metadataRef: '' }).metadataRef, '', 'the empty one turns it off')
-  // The cartridge path keeps its own empty default.
-  assert.equal(settingsOf({}).cartridgePath, '')
-  assert.equal(settingsOf({ cartridgePath: 'app_a:app_b' }).cartridgePath, 'app_a:app_b')
+  // A cartridgePath stored by an earlier version is not taken.
+  assert.deepEqual(settingsOf({ cartridgePath: 'app_a:app_b' }), { metadataRef: 'origin/data/metadata' })
 })

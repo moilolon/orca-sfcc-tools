@@ -86,20 +86,19 @@ test('2. the paths from the site archives: one per site, with the file and the c
   ])
 })
 
-test('2. the setting wins over the site archives: one path for every storefront, colon-separated', async () => {
-  const index = await built(fixtureFiles(), { cartridgePath: ' app_garden_core : app_garden_base: ' })
-  assert.deepEqual(
-    index.storefronts().map(({ id, source, cartridges }) => ({ id, source, cartridges })),
-    [{ id: 'setting', source: 'setting', cartridges: ['app_garden_core', 'app_garden_base'] }]
-  )
-  // Changing the setting rebuilds the paths; clearing it brings the archives back.
-  await index.configure({ cartridgePath: 'app_garden_outlet:app_garden_base' })
-  assert.deepEqual(index.storefronts()[0].cartridges, ['app_garden_outlet', 'app_garden_base'])
-  await index.configure({ cartridgePath: '' })
-  assert.deepEqual(
-    index.storefronts().map((s) => s.id),
-    ['GardenOutlet', 'GardenShop']
-  )
+test('2. no site archive in the checkout and no ref: no storefront path, and a */ require reaches every copy, unlabelled', async () => {
+  const files = fixtureFiles()
+  files.delete('sites')
+  const index = await built(files)
+  assert.deepEqual(index.storefronts(), [])
+  assert.equal(index.status().pathSource, 'none')
+  const star = index.resolveModule(`${BASE}/cartridge/controllers/Product.js`, '*/cartridge/scripts/helpers/priceHelper')
+  assert.ok(star.kind === 'path')
+  assert.deepEqual(star.copies, [])
+  assert.deepEqual(star.candidates, [`${BASE}/cartridge/scripts/helpers/priceHelper.js`, `${CORE}/cartridge/scripts/helpers/priceHelper.js`])
+  // A change of the settings rebuilds the paths from the same sources: still none.
+  await index.configure({})
+  assert.equal(index.status().pathSource, 'none')
 })
 
 test('2 and 6. without site archives or metadata, both come from the git ref, read without checking it out, once per commit', async () => {

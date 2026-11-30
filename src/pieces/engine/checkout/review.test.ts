@@ -172,9 +172,10 @@ test('4. a bundle whose name extends another’s is another bundle, not one of i
     'c/app_a/cartridge/templates/resources/garden_fr.properties': 'title=Jardin\n',
     'c/app_a/cartridge/templates/resources/garden_fr_BE.properties': 'title=Jardin belge\n',
     'c/app_a/cartridge/templates/resources/garden_tile.properties': 'tile.only=Tile\n',
-    'c/app_a/cartridge/templates/resources/garden_xx_yy.properties': 'odd=1\n'
+    'c/app_a/cartridge/templates/resources/garden_xx_yy.properties': 'odd=1\n',
+    'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_a</custom-cartridges></site>'
   })
-  const index = await built(files, { cartridgePath: 'app_a' })
+  const index = await built(files)
   assert.deepEqual(
     index
       .resourceKeys('garden')
@@ -315,7 +316,7 @@ test('5. a failed check of the ref keeps the last good paths and metadata; only 
   assert.equal(index.status().pathSource, 'git-ref')
   assert.equal(index.status().metadataSource, 'git-ref')
   // A rebuild of the paths while git still fails (a saved site archive, a setting) keeps them too.
-  await index.configure({ cartridgePath: '' })
+  await index.configure({ metadataRef: 'main' })
   good()
   // The ref no longer names a commit: a failed read as well, the last good state stays.
   ref.failure = null
