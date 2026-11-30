@@ -94,7 +94,13 @@ Changing it needs the owner's yes.
       as the previous shape kept it is read as a list of one), each copy deleted on its own sandbox
       only; a pick or redeploy on a sandbox other than the one its record names queues the copy
       left there (a failed deploy's too: the record names its sandbox from the deploy's start), and
-      takes out of the queue a copy of the name on the sandbox it now deploys to; and every b2c call of an operation (the name's `code list`, the
+      takes out of the queue a copy of the name on the sandbox it now deploys to; a deletion
+      pass and a deploy of one version on one sandbox never overlap: the deletes under way are
+      kept by copy (`deletingCopies`), a pick or redeploy waits for that copy's delete to end
+      (bounded, `DELETE_WAIT_MS`) and takes the copy off the queue with no wait after its last
+      look, the pass looks again at the queue as it is (and at the owner's version and sandbox)
+      right before each `code delete`, registers it before anything else runs, and removes from
+      the queue only the copies it really deleted, never rewriting it from what it read; and every b2c call of an operation (the name's `code list`, the
       deploy, the watcher, a reload, a deletion pass's lists and deletes) passes that id as
       `sandboxId`, so the runner refuses it on any other sandbox; a change of sandbox
       (`b2c.onSandboxChanged`) whose id is not the owner's deploy's stops its watcher and deploy and

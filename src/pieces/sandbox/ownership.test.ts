@@ -1109,3 +1109,82 @@ test('review round 3: a name the previous plugin kept, present on the sandbox at
   assert.equal(second.ownership.versionOf(SHOP.id), 'ws-shop')
   assert.deepEqual(second.ownership.stuckVersions(), [])
 })
+
+test('review round 4: a delete of a copy and a deploy of that version on that sandbox never overlap, and the copy queued meanwhile stays', async () => {
+  const { b2c, ownership } = setup()
+  // Shop deploys on the first sandbox, then on the other: its copy on the first is queued there.
+  await ownership.pick(SHOP.id)
+  await settle()
+  b2c.changeSandbox(OTHER_SANDBOX)
+  await ownership.sandboxChanged()
+  await ownership.redeploy()
+  await settle()
+  // Another version is made active on the first sandbox, so the copy there is deletable.
+  b2c.onSandbox.set(SANDBOX_HOST, [
+    { id: 'ws-shop', active: false },
+    { id: 'ws-someone', active: true }
+  ])
+  // The first sandbox is chosen again: the pass issues the delete, which takes its time.
+  b2c.hold.add('code delete')
+  b2c.changeSandbox(SANDBOX_HOST)
+  await ownership.sandboxChanged()
+  await settle()
+  assert.equal(b2c.held.filter((held) => held.args[1] === 'delete').length, 1, 'the delete is under way')
+  // Deploy is pressed right away.
+  const deploy = ownership.redeploy()
+  await settle()
+  const deploysOnFirst = () => b2c.runs.filter((run) => run.args.join(' ') === 'code deploy --code-version ws-shop --activate' && run.host === SANDBOX_HOST).length
+  assert.equal(deploysOnFirst(), 1, 'only the first deploy of Shop on the first sandbox, none while its delete runs')
+  // The delete ends; only then does the deploy over that copy start.
+  b2c.onSandbox.set(SANDBOX_HOST, [{ id: 'ws-someone', active: true }])
+  b2c.hold.clear()
+  b2c.release(b2c.held.findIndex((held) => held.args[1] === 'delete'))
+  await deploy
+  await settle()
+  const onFirst = b2c.runs.filter((run) => run.host === SANDBOX_HOST).map((run) => run.args.join(' '))
+  const deleted = onFirst.indexOf('code delete ws-shop --force')
+  const deployed = onFirst.lastIndexOf('code deploy --code-version ws-shop --activate')
+  assert.ok(deleted !== -1 && deployed > deleted, onFirst.join(' | '))
+  assert.ok(b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-shop' && version.active), 'the version just deployed is there, and active')
+  assert.equal(stateOf(ownership), 'watching')
+  // The copy queued on the other sandbox by that deploy is still in the queue.
+  assert.deepEqual(ownership.stuckVersions(), ['ws-shop'])
+})
+
+test('review round 4: a copy queued while a deletion pass runs is still in the queue once it ends', async () => {
+  const { b2c, ownership } = setup()
+  await ownership.pick(FIX.id)
+  await settle()
+  await ownership.pick(SHOP.id)
+  await settle()
+  b2c.changeSandbox(OTHER_SANDBOX)
+  await ownership.sandboxChanged()
+  // The fix goes to the other sandbox: its copy on the first one is queued there.
+  await ownership.pick(FIX.id)
+  await settle()
+  assert.deepEqual(ownership.stuckVersions(), ['ws-checkout-fix'])
+  // The first sandbox chosen again: the pass deletes the fix's copy there, slowly.
+  b2c.hold.add('code delete')
+  b2c.changeSandbox(SANDBOX_HOST)
+  await ownership.sandboxChanged()
+  await settle()
+  assert.equal(b2c.held.filter((held) => held.args[1] === 'delete').length, 1)
+  // Meanwhile the fix's workspace is removed: its copy on the other sandbox is queued too.
+  await ownership.removed(FIX.id)
+  b2c.hold.clear()
+  b2c.release(b2c.held.findIndex((held) => held.args[1] === 'delete'))
+  await settle()
+  await ownership.deletePending()
+  // The first sandbox's copy is done with; the other sandbox's is still queued, waiting for it.
+  assert.deepEqual(ownership.stuckVersions(), ['ws-checkout-fix'], 'the copy queued meanwhile is still queued')
+  b2c.changeSandbox(OTHER_SANDBOX)
+  await ownership.sandboxChanged()
+  await settle()
+  b2c.onSandbox.set(OTHER_SANDBOX, [
+    ...b2c.versionsOn(OTHER_SANDBOX).map((version) => ({ ...version, active: false })),
+    { id: 'ws-someone', active: true }
+  ])
+  await ownership.deletePending()
+  assert.ok(!b2c.versionsOn(OTHER_SANDBOX).some((version) => version.id === 'ws-checkout-fix'), 'deleted there in the end')
+  assert.equal(ownership.pendingCount() + ownership.stuckVersions().length, 0)
+})

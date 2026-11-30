@@ -44,6 +44,12 @@
 // it is read as a list of one). When a workspace deploys (or starts deploying) on a sandbox other
 // than the one its record names, the copy on that one is queued there; one queued on the sandbox
 // it now deploys to is taken out of the queue, since it is about to be deployed over.
+//
+// A deletion pass runs outside the queue, so a delete and a deploy of one version on one sandbox
+// are kept apart by copy: the pass looks at the queue as it is right before each `code delete` and
+// registers the delete at once (`deletingCopies`); a pick or redeploy waits for that copy's delete
+// to end, bounded, then takes the copy off the queue with no wait in between; the pass takes off
+// the queue only what it deleted. Release still stops the watcher without waiting its turn.
 import type { JsonValue } from 'orca'
 import type { B2c, ConfigChoice, Running } from '../../core/b2c'
 import type { Logger, Workspace, Workspaces } from '../../core/piece'
@@ -62,6 +68,11 @@ export const HOST_TIMEOUT_MS = 5_000
 export const LIST_TIMEOUT_MS = 60_000
 const RELOAD_TIMEOUT_MS = 5 * 60_000
 const DELETE_TIMEOUT_MS = 2 * 60_000
+/**
+ * The longest a pick or redeploy waits for the delete of the copy it deploys over: the delete
+ * itself (bounded by `DELETE_TIMEOUT_MS`), then its check in `code list` after a failure.
+ */
+const DELETE_WAIT_MS = DELETE_TIMEOUT_MS + LIST_TIMEOUT_MS + HOST_TIMEOUT_MS
 
 /** What is kept in the piece's storage. */
 const KEYS = {
@@ -142,6 +153,11 @@ function readDeploys(value: unknown): Record<string, DeployRecord> {
 }
 
 /** The sandboxes of each queued version: a list, or one id as the previous shape kept it. */
+/** The key of a copy: a version on one sandbox. */
+function copyKey(version: string, sandbox: string): string {
+  return `${version}\n${sandbox}`
+}
+
 function readSandboxLists(value: unknown): Record<string, string[]> {
   if (!isRecord(value)) return {}
   const lists: Record<string, string[]> = {}
@@ -217,8 +233,14 @@ export class Ownership {
   private pendingSandboxes: Record<string, string[]> = {}
   /** The sandboxes on which each workspace's version name was found free (`nameOn`), by their ids. */
   private checked: Record<string, string[]> = {}
-  /** Raised by every change of sandbox: a deletion pass drops the lists it read before it. */
+  /** Raised by every change of sandbox and every deploy taking a copy off the queue: a deletion pass drops the lists it read before it. */
   private changes = 0
+  /**
+   * The deletes under way, by copy (`<version>` and `<sandbox id>`): a pick or redeploy that
+   * deploys that version on that sandbox waits for it to end first, so a delete and a deploy of
+   * one version on one sandbox never overlap.
+   */
+  private readonly deletingCopies = new Map<string, Promise<void>>()
   /**
    * Queued versions the last pass could not delete: no folder, one without a ready sandbox role, or
    * one whose sandbox is no longer the one its version was deployed to.
@@ -554,22 +576,52 @@ export class Ownership {
    * deployed over, never deleted. (A name replaced by `nameOn` was queued already.)
    */
   private async movingTo(live: Live, workspaceId: string, kept: string | undefined, name: string, sandbox: string): Promise<void> {
+    // A delete of this very copy under way ends first (bounded): the deploy never overlaps it.
+    // Each wait is followed by another look, since a pass may have started another meanwhile.
+    const key = copyKey(name, sandbox)
+    for (let running = this.deletingCopies.get(key); running; running = this.deletingCopies.get(key)) {
+      await live(running, { ms: DELETE_WAIT_MS, code: 'sandbox_busy' })
+    }
+    // From the last look on, with no wait in between: the copy is off the queue before anything
+    // else runs, so no pass can start deleting it (a pass looks at the queue right before each
+    // delete), and the lists a pass read before are dropped.
+    this.changes++
+    const removed = this.unqueueCopy(name, sandbox)
+    if (removed) await this.storeQueue(live)
     const earlier = this.deploys[workspaceId]?.sandbox
     if (earlier && earlier !== sandbox && kept === name) await this.queueCopy(live, workspaceId, name, earlier)
-    const ids = this.pendingSandboxes[name]
-    if (!ids?.includes(sandbox)) return
+  }
+
+  /**
+   * Takes the copy of `version` on `sandbox` off the queue, in memory and at once; the version
+   * leaves the queue once it has no copy left. Answers whether it was queued.
+   */
+  private unqueueCopy(version: string, sandbox: string): boolean {
+    const ids = this.pendingSandboxes[version]
+    if (!ids?.includes(sandbox)) return false
     const left = ids.filter((id) => id !== sandbox)
-    const { [name]: _here, ...others } = this.pendingSandboxes
-    this.pendingSandboxes = left.length > 0 ? { ...others, [name]: left } : others
-    await live(this.deps.store.set(KEYS.pendingSandboxes, { ...this.pendingSandboxes }))
+    const { [version]: _here, ...others } = this.pendingSandboxes
+    this.pendingSandboxes = left.length > 0 ? { ...others, [version]: left } : others
     if (left.length === 0) {
-      this.pending = this.pending.filter((item) => item !== name)
-      this.stuck = this.stuck.filter((item) => item !== name)
-      const { [name]: _root, ...roots } = this.pendingRoots
+      this.pending = this.pending.filter((item) => item !== version)
+      this.stuck = this.stuck.filter((item) => item !== version)
+      const { [version]: _root, ...roots } = this.pendingRoots
       this.pendingRoots = roots
-      await live(this.deps.store.set(KEYS.pending, [...this.pending]))
-      await live(this.deps.store.set(KEYS.pendingRoots, { ...this.pendingRoots }))
     }
+    return true
+  }
+
+  /** Writes the queue as it is in memory. */
+  private async storeQueue(live: Live): Promise<void> {
+    await live(this.deps.store.set(KEYS.pending, [...this.pending]))
+    await live(this.deps.store.set(KEYS.pendingRoots, { ...this.pendingRoots }))
+    await live(this.deps.store.set(KEYS.pendingSandboxes, { ...this.pendingSandboxes }))
+  }
+
+  /** Whether the owner deploys or uploads `version` on `sandbox`: never a copy to delete. */
+  private ownedOn(version: string, sandbox: string): boolean {
+    const owner = this.owner
+    return !!owner && owner.codeVersion === version && this.deploys[owner.workspaceId]?.sandbox === sandbox
   }
 
   /**
@@ -770,11 +822,12 @@ export class Ownership {
     const stuck: string[] = []
     /**
      * Deletes the copy of `version` on `sandbox`: `done` once it is gone (or being deleted),
-     * `waiting` while it is the active one there, `blocked` while another sandbox is chosen, else a
-     * failure's code. Every call carries that sandbox's id, which the runner checks on the very read
-     * of the file the call uses, so a choice made during the pass sends nothing elsewhere.
+     * `waiting` while it is the active one there, `skipped` when it left the queue meanwhile (a
+     * deploy over it), `blocked` while another sandbox is chosen, else a failure's code. Every call
+     * carries that sandbox's id, which the runner checks on the very read of the file the call uses,
+     * so a choice made during the pass sends nothing elsewhere.
      */
-    const deleteCopy = async (version: string, root: string, sandbox: string): Promise<'done' | 'waiting' | 'blocked' | { failure: string }> => {
+    const deleteCopy = async (version: string, root: string, sandbox: string): Promise<'done' | 'waiting' | 'skipped' | 'blocked' | { failure: string }> => {
       let listed: Record<string, unknown>[]
       try {
         listed = await listWith(root, sandbox)
@@ -783,52 +836,63 @@ export class Ownership {
       }
       const entry = isBeingDeleted(version) ? undefined : listed.find((item) => item.id === version)
       if (entry?.active === true) return 'waiting'
+      // Right before the delete, from the queue as it is now and not as the pass began: still
+      // queued for this sandbox, and not what the owner deploys or uploads there. From this look to
+      // the delete's start nothing awaits, and the delete is registered before anything else runs,
+      // so a deploy of this copy (which waits for it in `movingTo`) can never begin in between.
+      if (!this.pendingSandboxes[version]?.includes(sandbox) || this.ownedOn(version, sandbox)) return 'skipped'
       if (!entry) return 'done'
+      const key = copyKey(version, sandbox)
+      const work = (async (): Promise<'done' | 'blocked' | { failure: string }> => {
+        try {
+          await this.bounded(this.deps.b2c.run(['code', 'delete', version, '--force'], { role: 'sandbox', timeoutMs: DELETE_TIMEOUT_MS, sandboxId: sandbox, ...choiceOf(root) }), {
+            ms: DELETE_TIMEOUT_MS,
+            code: 'b2c_timeout'
+          })
+          this.deps.log(`deleted the code version ${version}`)
+        } catch (error) {
+          if (codeOf(error) === 'sandbox_changed') return 'blocked'
+          if (await this.stillListed(version, root, sandbox)) return { failure: codeOf(error) }
+          this.deps.log(`the code version ${version} is being deleted (${codeOf(error)})`)
+        }
+        return 'done'
+      })()
+      const settled = work.then(
+        () => undefined,
+        () => undefined
+      )
+      this.deletingCopies.set(key, settled)
       try {
-        await this.bounded(this.deps.b2c.run(['code', 'delete', version, '--force'], { role: 'sandbox', timeoutMs: DELETE_TIMEOUT_MS, sandboxId: sandbox, ...choiceOf(root) }), {
-          ms: DELETE_TIMEOUT_MS,
-          code: 'b2c_timeout'
-        })
-        this.deps.log(`deleted the code version ${version}`)
-      } catch (error) {
-        if (codeOf(error) === 'sandbox_changed') return 'blocked'
-        if (await this.stillListed(version, root, sandbox)) return { failure: codeOf(error) }
-        this.deps.log(`the code version ${version} is being deleted (${codeOf(error)})`)
+        return await work
+      } finally {
+        if (this.deletingCopies.get(key) === settled) this.deletingCopies.delete(key)
       }
-      return 'done'
     }
     for (const version of [...this.pending]) {
       if (this.disposed) return
       const root = this.pendingRoots[version]
       // Its workspace's dw.json is gone, or no id says which sandbox a copy is on: nothing is
       // deleted, with no other file and on no other sandbox.
-      const ids = this.pendingSandboxes[version] ?? []
+      const ids = [...(this.pendingSandboxes[version] ?? [])]
       if (root === undefined || ids.length === 0 || !(await usableRoot(root))) {
         stuck.push(version)
         continue
       }
-      // Each copy on its own sandbox, only there.
-      const left: string[] = []
+      // Each copy on its own sandbox, only there. Only a copy really deleted leaves the queue, and
+      // only it: the queue is never rewritten from what the pass read, so a copy queued meanwhile
+      // stays, and one a deploy took off is not put back.
       let blocked = 0
       for (const sandbox of ids) {
+        if (!this.pendingSandboxes[version]?.includes(sandbox)) continue
         const outcome = await deleteCopy(version, root, sandbox)
         if (this.disposed) return
-        if (outcome === 'done') continue
-        left.push(sandbox)
-        if (outcome === 'blocked') blocked++
-        else if (outcome !== 'waiting') failure = outcome.failure
+        if (outcome === 'done') this.unqueueCopy(version, sandbox)
+        else if (outcome === 'blocked') blocked++
+        else if (typeof outcome === 'object') failure = outcome.failure
       }
-      if (left.length > 0) {
-        this.pendingSandboxes = { ...this.pendingSandboxes, [version]: left }
-        // Not deletable while every copy left is on a sandbox not chosen now.
-        if (blocked === left.length) stuck.push(version)
-        continue
-      }
-      this.pending = this.pending.filter((item) => item !== version)
-      const { [version]: _done, ...rest } = this.pendingRoots
-      this.pendingRoots = rest
-      const { [version]: _id, ...others } = this.pendingSandboxes
-      this.pendingSandboxes = others
+      // Not deletable while every copy left is on a sandbox not chosen now.
+      const left = this.pendingSandboxes[version] ?? []
+      if (left.length > 0 && blocked >= left.length) stuck.push(version)
     }
     this.stuck = stuck
     if (stuck.length > 0) this.deps.log(`${stuck.length} code version(s) cannot be deleted: their dw.json is gone or names another sandbox`)
