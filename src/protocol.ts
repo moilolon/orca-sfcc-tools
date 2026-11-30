@@ -52,8 +52,11 @@ export type CoreStatus = {
     token?: string | null
     /** True when the project could not be told now and never was: the values are the defaults, unread. */
     unknown?: boolean
-    /** Whether a b2c path is set for this machine. Never the path: the panel shows none. */
-    b2cPathSet: boolean
+    /**
+     * The b2c path set for this machine, with the home folder as `~`; empty when none is. The one
+     * path the panel shows: the one the person typed.
+     */
+    b2cPath: string
   }
 }
 

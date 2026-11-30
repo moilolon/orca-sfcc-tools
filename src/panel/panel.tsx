@@ -3,9 +3,9 @@
 // the active view under it, and a setup view that says that state and how to fix it, and holds the
 // plugin's own settings (src/core/settings.ts), kept per project by the worker. While no piece has
 // a view, the setup view is the whole panel and there is no bar. Every text comes from
-// src/core/i18n.ts or the piece's own table, in Orca's language. It never shows a host, a path or a
-// credential (of the b2c path set, only whether there is one); of dw.json, only the names of the
-// sandboxes its `configs` lists, to choose one.
+// src/core/i18n.ts or the piece's own table, in Orca's language. It never shows a host or a
+// credential, and no path but the b2c path the person typed (the home folder as `~`), in its own
+// field and with no example path; of dw.json, only the names of the sandboxes its `configs` lists.
 //
 // What the panel knows of a piece is its section (src/panel/sections.ts): the name, whether it is
 // delivered and has a view, what it listens to and what it draws. Nothing here names a piece.
@@ -39,7 +39,7 @@ import type { CoreStatus } from '../protocol'
 import { plugin } from './bridge'
 import { lastView } from './navigation'
 import { SECTIONS } from './sections'
-import { Actions, ErrorState, Group, LabelledRow, ListRow, Notice, NoticeLine, NOTICE_MAX_CHARS, StateBadge, TextField, TONES, type StateTone } from './ui'
+import { ErrorState, Group, LabelledRow, ListRow, Notice, NoticeLine, NOTICE_MAX_CHARS, StateBadge, TextField, TONES, type StateTone } from './ui'
 import { BAR_KEY, FAILED_VIEW_KEY, SETUP_VIEW, SUFFIXES_OPEN_KEY, viewBoxKey } from './views'
 
 const status = atom<CoreStatus | null>(null)
@@ -307,7 +307,7 @@ function Environments({ current, busy }: { current: CoreStatus; busy: boolean })
 }
 
 /** The settings typed in a text field. */
-type TextSettingKey = 'developmentSuffix' | 'stagingSuffix' | 'productionSuffix' | 'metadataRef' | 'codeVersionPrefix'
+type TextSettingKey = 'developmentSuffix' | 'stagingSuffix' | 'productionSuffix' | 'metadataRef' | 'codeVersionPrefix' | 'b2cPath'
 
 /**
  * A setting typed in a field: what is typed is kept only on Enter or *Save*, never on each key; the
@@ -539,50 +539,10 @@ function ConfigFile({ config, busy, workspace, kept, unknown }: { config: Config
 }
 
 /**
- * The b2c path of this machine, never drawn: whether one is set, a field to type one (empty, kept
- * on Enter or *Save*, then empty again; a refusal says why by its code, never with the value), and a
- * button that removes a path set, back to `b2c` on PATH.
+ * b2c found, with its version; or not found, why, and how to fix it: a field for its path, kept for
+ * this machine. The field shows while b2c is not found, or while a path is set, so it can be cleared.
  */
-function B2cPath({ pathSet, disabled }: { pathSet: boolean; disabled: boolean }) {
-  const draft = read(drafts).b2cPath ?? ''
-  const error = read(settingErrors).b2cPath
-  const save = (typed: string) => {
-    if (typed.trim()) void setSetting('b2cPath', typed)
-    else set(drafts, without(read(drafts), 'b2cPath'))
-  }
-  return (
-    <Stack gap="xs">
-      <LabelledRow label={text('b2cPath')}>
-        <StateBadge tone={pathSet ? 'ok' : 'off'}>{text(pathSet ? 'b2cPathSet' : 'b2cPathNotSet')}</StateBadge>
-      </LabelledRow>
-      <TextField
-        label={text('b2cPathNew')}
-        value={draft}
-        placeholder={text('b2cPathPlaceholder')}
-        error={error ? wordError(env.locale, error) : undefined}
-        maxLength={MAX_B2C_PATH}
-        disabled={disabled}
-        dirty={draft.trim() !== ''}
-        saveLabel={text('save')}
-        onChange={(typed) => set(drafts, { ...read(drafts), b2cPath: typed })}
-        onSave={save}
-      />
-      {pathSet ? (
-        <Actions>
-          <Button size="xs" variant="outline" icon="close" disabled={disabled} onPress={() => void setSetting('b2cPath', '')}>
-            {text('b2cPathRemove')}
-          </Button>
-        </Actions>
-      ) : null}
-    </Stack>
-  )
-}
-
-/**
- * b2c found, with its version; or not found, why, and how to fix it: its path, kept for this
- * machine (`B2cPath`), while b2c is not found, or while a path is set, so it can be removed.
- */
-function B2cState({ value, busy, pathSet }: { value: CoreStatus['b2c']; busy: boolean; pathSet: boolean | null }) {
+function B2cState({ value, busy, path }: { value: CoreStatus['b2c']; busy: boolean; path: string | null }) {
   const state = value.found ? (value.version ? text('b2cFound', { version: value.version }) : text('b2cFoundNoVersion')) : text('b2cMissing')
   return (
     <Group title={text('b2c')}>
@@ -597,7 +557,7 @@ function B2cState({ value, busy, pathSet }: { value: CoreStatus['b2c']; busy: bo
           action={{ label: text('recheck'), icon: 'refresh', disabled: busy, onPress: () => void load() }}
         />
       )}
-      {pathSet !== null && (!value.found || pathSet) ? <B2cPath pathSet={pathSet} disabled={busy || read(saving) !== null} /> : null}
+      {path !== null && (!value.found || path !== '') ? <SettingText name="b2cPath" label={text('b2cPath')} kept={path} maxLength={MAX_B2C_PATH} disabled={busy || read(saving) !== null} /> : null}
     </Group>
   )
 }
@@ -635,7 +595,7 @@ function SetupView({ sections, failed, locale, busy }: { sections: readonly Pane
           <Environments current={current} busy={busy} />
           <SandboxChoice current={current} busy={busy} />
           <ConfigFile config={current.config} busy={busy} workspace={current.workspace} kept={current.settings?.kept ?? true} unknown={current.settings?.unknown === true} />
-          <B2cState value={current.b2c} busy={busy} pathSet={current.settings?.b2cPathSet ?? null} />
+          <B2cState value={current.b2c} busy={busy} path={current.settings?.b2cPath ?? null} />
           <CodeVersions current={current} busy={busy} />
           <ErrorReads current={current} busy={busy} />
           <Metadata current={current} busy={busy} />

@@ -167,7 +167,6 @@ export function TextField({
   value,
   error,
   maxLength,
-  placeholder,
   disabled = false,
   dirty,
   saveLabel,
@@ -178,8 +177,6 @@ export function TextField({
   value: string
   error?: string
   maxLength?: number
-  /** Shown while empty: never a real path or value. */
-  placeholder?: string
   disabled?: boolean
   dirty: boolean
   saveLabel: string
@@ -190,7 +187,7 @@ export function TextField({
     <Field label={label} error={error}>
       <Row align="center" gap="xs">
         <Box grow>
-          <Input label={label} labelHidden value={value} placeholder={placeholder} maxLength={maxLength} invalid={!!error} disabled={disabled} onChange={onChange} onSubmit={onSave} />
+          <Input label={label} labelHidden value={value} maxLength={maxLength} invalid={!!error} disabled={disabled} onChange={onChange} onSubmit={onSave} />
         </Box>
         <Button size="xs" variant="outline" disabled={disabled || !dirty} onPress={() => onSave(value)}>
           {saveLabel}

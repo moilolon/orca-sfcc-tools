@@ -15,6 +15,7 @@ import {
   PROJECT_SETTING_KEYS,
   PROJECTS_KEY,
   projectScope,
+  toHome,
   type Located,
   type SettingKey
 } from './settings'
@@ -278,7 +279,13 @@ test('review fault 2: a read for a folder or a workspace takes that project’s 
   assert.equal((await settings.read({ workspaceId: 'w-shop' })).developmentSuffix, '_shop', 'the workspace named')
 })
 
-test('a b2c path typed with ~ means the home folder', () => {
+test('the setup view shows the b2c path with the home folder as ~, and takes ~ back', () => {
+  assert.equal(toHome('C:\\Users\\Ana\\tools\\b2c.cmd', 'C:\\Users\\Ana', 'win32'), '~\\tools\\b2c.cmd')
+  assert.equal(toHome('c:\\users\\ana\\b2c.cmd', 'C:\\Users\\Ana\\', 'win32'), '~\\b2c.cmd', 'letter case is one on Windows')
+  assert.equal(toHome('/home/ana/bin/b2c', '/home/ana', 'linux'), '~/bin/b2c')
+  assert.equal(toHome('/home/anabel/b2c', '/home/ana', 'linux'), '/home/anabel/b2c', 'only the whole folder')
+  assert.equal(toHome('/Home/ana/b2c', '/home/ana', 'linux'), '/Home/ana/b2c')
+  assert.equal(toHome('', '/home/ana', 'linux'), '')
   assert.equal(fromHome('~/bin/b2c', '/home/ana/'), '/home/ana/bin/b2c')
   assert.equal(fromHome('~\\tools\\b2c.cmd', 'C:\\Users\\Ana'), 'C:\\Users\\Ana\\tools\\b2c.cmd')
   assert.equal(fromHome('~', '/home/ana'), '/home/ana')

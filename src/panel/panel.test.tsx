@@ -803,7 +803,7 @@ test('every check scenario of the plugin draws the view it names', async () => {
 
 test('the panel’s checks hold core’s scenarios first, then only scenarios named after a piece', () => {
   const names = Object.keys(CHECKS)
-  const core = ['found', 'wrongPath', 'configured', 'missing', 'invalidConfig', 'settings', 'settingsSuffixes', 'b2cNotFound', 'settingsNotKept', 'keptWorkspace', 'uploadingWorkspace', 'selectorPlainKeys', 'selectorPlainNamed', 'selectorEntry', 'selectorNotListed', 'workerTimeout']
+  const core = ['found', 'configured', 'missing', 'invalidConfig', 'settings', 'settingsSuffixes', 'b2cNotFound', 'b2cPathSaved', 'settingsNotKept', 'keptWorkspace', 'uploadingWorkspace', 'selectorPlainKeys', 'selectorPlainNamed', 'selectorEntry', 'selectorNotListed', 'workerTimeout']
   assert.deepEqual(names.slice(0, core.length), core)
   // However many the pieces have added from their folders, each one is a piece's and is drawn
   // over a stubbed setup.
@@ -1149,7 +1149,7 @@ test('review round 5: the button back to the plain keys is a label of 24 charact
 // The plugin's own settings, in the setup view
 
 const { b2cPath: _machinePath, ...DEFAULT_VALUES } = DEFAULT_SETTINGS
-const SETTINGS: NonNullable<CoreStatus['settings']> = { values: DEFAULT_VALUES, kept: true, token: 'token-shop', b2cPathSet: false }
+const SETTINGS: NonNullable<CoreStatus['settings']> = { values: DEFAULT_VALUES, kept: true, token: 'token-shop', b2cPath: '' }
 
 /**
  * A worker that keeps each setting set, or refuses it with `refuse(key, value)`'s code, as the
@@ -1171,7 +1171,7 @@ function hostSetting(status: CoreStatus, refuse: (key: string, value: unknown) =
         const own = current.settings ?? SETTINGS
         current =
           input.key === 'b2cPath'
-            ? { ...current, b2c: { found: input.value !== '', version: input.value !== '' ? '9.8.7' : null }, settings: { ...own, b2cPathSet: input.value !== '' } }
+            ? { ...current, b2c: { found: input.value !== '', version: input.value !== '' ? '9.8.7' : null }, settings: { ...own, b2cPath: String(input.value) } }
             : { ...current, settings: { ...own, values: { ...own.values, [input.key]: input.value } } }
         return current
       }
@@ -1284,35 +1284,29 @@ test('the log files are checkboxes; the switch turns the metadata ref off and ke
   assert.deepEqual(panel.errors, [])
 })
 
-test('b2c not found: a field to type its path, never the path itself; set, refused and removed', async () => {
+test('b2c not found: a field for its path, empty and with no example path; the path saved shows in it with ~, and emptied goes back to PATH', async () => {
   const status: CoreStatus = { ...ALL_READY, b2c: { found: false, version: null, reason: 'b2c_not_found' }, settings: SETTINGS }
-  const typed = '/opt/tools/b2c-folder/b2c'
   const { host, sent } = hostSetting(status, (key, value) => (key === 'b2cPath' && String(value).includes('bad') ? 'b2c_path_invalid' : null))
   panel = await mount(CORE, { host, locale: 'en' })
-  const field = { type: 'Input', label: 'New b2c path' }
+  const field = { type: 'Input', label: 'b2c path' }
   assert.equal(panel.find(field)?.props.value, '', 'it starts empty')
-  assert.equal(panel.find(field)?.props.placeholder, 'Full path to the b2c CLI', 'a placeholder that is no path')
-  assert.ok(panel.find({ text: 'Not set' }))
-  await panel.type(field, typed, { submit: true })
-  assert.deepEqual(sent, [{ key: 'b2cPath', value: typed }], 'the value travels only in the request that sets it')
+  assert.equal(panel.find(field)?.props.placeholder, undefined, 'no example path')
+  await panel.type(field, '~/tools/b2c', { submit: true })
+  assert.deepEqual(sent, [{ key: 'b2cPath', value: '~/tools/b2c' }])
   assert.ok(panel.find({ text: 'Found, version 9.8.7' }))
-  assert.ok(panel.find({ text: 'Set' }))
-  assert.equal(panel.find(field)?.props.value, '', 'empty again once saved')
-  assert.ok(!JSON.stringify(panel.tree()).includes('b2c-folder'), 'the view draws no path')
-  assert.ok(!JSON.stringify(panel.persisted).includes('b2c-folder'), 'nor keeps one')
-  // Refused: why, by its code, and the field empty again.
-  await panel.type(field, '/opt/bad\tpath', { submit: true })
-  assert.equal(panel.find({ type: 'Field', label: 'New b2c path' })?.props.error, 'That path is too long or holds a control character.')
-  assert.equal(panel.find(field)?.props.value, '')
+  assert.equal(panel.find(field)?.props.value, '~/tools/b2c', 'the path the person saved, editable in its field')
+  // Refused: why, by its code; the field back on the path saved, nothing of the value echoed.
+  await panel.type(field, '/opt/bad\tpath', { replace: true, submit: true })
+  assert.equal(panel.find({ type: 'Field', label: 'b2c path' })?.props.error, 'That path is too long or holds a control character.')
+  assert.equal(panel.find(field)?.props.value, '~/tools/b2c')
   assert.ok(!JSON.stringify(panel.tree()).includes('bad'), 'the refusal does not echo the value')
-  // Removed: back to b2c on PATH.
-  await panel.press({ type: 'Button', text: 'Remove path' })
+  // Emptied and saved: back to b2c on PATH.
+  await panel.type(field, '', { replace: true })
+  await panel.press({ type: 'Button', text: 'Save' })
   assert.deepEqual(sent.at(-1), { key: 'b2cPath', value: '' })
-  assert.ok(panel.find({ text: 'Not set' }))
-  assert.equal(panel.find({ type: 'Button', text: 'Remove path' }), null)
   panel.unmount()
   panel = await mount(CORE, { host: hostSetting({ ...status, b2c: FOUND.b2c }).host, locale: 'es' })
-  assert.equal(panel.find({ type: 'Input', label: 'Nueva ruta de b2c' }), null, 'found on PATH with no path set: no setting')
+  assert.equal(panel.find({ type: 'Input', label: 'Ruta de b2c' }), null, 'found on PATH with no path set: no setting')
 })
 
 test('the interval of the error reads is labelled Read errors, in both languages', async () => {
@@ -1327,13 +1321,17 @@ test('the interval of the error reads is labelled Read errors, in both languages
   panel = undefined
 })
 
-test('the scenarios draw no path: b2c not found, and a path set', async () => {
-  for (const name of ['b2cNotFound', 'wrongPath', 'settings']) {
-    const scenario = CHECKS[name]
-    const answer = (scenario.requests?.['core.status'] as (() => CoreStatus) | undefined)?.() ?? { ...ALL_READY, b2c: { found: false, version: null, reason: 'b2c_not_found' }, settings: { ...SETTINGS, b2cPathSet: true } }
+test('the scenarios draw no example path: b2c not found draws its field empty, and a saved path is a plain fixture', async () => {
+  assert.ok(!JSON.stringify(CHECKS).includes('does-not-exist'), 'no scenario holds a path that looks real')
+  assert.equal(CHECKS.wrongPath, undefined)
+  for (const [name, value] of [
+    ['b2cNotFound', ''],
+    ['b2cPathSaved', '~/invented-fixture/b2c']
+  ] as const) {
+    const answer = (CHECKS[name].requests?.['core.status'] as () => CoreStatus)()
     panel = await mount(CORE, { host: hostSetting(answer).host, locale: 'en' })
-    const drawn = JSON.stringify(panel.tree())
-    assert.ok(!/does-not-exist|[A-Za-z]:\\\\|~\//.test(drawn), name)
+    assert.equal(panel.find({ type: 'Input', label: 'b2c path' })?.props.value, value, name)
+    assert.equal(panel.find({ type: 'Input', label: 'b2c path' })?.props.placeholder, undefined, name)
     panel.unmount()
   }
   panel = undefined
@@ -1359,7 +1357,7 @@ test('the setup view with every setting shown stays far within its budget', asyn
     b2c: { found: false, version: null, reason: 'b2c_not_found' },
     workspace: { name: 'garden-shop', reason: 'focused' },
     sandbox: { names: ['alpha', 'beta'], chosen: null, plain: 'garden' },
-    settings: { ...SETTINGS, b2cPathSet: true }
+    settings: { ...SETTINGS, b2cPath: '~/tools/b2c' }
   }
   panel = await mount(CORE, { host: hostSetting(status).host, locale: 'es', persisted: { plugin: { setupSuffixesOpen: true } } })
   const cost = treeCost(panel.tree())

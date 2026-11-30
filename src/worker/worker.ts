@@ -9,7 +9,7 @@ import { translator } from '../core/i18n'
 import { PIECE_IDS, type Disposable, type PieceContext, type PieceId, type WorkerPiece } from '../core/piece'
 import { bridgedOrca } from '../core/bridge'
 import { createSandboxChoices } from '../core/sandbox-choice'
-import { createSettings, createSettingsScope, fromHome } from '../core/settings'
+import { createSettings, createSettingsScope, fromHome, toHome } from '../core/settings'
 import { createStore } from '../core/store'
 import { createWorkspaces, isLocal } from '../core/workspaces'
 import type { CoreStatus } from '../protocol'
@@ -167,8 +167,7 @@ export function createActivate(overrides: WorkerOverrides = {}) {
         pieces: [...PIECE_IDS],
         workspace,
         sandbox: sandbox ?? { names: [], chosen: null, file: null, plain: null },
-        // Whether a b2c path is set, never the path: no view shows one.
-        settings: { values: own, kept: scope !== null, token, ...(unknown ? { unknown: true } : {}), b2cPathSet }
+        settings: { values: own, kept: scope !== null, token, ...(unknown ? { unknown: true } : {}), b2cPath: toHome(b2cPathSet, home, platform) }
       }
     }
 

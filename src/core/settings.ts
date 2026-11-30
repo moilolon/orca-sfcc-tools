@@ -210,8 +210,8 @@ export type SettingsState = {
   /** The opaque token of `scope`, which a write must carry back; null when nothing can be set. */
   token: string | null
   values: SettingsValues
-  /** Whether a b2c path is set for this machine: never the path, which no view shows. */
-  b2cPathSet: boolean
+  /** The b2c path set for this machine, as it was set; empty when none is. */
+  b2cPathSet: string
 }
 
 /** What core holds besides what a piece reads: the state the setup view shows, and the writes. */
@@ -400,7 +400,7 @@ export function createSettings(deps: { store: Pick<Store, 'get' | 'set' | 'delet
     },
     async state() {
       const found = await compute()
-      const set = (await b2cPathSet()) !== ''
+      const set = await b2cPathSet()
       if (!found) return { scope: null, sure: false, unknown: true, token: null, values: await valuesOf(null), b2cPathSet: set }
       const { scope, sure } = found.answer
       return { scope, sure, unknown: false, token: sure && scope ? await tokenOf(scope) : null, values: found.values, b2cPathSet: set }
@@ -467,9 +467,19 @@ export function memorySettings(values: Partial<SettingsValues> = {}, scope: stri
   })
 }
 
-/** The trailing slashes of a folder, and whether a typed path goes on after `~` at a separator. */
+/** The trailing slashes of a folder, and whether a text goes on after the home folder at a separator. */
 const TRAILING = /[\\/]+$/
 const HOME_TAIL = /^(?:$|[\\/])/
+
+/** A path with the home folder written `~`, as the setup view shows the b2c path: never the home folder itself. */
+export function toHome(path: string, home: string, platform: string): string {
+  const base = home.replace(TRAILING, '')
+  if (!path || !base) return path
+  const head = path.slice(0, base.length)
+  const same = platform === 'win32' ? head.toLowerCase() === base.toLowerCase() : head === base
+  const rest = path.slice(base.length)
+  return same && HOME_TAIL.test(rest) ? `~${rest}` : path
+}
 
 /** A path as typed in the setup view: a leading `~`, alone or before a slash, is the home folder. */
 export function fromHome(path: string, home: string): string {

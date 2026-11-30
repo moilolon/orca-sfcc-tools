@@ -60,7 +60,7 @@ test('core.status: b2c found, the state of dw.json and of each role, every piece
       // The file lists no other sandbox: its plain keys are the sandbox; the file has its token.
       sandbox: { names: [], chosen: null, file: status.sandbox?.file ?? null, plain: null },
       // The plugin's own settings: the defaults, kept for the folder of its dw.json (no project).
-      settings: { values: DEFAULT_VALUES, kept: true, token: status.settings?.token, b2cPathSet: false }
+      settings: { values: DEFAULT_VALUES, kept: true, token: status.settings?.token, b2cPath: '' }
     })
     assert.match(status.settings?.token ?? '', /^[0-9a-f]{64}$/, 'an opaque token of the scope, never the scope')
     assert.match(status.sandbox?.file ?? '', /^[0-9a-f]{64}$/)
@@ -590,21 +590,19 @@ test('a workspace with no project keeps its values by its dw.json folder; one wi
   await worker.deactivate()
 })
 
-test('b2c not found: a path set for the machine is used; the status says only that one is set, never the path', async () => {
+test('b2c not found: a path set for the machine is used, shown with the home folder as ~; emptied, b2c is looked for on PATH again', async () => {
   const spawn = fakeSpawner((call) => call.child.finish(0, VERSION))
   const machine = { ...MACHINE, env: { PATH: '/empty' }, isFile: async (path: string) => path === '/home/someone/tools/b2c' }
   const worker = throughOrca(await mountWorker({ default: createActivate({ ...machine, spawn: spawn.spawn, pieces: [] }), deactivate }, { host: hostFor(null) }))
   const before = await worker.request('core.status', {})
-  assert.deepEqual([before.b2c.found, before.b2c.reason, before.settings?.b2cPathSet], [false, 'b2c_not_found', false])
+  assert.deepEqual([before.b2c.found, before.b2c.reason, before.settings?.b2cPath], [false, 'b2c_not_found', ''])
   const after = await worker.request('core.setSetting', { key: 'b2cPath', value: '~/tools/b2c' })
   assert.deepEqual(after.b2c, { found: true, version: '9.8.7' })
-  assert.equal(after.settings?.b2cPathSet, true)
+  assert.equal(after.settings?.b2cPath, '~/tools/b2c', 'the path typed, with the home folder as ~')
   assert.equal(spawn.calls.at(-1)?.file, '/home/someone/tools/b2c', 'the path set is the b2c run')
   assert.equal(worker.host.data().storage['core.b2cPath'], '/home/someone/tools/b2c')
-  // Neither the status nor anything posted, logged or answered holds the path, whole or in part.
-  for (const sent of [JSON.stringify(after), JSON.stringify(await worker.request('core.status', {})), JSON.stringify(worker.posts), worker.logs.join('\n')]) {
-    assert.ok(!sent.includes('tools/b2c') && !sent.includes('someone'), sent.slice(0, 200))
-  }
+  // The home folder itself is never sent, posted or logged.
+  for (const sent of [JSON.stringify(after), JSON.stringify(worker.posts), worker.logs.join('\n')]) assert.ok(!sent.includes('/home/someone'), sent.slice(0, 200))
   // A refusal says why by its code, never with the value.
   const typed = '/tools/b2c-secret-folder\u0007'
   try {
@@ -616,7 +614,7 @@ test('b2c not found: a path set for the machine is used; the status says only th
   }
   // Removed: back to `b2c` on PATH, not found here.
   const removed = await worker.request('core.setSetting', { key: 'b2cPath', value: '' })
-  assert.deepEqual([removed.settings?.b2cPathSet, removed.b2c.found], [false, false])
+  assert.deepEqual([removed.settings?.b2cPath, removed.b2c.found], ['', false])
   assert.equal(worker.host.data().storage['core.b2cPath'], undefined)
   await worker.deactivate()
 })

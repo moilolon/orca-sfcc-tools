@@ -18,13 +18,11 @@ import { SUFFIXES_OPEN_KEY } from './views'
 const NO_INSTANCES: CoreStatus['instances'] = { sandbox: 'absent', development: 'absent', staging: 'absent', production: 'absent' }
 const { b2cPath: _machine, ...DEFAULT_VALUES } = DEFAULT_SETTINGS
 /** The settings as the worker gives them for a project with nothing kept. */
-const DEFAULT_SETTINGS_STATUS: NonNullable<CoreStatus['settings']> = { values: DEFAULT_VALUES, kept: true, token: 'scenario-token', b2cPathSet: false }
+const DEFAULT_SETTINGS_STATUS: NonNullable<CoreStatus['settings']> = { values: DEFAULT_VALUES, kept: true, token: 'scenario-token', b2cPath: '' }
 
 const CORE_SCENARIOS: PieceScenarios = {
   /** The real worker running the b2c installed on this machine. */
   found: {},
-  /** The real worker with a b2c path, set for the machine in the setup view, that does not exist. */
-  wrongPath: { storage: { 'core.b2cPath': 'C:\\does-not-exist\\b2c.cmd' } },
   /** A stubbed answer: b2c found; two environments ready, one incomplete, one absent. */
   configured: {
     requests: {
@@ -61,11 +59,18 @@ const CORE_SCENARIOS: PieceScenarios = {
       })
     }
   },
-  /** A stubbed answer: b2c is not on PATH, so the setup view offers a field for its path. */
+  /**
+   * A stubbed answer: b2c is not on PATH and no path is set, so the setup view offers its field,
+   * empty, as a person who set nothing sees it.
+   */
   b2cNotFound: {
     requests: {
       'core.status': (): CoreStatus => ({ ...READY_STATUS, b2c: { found: false, version: null, reason: 'b2c_not_found' }, settings: DEFAULT_SETTINGS_STATUS })
     }
+  },
+  /** A stubbed answer: b2c found through a path the person saved, an invented one, shown in its field. */
+  b2cPathSaved: {
+    requests: { 'core.status': (): CoreStatus => ({ ...READY_STATUS, settings: { ...DEFAULT_SETTINGS_STATUS, b2cPath: '~/invented-fixture/b2c' } }) }
   },
   /** A stubbed answer: the workspace worked on has neither a project nor a dw.json: nothing is kept. */
   settingsNotKept: {
