@@ -29,13 +29,13 @@ Use only the tools of the MCP server `sfcc-tools`, and only these, in this order
    `controllers`.
 3. `sandbox_status`, once. The sandboxes to read are `sandbox`, and each `env` of `sandboxes`
    whose `credentials` is true.
-4. For each of those sandboxes, `list_sandbox_logs` with its `env`, `archive: true`,
-   `levels: ["error", "customerror"]` and `days: 7`.
-5. For each file listed, `read_sandbox_log` with the same `env`, the `file`, `archived` as the
-   listing says, `tail: 4194304`, `grep: "^\\[[^\\]]+\\] (ERROR|FATAL) "` and `maxLines: 300`.
-   That is the first line of each error, with no stack. `matchedLines` is how many entries the
-   file holds, even when only the last 300 came back (`truncated`). Ask for no more lines than
-   that: a larger answer is refused whole.
+4. For each of those sandboxes, `sandbox_errors` with its `env` and `days: 7`, once. It reads
+   every error log of those days, the archived ones included, and answers: `files` (each with
+   its `day`, its `entries`, or the `error` that kept it from being read), `entries` (the
+   total), `daysRead`, `groupCount`, and `groups`: the errors grouped by what they say, most
+   frequent first, each with its `count`, `level`, `message` (ids, addresses and numbers
+   already taken out), `logger`, `where` (the controllers or jobs it was logged under) and the
+   `days` it was logged on. Never list or read a log file yourself.
 
 Rules of the reading:
 
@@ -93,13 +93,13 @@ other emoji, and none inside a line.
 
 **A sandbox:**
 
-- **Title line:** the sandbox, how many error entries these seven days (the sum of every file's
-  `matchedLines`) and in how many files, and the days read, first to last. When the listing ends
-  before seven days back, say which days are missing.
-- Group the lines that are the same error once numbers, ids and quoted values are set aside, and
-  list at most eight groups, most frequent first: how many, the message, and the pipeline or
-  controller its line names. A group with lines of a `truncated` read is counted from the lines
-  that came back: write it as `at least N`.
+- **Title line:** the sandbox, its `entries` these seven days and in how many files, and the
+  days read (`daysRead`), first to last. Say which of the seven days have no file, and which
+  files could not be read.
+- At most ten of `groups`, in the order given: its `count`, its level, the message, where
+  (`where`, else the `logger`), and its `days` when not all of `daysRead`. Then `and N more
+  kinds`, from `groupCount`.
+- Every number of a sandbox is one the tool gave: never add or count yourself.
 - A sandbox with no entry is one line: `no errors`.
 
 **In every section:**
