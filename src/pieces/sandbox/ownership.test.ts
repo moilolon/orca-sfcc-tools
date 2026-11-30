@@ -3,9 +3,9 @@
 // active), restore after a worker restart (whole, short or failing list; interrupted deploy), and
 // the code version kept across a rename.
 import { assert, test } from 'orca/testing'
-import { HOST_TIMEOUT_MS, LIST_TIMEOUT_MS, Ownership, type Notice } from './ownership'
+import { HOST_TIMEOUT_MS, isActiveRefusal, LIST_TIMEOUT_MS, Ownership, type Notice } from './ownership'
 import type { SandboxAction } from './protocol'
-import { coded, FakeB2c, FakeTimers, FIX, fakeWorkspaces, memoryStorage, pieceStore, REMOTE, SANDBOX_HOST, settle, SHOP, type Listed } from './testing'
+import { activeRefusal, coded, FakeB2c, FakeTimers, FIX, fakeWorkspaces, memoryStorage, pieceStore, REMOTE, SANDBOX_HOST, settle, SHOP, type Listed } from './testing'
 
 function setup(options: { listed?: Listed[]; storage?: ReturnType<typeof memoryStorage>; b2c?: FakeB2c } = {}) {
   const b2c = options.b2c ?? new FakeB2c()
@@ -50,7 +50,12 @@ test('none → deploying → watching: the whole workspace is deployed to its ow
   b2c.hold.add('code deploy')
   await ownership.pick(SHOP.id)
   assert.equal(stateOf(ownership), 'deploying')
-  assert.deepEqual(b2c.commands(), ['code list', 'code deploy --code-version ws-shop --activate'], 'a new name is checked against the sandbox first')
+  await settle()
+  assert.deepEqual(
+    b2c.commands(),
+    ['code list', 'code list', 'code deploy --code-version ws-shop --activate'],
+    'a new name is checked against the sandbox first, then whether the version is active there'
+  )
   assert.equal(b2c.runs.at(-1)?.options.role, 'sandbox')
   assert.equal(b2c.runs.at(-1)?.options.cwd, SHOP.path, 'b2c runs in the workspace, the path is never an argument')
   assert.deepEqual(await host.workspaces.upload(), { workspace: { ...SHOP }, codeVersion: 'ws-shop' }, 'other pieces see the upload')
@@ -125,7 +130,9 @@ test('a pick while another deploy runs abandons it: its late end starts no watch
   const { b2c, ownership } = setup()
   b2c.hold.add('code deploy')
   await ownership.pick(SHOP.id)
+  await settle()
   await ownership.pick(FIX.id)
+  await settle()
   assert.equal(b2c.held.length, 2)
   assert.equal(b2c.held[0].options.signal?.aborted, true, 'the first deploy is cancelled')
   assert.equal(stateOf(ownership), 'deploying')
@@ -211,6 +218,7 @@ test('releasing during a deploy abandons it', async () => {
   const { b2c, ownership } = setup()
   b2c.hold.add('code deploy')
   await ownership.pick(SHOP.id)
+  await settle()
   await ownership.release()
   assert.equal(b2c.held[0].options.signal?.aborted, true)
   await settle()
@@ -929,7 +937,9 @@ test('review fault 2: a name kept for a workspace is used on another sandbox onl
   await settle()
   await ownership.pick(FIX.id)
   await settle()
-  assert.ok(!b2c.runs.slice(again).some((run) => run.args.join(' ') === 'code list'))
+  // The only lists are each deploy's own, asking whether its version is active there.
+  const later = b2c.runs.slice(again).map((run) => run.args.join(' '))
+  assert.equal(later.filter((command) => command === 'code list').length, later.filter((command) => command.startsWith('code deploy')).length, later.join(' | '))
 })
 
 test('review fault 3: a deploy, a watcher and a reload reach only the sandbox their operation began on', async () => {
@@ -948,6 +958,7 @@ test('review fault 3: a deploy, a watcher and a reload reach only the sandbox th
   const second = setup()
   second.b2c.hold.add('code deploy')
   await second.ownership.pick(SHOP.id)
+  await settle()
   second.b2c.sandboxHost = OTHER_SANDBOX
   second.b2c.release()
   await settle()
@@ -1105,7 +1116,7 @@ test('review round 3: a name the previous plugin kept, present on the sandbox at
   await second.ownership.restore()
   await second.ownership.pick(SHOP.id)
   await settle()
-  assert.deepEqual(absent.commands().slice(0, 2), ['code list', 'code deploy --code-version ws-shop --activate'])
+  assert.deepEqual(absent.commands().slice(0, 3), ['code list', 'code list', 'code deploy --code-version ws-shop --activate'])
   assert.equal(second.ownership.versionOf(SHOP.id), 'ws-shop')
   assert.deepEqual(second.ownership.stuckVersions(), [])
 })
@@ -1346,4 +1357,108 @@ test('review round 7: a deploy never takes a name over our own delete of it stil
   b2c.release(b2c.held.findIndex((held) => held.args[1] === 'delete'))
   await settle()
   assert.ok(b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-shop-2' && version.active))
+})
+
+// ---------------------------------------------------------------------------------------------
+// A deploy to the version already active (b2c's SCAPI backend refuses to activate it again)
+
+/** Shop deployed and active on the sandbox, then released: its version stays the active one. */
+async function activeAndReleased() {
+  const context = setup()
+  context.b2c.refuseActiveActivation = true
+  await context.ownership.pick(SHOP.id)
+  await settle()
+  await context.ownership.release()
+  await settle()
+  assert.ok(context.b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-shop' && version.active), 'left active')
+  return context
+}
+
+test('a deploy to the version already active: a pick and a redeploy upload without --activate, then reload, and watch', async () => {
+  const { b2c, ownership, notices, problems } = await activeAndReleased()
+  const before = b2c.runs.length
+  await ownership.pick(SHOP.id)
+  await settle()
+  const picked = b2c.runs.slice(before).map((run) => run.args.join(' '))
+  assert.deepEqual(picked.slice(0, 3), ['code list', 'code deploy --code-version ws-shop', 'code activate ws-shop --reload'], picked.join(' | '))
+  assert.ok(!picked.includes('code deploy --code-version ws-shop --activate'))
+  assert.equal(stateOf(ownership), 'watching')
+  assert.equal(ownership.snapshot().deployed, true)
+  assert.deepEqual(notices.at(-1), { kind: 'deployed', workspace: 'Shop', codeVersion: 'ws-shop' })
+  assert.deepEqual(problems.filter((problem) => problem.code !== null), [])
+  // Every call of it on the sandbox the pick began on.
+  for (const run of b2c.runs.slice(before, before + 3)) assert.equal(run.options.sandboxId, `id:${SANDBOX_HOST}`)
+  // Deploy everything again: the same.
+  const again = b2c.runs.length
+  await ownership.redeploy()
+  await settle()
+  const redeployed = b2c.runs.slice(again).map((run) => run.args.join(' '))
+  assert.deepEqual(redeployed.slice(0, 3), ['code list', 'code deploy --code-version ws-shop', 'code activate ws-shop --reload'], redeployed.join(' | '))
+  assert.equal(stateOf(ownership), 'watching')
+})
+
+test('a deploy to a version the list shows inactive keeps --activate', async () => {
+  const { b2c, ownership } = setup()
+  b2c.refuseActiveActivation = true
+  await ownership.pick(SHOP.id)
+  await settle()
+  await ownership.pick(FIX.id)
+  await settle()
+  assert.ok(b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-shop' && !version.active))
+  const before = b2c.runs.length
+  await ownership.pick(SHOP.id)
+  await settle()
+  const commands = b2c.runs.slice(before).map((run) => run.args.join(' '))
+  assert.ok(commands.includes('code deploy --code-version ws-shop --activate'), commands.join(' | '))
+  assert.ok(!commands.some((command) => command.startsWith('code activate')), 'no reload')
+  assert.equal(stateOf(ownership), 'watching')
+})
+
+test('the list unavailable: the deploy goes as before, and b2c’s refusal after the upload is taken as the version being active', async () => {
+  const { b2c, ownership, problems } = await activeAndReleased()
+  b2c.fail.set('code list', 'b2c_timeout')
+  const before = b2c.runs.length
+  await ownership.pick(SHOP.id)
+  await settle()
+  const commands = b2c.runs.slice(before).map((run) => run.args.join(' '))
+  assert.deepEqual(commands.slice(0, 3), ['code list', 'code deploy --code-version ws-shop --activate', 'code activate ws-shop --reload'], commands.join(' | '))
+  assert.equal(stateOf(ownership), 'watching', 'deployed, not failed')
+  assert.equal(ownership.snapshot().deployed, true)
+  assert.deepEqual(problems.filter((problem) => problem.code !== null), [])
+  // Any other failure of the deploy is still one.
+  const other = setup()
+  await other.ownership.pick(SHOP.id)
+  await settle()
+  other.b2c.fail.set('code list', 'b2c_timeout')
+  other.b2c.fail.set('code deploy', 'b2c_failed')
+  await other.ownership.redeploy()
+  await settle()
+  assert.deepEqual([stateOf(other.ownership), other.ownership.snapshot().reason], ['failed', 'b2c_failed'])
+})
+
+test('a reload that fails after an upload into the active version is said as the reload’s problem, and the deploy stands', async () => {
+  const { b2c, ownership, problems } = await activeAndReleased()
+  b2c.fail.set('code activate', 'b2c_failed')
+  await ownership.pick(SHOP.id)
+  await settle()
+  assert.equal(stateOf(ownership), 'watching')
+  assert.equal(ownership.snapshot().deployed, true)
+  assert.deepEqual(problems.at(-1), { action: 'reload', code: 'b2c_failed' })
+})
+
+test('b2c’s refusal to activate the active version is recognised by Salesforce’s sentence naming that version, not by b2c’s own words', () => {
+  const refused = (detail: string | null, code = 'b2c_failed') => Object.assign(new Error(code), { code, detail })
+  // b2c 2.11.0's message, as a real sandbox answered it.
+  assert.ok(isActiveRefusal(refused(activeRefusal('ws-shop')), 'ws-shop'))
+  // Salesforce's sentence alone (b2c's words translated), any letter case, a typographic apostrophe.
+  assert.ok(isActiveRefusal(refused("La activación falló: The code version 'ws-shop' is active and can't be changed."), 'ws-shop'))
+  assert.ok(isActiveRefusal(refused('the code version ‘ws-shop’ is active and can’t be changed'), 'ws-shop'))
+  assert.ok(isActiveRefusal(refused("The code version 'v1.2' is active and cannot be changed."), 'v1.2'))
+  // Another version, another failure, another code, no message: not it.
+  assert.ok(!isActiveRefusal(refused(activeRefusal('ws-shop-2')), 'ws-shop'))
+  assert.ok(!isActiveRefusal(refused("The code version 'v1x2' is active and can't be changed."), 'v1.2'), 'the name is matched literally')
+  assert.ok(!isActiveRefusal(refused('Cartridges were deployed, but code version "ws-shop" could not be activated: 403 Forbidden'), 'ws-shop'))
+  assert.ok(!isActiveRefusal(refused(activeRefusal('ws-shop'), 'b2c_timeout'), 'ws-shop'))
+  assert.ok(!isActiveRefusal(refused(null), 'ws-shop'))
+  assert.ok(!isActiveRefusal(null, 'ws-shop'))
 })

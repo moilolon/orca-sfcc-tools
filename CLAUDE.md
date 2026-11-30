@@ -748,7 +748,14 @@ Changing it needs the owner's yes.
       workspace on another host (`hostId` other than `local`) is never read as a local folder.
       Picking deploys it whole to its own code version with `--activate`, then runs `code watch`
       in it, with the workspace as the working folder and never its path as an argument.
-      Releasing leaves the version active. Every change of ownership goes through one queue, so
+      Releasing leaves the version active. A version already active cannot be activated again
+      (b2c 2.11.0's SCAPI backend refuses it after the upload; its OCAPI one takes it as done), so
+      each deploy first asks that sandbox's `code list` (its id expected, bounded): active, it
+      deploys without `--activate` and then runs `code activate <v> --reload`, as Reload does;
+      inactive, `--activate` as before; the list unavailable, `--activate`, and b2c's refusal is
+      read as the version being active (`isActiveRefusal`: Salesforce's own sentence naming that
+      version, since b2c gives no code for it), then the reload. A reload that fails after the
+      upload into the active version is Reload's problem, not a failed deploy. Every change of ownership goes through one queue, so
       there is never more than one watcher; every wait in it is bounded (host calls a few
       seconds, b2c calls their own timeout), release stops the watcher without waiting its turn,
       and after `dispose()` nothing queued starts and nothing is deployed. A version is deleted only on its workspace's

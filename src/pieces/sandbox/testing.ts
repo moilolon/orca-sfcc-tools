@@ -70,6 +70,14 @@ export class FakeRunning implements Running {
   }
 }
 
+/**
+ * b2c 2.11.0's message, as the runner hands it on (`detail`), when `code deploy --activate` finds
+ * the version active (seen on a real sandbox): its own words, then Salesforce's.
+ */
+export function activeRefusal(version: string): string {
+  return `Deployment failed: Cartridges were deployed, but code version "${version}" could not be activated: The code version '${version}' is active and can't be changed.`
+}
+
 export class FakeB2c implements B2c {
   readonly runs: { args: string[]; options: RunOptions; root?: string | null; host?: string }[] = []
   /** Reads dw.json per folder instead of `state` (see `ConfigFiles`). */
@@ -102,6 +110,8 @@ export class FakeB2c implements B2c {
   fail = new Map<string, string>()
   /** What a command does on the sandbox before it fails (`fail`): a delete that times out goes on. */
   sideEffects = new Map<string, (args: readonly string[]) => void>()
+  /** Whether `code deploy --activate` of the version already active fails as b2c's SCAPI backend does. */
+  refuseActiveActivation = false
   /** The workspace folders that have a configuration file. */
   configured = new Set<string>()
   /** The sandbox host when no `files` are given: changed by `changeSandbox`. */
@@ -217,7 +227,14 @@ export class FakeB2c implements B2c {
       json = list
     }
     if (this.matches(args, 'code list')) json = { data: this.versionsOn(host).map((v) => ({ ...v })) }
-    if (this.matches(args, 'code deploy') && args.includes('--activate')) this.activateOn(host, args[args.indexOf('--code-version') + 1])
+    if (this.matches(args, 'code deploy') && args.includes('--activate')) {
+      const version = args[args.indexOf('--code-version') + 1]
+      // As b2c's SCAPI backend: the cartridges go up, then the activation of an active version is refused.
+      if (this.refuseActiveActivation && this.versionsOn(host).some((v) => v.id === version && v.active)) {
+        throw new B2cError('b2c_failed', { exitCode: 2, detail: activeRefusal(version) })
+      }
+      this.activateOn(host, version)
+    }
     if (this.matches(args, 'code activate')) this.activateOn(host, args[2])
     if (this.matches(args, 'code delete')) this.onSandbox.set(host.toLowerCase(), this.versionsOn(host).filter((v) => v.id !== args[2]))
     for (const [key, effect] of this.after) if (this.matches(args, key)) effect()

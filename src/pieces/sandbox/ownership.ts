@@ -56,7 +56,7 @@
 // copy off the queue with no wait in between. The pass takes off the queue only what it deleted.
 // Release still stops the watcher without waiting its turn.
 import type { JsonValue } from 'orca'
-import type { B2c, ConfigChoice, Running } from '../../core/b2c'
+import type { B2c, ConfigChoice, Running, RunOptions } from '../../core/b2c'
 import type { Logger, Workspace, Workspaces } from '../../core/piece'
 import type { Store } from '../../core/store'
 import { isLocal, type ListedWorkspace } from '../../core/workspaces'
@@ -185,6 +185,21 @@ export function isBeingDeleted(version: string): boolean {
 }
 
 /** The ids of a `code list` answer. */
+/**
+ * Whether a failed `code deploy --activate` is b2c saying the version is active already, after
+ * the cartridges went up. b2c gives no code for it (its JSON error holds only a message), so it is
+ * read from the sentence Salesforce itself answers, naming that version, inside b2c's message:
+ * "The code version '<v>' is active and can't be changed." (b2c 2.11.0, SCAPI backend). b2c's own
+ * words around it ("Cartridges were deployed, but …") can be translated (`LANGUAGE`): not relied on.
+ */
+export function isActiveRefusal(error: unknown, version: string): boolean {
+  if (!error || typeof error !== 'object') return false
+  const { code, detail } = error as { code?: unknown; detail?: unknown }
+  if (code !== 'b2c_failed' || typeof detail !== 'string') return false
+  const name = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`code version ['"‘’]${name}['"‘’] is active and can(?:not|['’]t) be changed`, 'i').test(detail)
+}
+
 function listedVersions(json: unknown): Record<string, unknown>[] {
   const data = isRecord(json) && Array.isArray(json.data) ? json.data : Array.isArray(json) ? json : []
   return data.filter(isRecord)
@@ -1049,15 +1064,34 @@ export class Ownership {
     this.reason = null
     this.restored = false
     this.deps.onChange()
-    void this.deps.b2c
-      .run(['code', 'deploy', '--code-version', codeVersion, '--activate'], {
+    const signal = controller.signal
+    const run = async (): Promise<void> => {
+      // A version already active cannot be activated again (b2c's SCAPI backend refuses it after
+      // the upload): its cartridges go up without `--activate`, then it is reloaded, as Reload does.
+      const active = await this.activeOn(codeVersion, sandbox, signal)
+      if (signal.aborted) throw new SandboxError('aborted')
+      const options: RunOptions = {
         role: 'sandbox',
         // The sandbox the pick or redeploy began on, checked on the read this deploy uses.
         sandboxId: sandbox,
         cwd: workspace.path,
-        signal: controller.signal,
+        signal,
         timeoutMs: DEPLOY_TIMEOUT_MS
-      })
+      }
+      if (active) {
+        await this.deps.b2c.run(['code', 'deploy', '--code-version', codeVersion], options)
+        return this.reloadDeployed(codeVersion, sandbox, signal)
+      }
+      try {
+        await this.deps.b2c.run(['code', 'deploy', '--code-version', codeVersion, '--activate'], options)
+      } catch (error) {
+        // The list could not say, or the version became active meanwhile: the cartridges went up.
+        if (!isActiveRefusal(error, codeVersion)) throw error
+        this.deps.log(`the code version ${codeVersion} was already active: reloaded instead`)
+        return this.reloadDeployed(codeVersion, sandbox, signal)
+      }
+    }
+    void run()
       .then(
         () =>
           this.serial(async (live) => {
@@ -1080,6 +1114,36 @@ export class Ownership {
           })
       )
       .catch(() => undefined)
+  }
+
+  /**
+   * Whether `version` is the active one on `sandbox`, by one `code list` of it (its id expected,
+   * bounded like every list); null when the list cannot say, and then nothing is guessed.
+   */
+  private async activeOn(version: string, sandbox: string, signal: AbortSignal): Promise<boolean | null> {
+    try {
+      const { json } = await this.bounded(this.deps.b2c.run(['code', 'list'], { role: 'sandbox', timeoutMs: LIST_TIMEOUT_MS, sandboxId: sandbox, signal }), CODE_LIST_LIMIT)
+      const entry = listedVersions(json).find((item) => typeof item.id === 'string' && item.id.toLowerCase() === version.toLowerCase())
+      return entry?.active === true
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * After the cartridges went up into the version already active: the instance takes them with a
+   * reload, as Reload does. The deploy is whole either way (the files are in the active version),
+   * so a reload that fails is said as Reload's problem, never as a failed deploy.
+   */
+  private async reloadDeployed(version: string, sandbox: string, signal: AbortSignal): Promise<void> {
+    try {
+      await this.deps.b2c.run(['code', 'activate', version, '--reload'], { role: 'sandbox', timeoutMs: RELOAD_TIMEOUT_MS, sandboxId: sandbox, signal })
+      this.deps.onProblem('reload', null)
+    } catch (error) {
+      if (signal.aborted) throw error
+      this.deps.log(`deployed to the active version ${version}; its reload failed: ${codeOf(error)}`)
+      this.deps.onProblem('reload', codeOf(error))
+    }
   }
 
   private async watch(generation: number, workspace: Workspace, codeVersion: string, restored: boolean, sandbox: string): Promise<void> {
