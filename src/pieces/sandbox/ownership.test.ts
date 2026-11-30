@@ -1374,27 +1374,29 @@ async function activeAndReleased() {
   return context
 }
 
-test('a deploy to the version already active: a pick and a redeploy upload without --activate, then reload, and watch', async () => {
+test('review round 8: a deploy to the version already active uploads without --activate and watches, and never activates or reloads by itself', async () => {
   const { b2c, ownership, notices, problems } = await activeAndReleased()
   const before = b2c.runs.length
   await ownership.pick(SHOP.id)
   await settle()
   const picked = b2c.runs.slice(before).map((run) => run.args.join(' '))
-  assert.deepEqual(picked.slice(0, 3), ['code list', 'code deploy --code-version ws-shop', 'code activate ws-shop --reload'], picked.join(' | '))
-  assert.ok(!picked.includes('code deploy --code-version ws-shop --activate'))
+  assert.deepEqual(picked, ['code list', 'code deploy --code-version ws-shop', 'code watch --code-version ws-shop'], picked.join(' | '))
   assert.equal(stateOf(ownership), 'watching')
   assert.equal(ownership.snapshot().deployed, true)
   assert.deepEqual(notices.at(-1), { kind: 'deployed', workspace: 'Shop', codeVersion: 'ws-shop' })
   assert.deepEqual(problems.filter((problem) => problem.code !== null), [])
   // Every call of it on the sandbox the pick began on.
-  for (const run of b2c.runs.slice(before, before + 3)) assert.equal(run.options.sandboxId, `id:${SANDBOX_HOST}`)
+  for (const run of b2c.runs.slice(before)) assert.equal(run.options.sandboxId, `id:${SANDBOX_HOST}`)
   // Deploy everything again: the same.
   const again = b2c.runs.length
   await ownership.redeploy()
   await settle()
   const redeployed = b2c.runs.slice(again).map((run) => run.args.join(' '))
-  assert.deepEqual(redeployed.slice(0, 3), ['code list', 'code deploy --code-version ws-shop', 'code activate ws-shop --reload'], redeployed.join(' | '))
+  assert.deepEqual(redeployed, ['code list', 'code deploy --code-version ws-shop', 'code watch --code-version ws-shop'], redeployed.join(' | '))
   assert.equal(stateOf(ownership), 'watching')
+  // Nothing else was ever made active on the sandbox meanwhile.
+  assert.ok(!b2c.runs.some((run) => run.args[1] === 'activate'))
+  assert.ok(b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-shop' && version.active))
 })
 
 test('a deploy to a version the list shows inactive keeps --activate', async () => {
@@ -1414,14 +1416,14 @@ test('a deploy to a version the list shows inactive keeps --activate', async () 
   assert.equal(stateOf(ownership), 'watching')
 })
 
-test('the list unavailable: the deploy goes as before, and b2c’s refusal after the upload is taken as the version being active', async () => {
+test('review round 8: the list unavailable, b2c’s refusal after the upload is taken as the version being active, with no reload', async () => {
   const { b2c, ownership, problems } = await activeAndReleased()
   b2c.fail.set('code list', 'b2c_timeout')
   const before = b2c.runs.length
   await ownership.pick(SHOP.id)
   await settle()
   const commands = b2c.runs.slice(before).map((run) => run.args.join(' '))
-  assert.deepEqual(commands.slice(0, 3), ['code list', 'code deploy --code-version ws-shop --activate', 'code activate ws-shop --reload'], commands.join(' | '))
+  assert.deepEqual(commands, ['code list', 'code deploy --code-version ws-shop --activate', 'code watch --code-version ws-shop'], commands.join(' | '))
   assert.equal(stateOf(ownership), 'watching', 'deployed, not failed')
   assert.equal(ownership.snapshot().deployed, true)
   assert.deepEqual(problems.filter((problem) => problem.code !== null), [])
@@ -1436,15 +1438,6 @@ test('the list unavailable: the deploy goes as before, and b2c’s refusal after
   assert.deepEqual([stateOf(other.ownership), other.ownership.snapshot().reason], ['failed', 'b2c_failed'])
 })
 
-test('a reload that fails after an upload into the active version is said as the reload’s problem, and the deploy stands', async () => {
-  const { b2c, ownership, problems } = await activeAndReleased()
-  b2c.fail.set('code activate', 'b2c_failed')
-  await ownership.pick(SHOP.id)
-  await settle()
-  assert.equal(stateOf(ownership), 'watching')
-  assert.equal(ownership.snapshot().deployed, true)
-  assert.deepEqual(problems.at(-1), { action: 'reload', code: 'b2c_failed' })
-})
 
 test('b2c’s refusal to activate the active version is recognised by Salesforce’s sentence naming that version, not by b2c’s own words', () => {
   const refused = (detail: string | null, code = 'b2c_failed') => Object.assign(new Error(code), { code, detail })

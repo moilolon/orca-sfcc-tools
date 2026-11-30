@@ -767,6 +767,7 @@ export class Ownership {
     })
   }
 
+
   /**
    * Another sandbox was chosen (`b2c.onSandboxChanged`). When the sandbox role of the uploading
    * workspace no longer has the id its version was deployed to, its watcher and any deploy stop
@@ -1067,7 +1068,9 @@ export class Ownership {
     const signal = controller.signal
     const run = async (): Promise<void> => {
       // A version already active cannot be activated again (b2c's SCAPI backend refuses it after
-      // the upload): its cartridges go up without `--activate`, then it is reloaded, as Reload does.
+      // the upload): its cartridges go up without `--activate`, into the version that runs, as the
+      // watcher's own uploads do. Nothing is activated or reloaded by itself: b2c's reload passes
+      // through another version of the sandbox, which only a person's Reload may do.
       const active = await this.activeOn(codeVersion, sandbox, signal)
       if (signal.aborted) throw new SandboxError('aborted')
       const options: RunOptions = {
@@ -1080,15 +1083,14 @@ export class Ownership {
       }
       if (active) {
         await this.deps.b2c.run(['code', 'deploy', '--code-version', codeVersion], options)
-        return this.reloadDeployed(codeVersion, sandbox, signal)
+        return
       }
       try {
         await this.deps.b2c.run(['code', 'deploy', '--code-version', codeVersion, '--activate'], options)
       } catch (error) {
         // The list could not say, or the version became active meanwhile: the cartridges went up.
         if (!isActiveRefusal(error, codeVersion)) throw error
-        this.deps.log(`the code version ${codeVersion} was already active: reloaded instead`)
-        return this.reloadDeployed(codeVersion, sandbox, signal)
+        this.deps.log(`the code version ${codeVersion} was already active: deployed into it`)
       }
     }
     void run()
@@ -1127,22 +1129,6 @@ export class Ownership {
       return entry?.active === true
     } catch {
       return null
-    }
-  }
-
-  /**
-   * After the cartridges went up into the version already active: the instance takes them with a
-   * reload, as Reload does. The deploy is whole either way (the files are in the active version),
-   * so a reload that fails is said as Reload's problem, never as a failed deploy.
-   */
-  private async reloadDeployed(version: string, sandbox: string, signal: AbortSignal): Promise<void> {
-    try {
-      await this.deps.b2c.run(['code', 'activate', version, '--reload'], { role: 'sandbox', timeoutMs: RELOAD_TIMEOUT_MS, sandboxId: sandbox, signal })
-      this.deps.onProblem('reload', null)
-    } catch (error) {
-      if (signal.aborted) throw error
-      this.deps.log(`deployed to the active version ${version}; its reload failed: ${codeOf(error)}`)
-      this.deps.onProblem('reload', codeOf(error))
     }
   }
 
