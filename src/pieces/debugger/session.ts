@@ -132,6 +132,8 @@ export function createSession(deps: SessionDeps) {
   const mask = async (text: string) => cut(await deps.b2c.mask(text))
 
   let root: string | null = null
+  /** The id of the sandbox the session began on, carried by every adapter it starts. */
+  let expected: string | undefined
   let conn: Connection | null = null
   let stopping: Promise<void> | null = null
   /** Every adapter started and not yet closed, the cleanup session's included. */
@@ -192,8 +194,10 @@ export function createSession(deps: SessionDeps) {
       role: 'sandbox',
       cwd,
       // The dw.json of the folder debugged, named: a focus change since it was chosen cannot
-      // hand b2c another workspace's sandbox.
+      // hand b2c another workspace's sandbox; and the sandbox it began on, which the runner
+      // checks on that same read (`sandbox_changed` on any other).
       configRoot: cwd,
+      ...(expected ? { sandboxId: expected } : {}),
       // stdout is the protocol and nothing else; stderr is b2c's log, masked by the runner.
       onStdout: (chunk) => (client ? client.receive(chunk) : early.push(chunk)),
       onEvent: (event) => {
@@ -501,7 +505,7 @@ export function createSession(deps: SessionDeps) {
      * Starts a session in `cwd` (the workspace's folder) with `files` as its breakpoints. Answers
      * once it is attached or failed; never throws.
      */
-    async start(cwd: string, files: readonly BreakpointFile[]): Promise<SessionSnapshot> {
+    async start(cwd: string, files: readonly BreakpointFile[], sandboxId?: string): Promise<SessionSnapshot> {
       if (disposed) {
         deps.log('start refused: the worker is stopping')
         return state
@@ -515,6 +519,7 @@ export function createSession(deps: SessionDeps) {
         if (token !== attempt || disposed) throw new Cancelled()
       }
       root = cwd
+      expected = sandboxId
       halted.clear()
       framePaths = new Map()
       update(empty('connecting'))

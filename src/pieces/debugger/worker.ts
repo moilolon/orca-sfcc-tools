@@ -436,7 +436,7 @@ export function activateDebugger(ctx: PieceContext, options: DebuggerOptions = {
     sessionSandbox = await ctx.b2c.sandboxId({ configRoot: workspace.path })
     sessionWorkspace = workspace
     const files = await breakpoints.list(workspace.id)
-    void session.start(workspace.path, files)
+    void session.start(workspace.path, files, sessionSandbox ?? undefined)
     return 'started'
   }
 
