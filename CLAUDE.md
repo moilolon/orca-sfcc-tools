@@ -372,12 +372,13 @@ Changing it needs the owner's yes.
       either gets no storefront path (`pathSource` `none`): routes are every cartridge's, each
       labelled with its cartridge, a `*/` reaches every copy unlabelled, and nothing is warned
       per storefront; to get paths, it commits a site archive or points `metadataRef` at a ref
-      that holds one. There is no setting for the path. `metadataRef` defaults to `origin/data/metadata`
-      (`DEFAULT_METADATA_REF` of `checkout.ts`, the manifest's default too, a test keeps them
-      equal; the worker falls back to it when the setting is absent or not a string, and a value
-      set wins, the empty one included). The default is read only when it exists: while git
-      answers that it names no commit (or cannot resolve it before it was ever read) nothing is
-      read, no `gitError` is said and each check is one `rev-parse`; it is read once it appears.
+      that holds one. There is no setting for the path. `metadataRef` defaults to
+      `origin/data/metadata` (`DEFAULT_METADATA_REF` of `checkout.ts`, the manifest's default
+      too, a test keeps them equal; the worker falls back to it when the setting is absent or
+      not a string, and a value set wins, the empty one included). The default is read only
+      when it exists: while git answers that it names no commit (or cannot resolve it before it
+      was ever read) nothing is read, no `gitError` is said and each check is one `rev-parse`;
+      it is read once it appears.
       A failed check of git (busy, a timeout) keeps the default's last good paths and metadata, as
       for any ref, with no `gitError` said; the default gone for real (a `fetch --prune`) is
       dropped, quietly, where a typed ref that no longer exists keeps its last good data and says
