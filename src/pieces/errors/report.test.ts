@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { assertNoSecrets, fakeSpawner, INVENTED_DW, makeWorkspace, type SpawnCall } from '../../core/test-support'
 import { main, parseArguments, parseSince } from './cli'
 import { dataFiles } from './data-folder'
-import { cartError, jobError, LOGS_GET, paymentError } from './fixtures/logs'
+import { cartError, importError, jobError, LOGS_GET, nullError, paymentError, templateError } from './fixtures/logs'
 import { parseTimestamp } from './reader'
 import { FIRST_REPORT_MS, nextCursor, REPORT_OVERLAP_MS, type Report } from './report'
 import { signatureOf } from './signature'
@@ -120,10 +120,10 @@ test('the report in JSON: new errors per environment, one marked in seen.json le
     assert.equal(cart.count, 2, 'the cart error twice, most frequent first')
     assert.equal(cart.firstSeen, '2026-11-26T10:15:02.123Z')
     assert.equal(cart.lastSeen, '2026-11-26T11:40:19.877Z')
-    assert.match(cart.message, /^ISH-CORE-2368 Error executing script 'app_example\/cartridge\/controllers\/Cart\.js': TypeError: Cannot read property <q> of undefined/)
+    assert.match(cart.message, /^ISH-CORE-2368 Error executing script 'app_example\/cartridge\/controllers\/Cart\.js': TypeError: Cannot read property "price" of undefined/)
     assert.deepEqual(cart.frame, { file: 'app_example/cartridge/scripts/helpers/cartHelper.js', function: 'calculateLineTotal' })
     assert.equal(cart.logger, 'system.core')
-    assert.equal(cart.pipeline, null)
+    assert.equal(cart.pipeline, 'Cart-AddProduct', 'the controller, beside the frame')
     assert.deepEqual(Object.keys(cart).sort(), ['count', 'firstSeen', 'frame', 'lastSeen', 'logger', 'message', 'pipeline', 'signature'])
     assert.deepEqual([development.new, development.unmarked, development.marked], [[], [], 0], 'nothing new')
     assert.deepEqual(staging, { role: 'staging', read: false, error: 'credentials_missing' })
@@ -225,14 +225,45 @@ test('the report in text: per environment, its groups and rows, and why one was 
     assert.ok(lines.includes('Production: not read (role_not_configured)'))
     const cart = signatureOf(LOGS_GET.entries[0].message).signature
     assert.ok(lines.includes(`  - ${cart.slice(0, 8)}  2×  first 2026-11-26 10:15 UTC, last 2026-11-26 11:40 UTC`))
-    assert.ok(lines.includes('    system.core · app_example/cartridge/scripts/helpers/cartHelper.js calculateLineTotal'))
-    // A pipeline stands in for a frame only when there is none.
+    // The logger, the controller, and the top frame when there is one.
+    assert.ok(lines.includes('    system.core · Cart-AddProduct · app_example/cartridge/scripts/helpers/cartHelper.js calculateLineTotal'))
     assert.ok(lines.includes('    custom.PaymentService · COPlaceOrder-Submit'))
 
     let spanishOut = ''
     const spanish = await main(['--config-file', s.configFile, '--role', 'staging', '--lang', 'es'], { write: async (text) => void (spanishOut += text), env: {}, now: () => NOW, dataFolder: s.data, runner: MACHINE })
     assert.equal(spanish, 1)
     assert.ok(spanishOut.includes('Staging: sin leer (credentials_missing)'))
+  } finally {
+    s.done()
+  }
+})
+
+test('one error on many sessions is one row: what a logger writes of the request is not its message', async () => {
+  const s = setup()
+  try {
+    const at = (second: number) => `2026-11-26 11:00:0${second}.000 GMT`
+    const entries = [
+      templateError({ at: at(1) }),
+      templateError({ at: at(2), session: 'Lm4No_8pRs', request: 'Hy6Tg3FrD2SwBAAB_-1-01', number: '7788990011223344556' }),
+      templateError({ at: at(3), session: 'Tr5Ew_1qAz', request: 'Bn7Mk9JuH5GfBAAB_-2-02', hash: '9e8d7c6b5a4f3e2d1c0b' }),
+      nullError(at(4)),
+      nullError(at(5), { session: 'Zx1Cv_2bNm' }),
+      importError(at(6)),
+      importError(at(7), { thread: '9911', ids: ['0f9e8d7c6b', '5a4b3c2d1e'] })
+    ]
+    const { code, out } = await run(s, ['--json', '--role', 'sandbox'], { [SANDBOX]: () => ({ entries }) })
+    assert.equal(code, 0)
+    const role = json(out).roles[0]
+    if (!role.read) throw new Error('not read')
+    assert.deepEqual(
+      role.new.map((row) => [row.count, row.message, row.logger, row.pipeline, row.frame?.file ?? null]),
+      [
+        [3, 'Error in template script.', 'org.apache.jsp.isml2jsp.cartridges.app_example.default_.search.searchResults_jsp', 'Search-Show', null],
+        [2, '[MsgID-<hex>] Internal runtime exception: example.orm.LockingException: Locking failure.', 'system.core', 'Import Example - Daily / ImportExample-Merge(*_main_*)', 'StateWriter.java'],
+        [2, 'Cannot read property "price" from null', 'custom', 'Cart-Show', null]
+      ]
+    )
+    for (const never of ['aB3dE_9xQz', 'Lm4No_8pRs', 'Zx1Cv_2bNm', 'BAAB', 'STOREFRONT', 'Sites-', '1a2b3c4d5e', '5678', '4d7f1b2caaa0f3ea5a9c']) assert.ok(!out.includes(never), never)
   } finally {
     s.done()
   }

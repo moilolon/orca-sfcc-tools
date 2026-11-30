@@ -19,9 +19,9 @@
 //     and only for a role that was read.
 //
 // What is printed: per signature its short form, its count and first and last time in the
-// window, its normalised first line, its logger and its top frame's file and function (or its
-// pipeline when it has no frame), all masked by the runner. Never a raw entry, a line of the stack
-// beyond the top frame, the site, a host, or anything of dw.json; an environment that cannot be
+// window, its normalised text, its logger, its pipeline, controller or job, and its top frame's
+// file and function, all masked by the runner. Never a raw entry, a line of the stack beyond the
+// top frame, the site, a session, a host, or anything of dw.json; an environment that cannot be
 // read says only its code.
 //
 // Under plain Node: explicit `.ts` imports only.
@@ -59,7 +59,7 @@ export type ReportRow = {
   logger: string | null
   /** The top frame's file and function, masked; null without one. */
   frame: { file: string; function: string | null } | null
-  /** The pipeline or controller, only when the entry has no frame. */
+  /** The pipeline or controller, or the job and its step; null when the entry names none. */
   pipeline: string | null
 }
 
@@ -197,7 +197,7 @@ export async function buildReport(deps: ReportDeps): Promise<{ report: Report; c
         message: sample?.message ?? '',
         logger: sample?.logger ?? null,
         frame: top ? { file: top.file, function: top.function } : null,
-        pipeline: top ? null : (sample?.pipeline ?? null)
+        pipeline: sample?.pipeline ?? null
       }
       ;(reported.has(signature) ? unmarked : fresh).push(row)
     }
@@ -280,7 +280,7 @@ export function formatText(report: Report, locale: string): string {
     for (const row of group) {
       lines.push(`  - ${say('row', { signature: row.signature.slice(0, SHORT_SIGNATURE), count: row.count, first: shortTime(row.firstSeen), last: shortTime(row.lastSeen) })}`)
       lines.push(`    ${row.message}`)
-      const where = [row.logger, row.frame ? [row.frame.file, row.frame.function].filter(Boolean).join(' ') : row.pipeline].filter(Boolean)
+      const where = [row.logger, row.pipeline, row.frame ? [row.frame.file, row.frame.function].filter(Boolean).join(' ') : null].filter(Boolean)
       if (where.length > 0) lines.push(`    ${where.join(' · ')}`)
     }
     if (omitted > 0) lines.push(`  ${say('more', { count: omitted })}`)

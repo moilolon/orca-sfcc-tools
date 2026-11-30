@@ -81,6 +81,34 @@ export function paymentError(at: string, order: string, email: string, amount: s
 }
 
 /**
+ * A template's script error as a system logger writes it: the compiled template as its logger
+ * (its hash changes with each compilation), then the request's context (site, kind, session,
+ * request and a number), then the text. No trace.
+ */
+export function templateError(options: { at: string; site?: string; session?: string; request?: string; number?: string; hash?: string }): FixtureEntry {
+  const { at, site = 'Sites-Example-Site', session = 'aB3dE_9xQz', request = 'Zx8Kq2LmN4PrBAAB_-0-00', number = '4411223344556677889', hash = '4d7f1b2caaa0f3ea5a9c' } = options
+  const logger = `org.apache.jsp.isml2jsp.cartridges.app_005fexample.default_.search.searchResults_002d1_002d${hash}_jsp`
+  const message = `PipelineCallServlet|1186012345|${site}|Search-Show|PipelineCall|${session} ${logger} ${site} STOREFRONT ${session} ${request} ${number} - Error in template script.`
+  return entry(ERROR_FILE, at, 'ERROR', message)
+}
+
+/** A script engine's error a custom logger with no category wrote: `custom`, its empty brackets, the text. */
+export function nullError(at: string, { property = 'price', pipeline = 'Cart-Show', session = 'Qw7Er_5tYu' }: { property?: string; pipeline?: string; session?: string } = {}): FixtureEntry {
+  const message = `PipelineCallServlet|1186055555|Sites-Example-Site|${pipeline}|PipelineCall|${session} custom []  Cannot read property "${property}" from null`
+  return entry(CUSTOM_FILE, at, 'ERROR', message)
+}
+
+/** A job's error: its thread names the job, with spaces, and its step; the context names no storefront. */
+export function importError(at: string, { step = 'ImportExample-Merge(*_main_*)', thread = '5678', ids = ['1a2b3c4d5e', '6f7a8b9c0d'] }: { step?: string; thread?: string; ids?: [string, string] } = {}): FixtureEntry {
+  const message = [
+    `CustomJobThread|${thread}|Import Example - Daily|${step}|77 system.core Sites-Site JOB ${ids[0]} ${ids[1]} 2201 - [MsgID-9f3a6c21e4] Internal runtime exception: example.orm.LockingException: Locking failure.`,
+    '\tat example.orm.StateWriter.verify(StateWriter.java:310)',
+    '\tat example.orm.Transaction.commit(Transaction.java:88)'
+  ].join('\n')
+  return entry(ERROR_FILE, at, 'ERROR', message)
+}
+
+/**
  * A whole answer: two occurrences of the cart error that differ only in what varies, two of the
  * payment error, a job error, the cart's message from another script and the cart's script with
  * another error class. Out of order, as b2c gives them.

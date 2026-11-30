@@ -3,14 +3,29 @@
 //
 // The answer is `{ count, entries: [{ file, timestamp, level, message, raw }] }`. One entry is one
 // error with its whole stack trace inside `message`; `raw` is `[timestamp] LEVEL ` and the message
-// again, and is never kept. The first line of `message` holds pipe-separated fields (thread,
-// thread id, site, pipeline or controller, call type, session), then the logger and the text:
+// again, and is never kept. The first line of `message` is the thread, the logger, what the logger
+// writes of the request, and the text. The shapes an instance writes:
 //
-//   PipelineCallServlet|1234|Sites-Example-Site|Cart-Show|PipelineCall|sessionid custom.Cart ERROR text
+//   PipelineCallServlet|1234|Sites-Example-Site|Cart-Show|PipelineCall|sessionid custom.Cart [] text
+//   PipelineCallServlet|1234|Sites-Example-Site|Cart-Show|PipelineCall|sessionid custom [] text
+//   PipelineCallServlet|1234|Sites-Example-Site|Cart-Show|PipelineCall|sessionid system.core Sites-Example-Site STOREFRONT sessionid requestid 123 - text
+//   CustomJobThread|5678|Export Orders - Daily|ExportOrders-Send|9 system.core Sites-Site JOB 1a2b3c 4d5e6f 123 - text
+//   http-nio-8080-exec-7 com.example.Service - - - - 123 - text
 //
-// The lines after it are the rest of the entry: system and request information, and the stack
-// trace, one `at …` line per frame. `timestamp` is `YYYY-MM-DD HH:mm:ss.SSS GMT`, not ISO 8601,
-// and entries do not come in order: they are parsed and sorted here.
+//   - The thread: pipe-separated fields (thread, thread id, site, pipeline or controller, call
+//     type, session); a job's (thread, thread id, the job's name, which may hold spaces, its
+//     step, and at times a number); or a plain thread name.
+//   - The logger: a dotted name, or `custom` alone before its brackets. A compiled template's
+//     (`org.apache.jsp.…_jsp`) is read back into the template's own name (`templateLogger`).
+//   - A custom logger writes `[]` before its text; it is dropped.
+//   - A system logger writes the request's context before its text (`CONTEXT`): the site, the kind
+//     of request, the session, the request and a number, each `-` when there is none, then ` - `.
+//     It is dropped too: the session and the request differ on every request, so a text that kept
+//     them would make every occurrence an error of its own.
+//
+// The lines after the first are the rest of the entry: system and request information, and the
+// stack trace, one `at …` line per frame. `timestamp` is `YYYY-MM-DD HH:mm:ss.SSS GMT`, not ISO
+// 8601, and entries do not come in order: they are parsed and sorted here.
 
 /**
  * One entry of the log, without its `raw` text. `timestamp` is milliseconds since the epoch;
@@ -39,15 +54,15 @@ function utf8Bytes(text: string): number {
 export type Frame = { file: string; function: string | null; line: number | null; script: boolean }
 
 export type ParsedMessage = {
-  /** The pipe-separated fields of the first line, the session included. */
+  /** The pipe-separated fields of the thread, the session included; a plain thread name is one field. */
   fields: string[]
-  /** The field naming the site (`Sites-Example-Site`), or null. */
+  /** The site (`Sites-Example-Site`) the thread or the logger's context names, or null. */
   site: string | null
-  /** The pipeline or controller (`Cart-Show`), or null. */
+  /** The pipeline or controller (`Cart-Show`), or a job and its step (`Export Orders / Send`), or null. */
   pipeline: string | null
-  /** The logger (`custom.Cart`, `system.core`), or null when the line names none. */
+  /** The logger (`custom.Cart`, `custom`, `system.core`), or null when the line names none. */
   logger: string | null
-  /** The rest of the first line: the error's own text. */
+  /** The rest of the first line: the error's own text, without the logger's brackets or context. */
   text: string
   /** The lines after the first. */
   trace: string[]
@@ -95,11 +110,75 @@ export function parseLogEntries(json: unknown, { levels }: { levels?: readonly s
   return parsed.map((entry, index) => ({ entry, index })).sort((a, b) => a.entry.timestamp - b.entry.timestamp || a.index - b.index).map(({ entry }) => entry)
 }
 
-/** A logger: a dotted name (`custom.Cart`, `system.core`, `com.example.Engine`). */
-const LOGGER = /^[A-Za-z_$][\w$-]*(?:\.[\w$-]+)+$/
+/** A dotted name (`custom.Cart`, `system.core`, `com.example.Engine`). */
+const DOTTED = String.raw`[A-Za-z_$][\w$-]*(?:\.[\w$-]+)+`
+/** A logger: a dotted name. `custom` alone is one only before its brackets. */
+const LOGGER = new RegExp(`^${DOTTED}$`)
 
 /** Pipe-separated fields with no space in them, then the session, then the rest. */
 const FIELDS = /^((?:[^|\s]*\|)+)(\S*)(?:\s+([\s\S]*))?$/
+
+/**
+ * What a system logger writes between its name and its text: an optional code of the platform
+ * (`ISH-CORE-2368`, kept as the start of the text), the site (`Sites-Example-Site`, or
+ * `Sites-Site` for the organisation), the kind of request (`STOREFRONT`, `JOB`, `BUSINESSMGR`),
+ * the session, the request and a number, each `-` when there is none, then ` - `.
+ */
+const CONTEXT_SHAPE = String.raw`(?:([A-Z]+(?:-[A-Z]+)*-\d+)\s+)?(Sites-[\w-]*Site|-)\s+(?:[A-Z][A-Z_]*|-)\s+\S+\s+\S+\s+(?:-?\d+|-)\s+-(?=\s|$)`
+const CONTEXT = new RegExp(String.raw`^${CONTEXT_SHAPE}\s*`)
+
+/**
+ * Where the logger stands in a line, whatever its thread is made of (a job's name holds spaces):
+ * a dotted name right before a context, or `custom`, with or without a category, right before its
+ * brackets.
+ */
+const LOGGER_BEFORE_CONTEXT = new RegExp(String.raw`(?:^|\s)(${DOTTED})\s+${CONTEXT_SHAPE}`)
+const CUSTOM_LOGGER = /(?:^|\s)(custom(?:\.[\w$-]+)*)\s+\[[^\]\n]*\]/
+
+/** Whether a text starts with a logger: a dotted name, or `custom` before its brackets. */
+function startsWithLogger(text: string): boolean {
+  const [word = ''] = text.split(/\s+/)
+  return LOGGER.test(word) || /^custom\s+\[/.test(text)
+}
+
+/** The offset of the logger those two shapes find, the first of them; -1 when neither is there. */
+function loggerOffset(line: string): number {
+  const offsets = [LOGGER_BEFORE_CONTEXT, CUSTOM_LOGGER].flatMap((pattern) => {
+    const match = pattern.exec(line)
+    return match ? [match.index + match[0].indexOf(match[1])] : []
+  })
+  return offsets.length > 0 ? Math.min(...offsets) : -1
+}
+
+/** A site as a thread's field or a context writes it; `Sites-Site` is the organisation's. */
+const SITE = /^Sites-(?:.+-)?Site$/
+
+/**
+ * A compiled template's logger, read back. Java writes it as `org.apache.jsp.…_jsp`, each
+ * character a name cannot hold as `_` and four hexadecimal digits (`_005f` for `_`, `_002d` for
+ * `-`), with `-<n>-<hash>` before its `_jsp`. The hash goes, since it is the compiled copy's and
+ * not the template's, and the characters come back.
+ */
+function templateLogger(logger: string): string {
+  if (!logger.startsWith('org.apache.jsp.')) return logger
+  return logger.replace(/_002d\d+_002d[0-9a-f]{6,}(?=_jsp$)/, '').replace(/_([0-9a-f]{4})/g, (escape, hex: string) => {
+    const code = parseInt(hex, 16)
+    return code > 0x20 && code < 0x7f ? String.fromCharCode(code) : escape
+  })
+}
+
+/**
+ * The pipeline or controller: the field after the site. A job's thread names no site: it is
+ * `CustomJobThread` or `SystemJobThread`, its number, the job and its step, and those two stand
+ * in (`Export Orders - Daily / ExportOrders-Send`).
+ */
+function pipelineOf(fields: readonly string[]): string | null {
+  const siteIndex = fields.findIndex((field) => SITE.test(field))
+  if (siteIndex !== -1) return fields[siteIndex + 1] || null
+  if (!/JobThread$/.test(fields[0] ?? '') || !/^\d+$/.test(fields[1] ?? '')) return null
+  const [job = '', step = ''] = fields.slice(2).map((field) => field.trim())
+  return job ? (step ? `${job} / ${step}` : job) : null
+}
 
 /** A script frame: `at app_x/cartridge/scripts/a.js:12 (name)`, the line and the name optional. */
 const SCRIPT_FRAME = /^\s*at\s+(\S+?\.(?:js|ds|isml))(?:[:#](\d+))?(?::\d+)?(?:\s*\(([^()]*)\))?\s*$/
@@ -124,23 +203,37 @@ export function parseFrame(line: string): Frame | null {
 /** The message of an entry taken apart: its fields, its logger and text, and its trace. */
 export function parseMessage(message: string): ParsedMessage {
   const [first = '', ...trace] = message.replace(/\r\n?/g, '\n').split('\n')
+  const line = first.trim()
   let fields: string[] = []
-  let rest = first.trim()
-  const match = FIELDS.exec(first.trim())
-  if (match) {
+  let rest = line
+  // The thread: plain pipe fields when the logger follows them; else what stands before the
+  // logger, where one is found (a job's name holds spaces, a plain thread name no pipe).
+  const match = FIELDS.exec(line)
+  const offset = match && startsWithLogger((match[3] ?? '').trim()) ? -1 : loggerOffset(line)
+  if (offset !== -1) {
+    const thread = line.slice(0, offset).trim()
+    fields = thread ? thread.split('|') : []
+    rest = line.slice(offset)
+  } else if (match) {
     fields = [...match[1].split('|').slice(0, -1), match[2]]
     rest = match[3] ?? ''
   }
+  rest = rest.trim()
   let logger: string | null = null
   const [word = ''] = rest.split(/\s+/)
-  if (LOGGER.test(word)) {
-    logger = word
-    rest = rest.slice(rest.indexOf(word) + word.length)
+  const custom = word === 'custom' || word.startsWith('custom.')
+  if (startsWithLogger(rest)) {
+    logger = templateLogger(word)
+    rest = rest.slice(word.length).trim()
   }
+  // A custom logger's empty brackets, or a system logger's context: neither is the error's text.
+  if (logger !== null && custom) rest = rest.replace(/^\[\]\s*/, '')
+  const context = logger !== null && !custom ? CONTEXT.exec(rest) : null
+  if (context) rest = `${context[1] ? `${context[1]} ` : ''}${rest.slice(context[0].length)}`
   const text = rest.trim().replace(LEVELS, '').replace(/^[-:]\s+/, '').trim()
-  const site = fields.find((field) => /^Sites-.+-Site$/.test(field)) ?? null
-  const siteIndex = site === null ? -1 : fields.indexOf(site)
-  const pipeline = siteIndex !== -1 && fields[siteIndex + 1] ? fields[siteIndex + 1] : null
+  const named = context && context[2] !== '-' ? context[2] : null
+  const site = fields.find((field) => SITE.test(field)) ?? named
+  const pipeline = pipelineOf(fields)
   const frames = trace.map(parseFrame).filter((frame): frame is Frame => frame !== null)
   return { fields, site, pipeline, logger, text, trace, frames }
 }
