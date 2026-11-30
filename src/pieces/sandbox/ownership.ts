@@ -236,6 +236,8 @@ export class Ownership {
    * sandboxes: Salesforce may still be deleting them. Never deployed over (`movingTo`).
    */
   private unsettled: Record<string, string[]> = {}
+  /** The `code delete` runs this worker issued that have not returned, per sandbox id. */
+  private readonly deletesInFlight = new Map<string, Set<string>>()
   /** The writes of `unsettled` to storage, in order. */
   private unsettledWrites: Promise<void> = Promise.resolve()
   /**
@@ -591,12 +593,14 @@ export class Ownership {
     // every b2c call); gone or renamed `.deleted_…`, it is settled; still there, a new name, as for
     // a name taken there. No wait for the delete itself. Each look is followed by another, since a
     // pass may have marked the copy again meanwhile.
+    // A copy our own delete is still running on takes a new name whatever the list says: gone from
+    // it, the delete may still land on what is deployed under that name.
     let deploying = name
-    for (let looks = 0; this.isUnsettled(deploying, sandbox); looks++) {
+    for (let looks = 0; this.isUnsettled(deploying, sandbox) || this.isDeleting(deploying, sandbox); looks++) {
       const { json } = await live(this.deps.b2c.run(['code', 'list'], { role: 'sandbox', timeoutMs: LIST_TIMEOUT_MS, sandboxId: sandbox }), CODE_LIST_LIMIT)
       const existing = listedVersions(json).flatMap((item) => (typeof item.id === 'string' ? [item.id] : []))
       const there = existing.some((id) => id.toLowerCase() === deploying.toLowerCase())
-      if (looks === 0 && !there) await this.settleCopy(live, deploying, sandbox)
+      if (looks === 0 && !there && !this.isDeleting(deploying, sandbox)) await this.settleCopy(live, deploying, sandbox)
       else deploying = await this.renameOn(live, workspace, sandbox, existing)
     }
     // From the last look on, with no wait in between: the copy is off the queue before anything
@@ -613,6 +617,29 @@ export class Ownership {
   /** Whether the copy of `version` on `sandbox` had a delete started that did not end cleanly. */
   private isUnsettled(version: string, sandbox: string): boolean {
     return this.unsettled[version]?.includes(sandbox) ?? false
+  }
+
+  /**
+   * Whether a `code delete` of `version` this worker issued on `sandbox` has not returned yet (a
+   * name in any letter case, as Salesforce compares them). Kept in memory only: after a restart
+   * no delete of this worker is running, and the stored mark covers the one cut short.
+   */
+  private isDeleting(version: string, sandbox: string): boolean {
+    return this.deletesInFlight.get(sandbox)?.has(version.toLowerCase()) ?? false
+  }
+
+  /** Records a delete issued on `sandbox` until the b2c call itself returns, however it ends. */
+  private whileDeleting<T>(version: string, sandbox: string, call: Promise<T>): Promise<T> {
+    const key = version.toLowerCase()
+    const running = this.deletesInFlight.get(sandbox) ?? new Set<string>()
+    running.add(key)
+    this.deletesInFlight.set(sandbox, running)
+    const done = () => {
+      running.delete(key)
+      if (running.size === 0 && this.deletesInFlight.get(sandbox) === running) this.deletesInFlight.delete(sandbox)
+    }
+    call.then(done, done)
+    return call
   }
 
   /** Marks the copy unsettled, in memory at once; answers the write of it to storage. */
@@ -913,7 +940,9 @@ export class Ownership {
         return 'skipped'
       }
       try {
-        await this.bounded(this.deps.b2c.run(['code', 'delete', version, '--force'], { role: 'sandbox', timeoutMs: DELETE_TIMEOUT_MS, sandboxId: sandbox, ...choiceOf(root) }), {
+        // Recorded as issued at once, and until b2c returns (not until the bound below gives up on it).
+        const deleting = this.whileDeleting(version, sandbox, this.deps.b2c.run(['code', 'delete', version, '--force'], { role: 'sandbox', timeoutMs: DELETE_TIMEOUT_MS, sandboxId: sandbox, ...choiceOf(root) }))
+        await this.bounded(deleting, {
           ms: DELETE_TIMEOUT_MS,
           code: 'b2c_timeout'
         })

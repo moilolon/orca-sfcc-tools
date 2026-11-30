@@ -1313,3 +1313,37 @@ test('review round 6: a stuck version a person forgets takes its unsettled mark 
   await ownership.dropStuck('ws-old')
   assert.deepEqual(storage.data.get('sandbox.unsettledCopies'), {})
 })
+
+test('review round 7: a deploy never takes a name over our own delete of it still in flight, even once a list shows it gone', async () => {
+  const { b2c, ownership } = setup()
+  // Shop on the first sandbox, then the other: its copy on the first is queued there.
+  await ownership.pick(SHOP.id)
+  await settle()
+  b2c.changeSandbox(OTHER_SANDBOX)
+  await ownership.sandboxChanged()
+  await ownership.redeploy()
+  await settle()
+  b2c.onSandbox.set(SANDBOX_HOST, [
+    { id: 'ws-shop', active: false },
+    { id: 'ws-someone', active: true }
+  ])
+  // The first sandbox again: the pass issues the delete, which has not returned.
+  b2c.hold.add('code delete')
+  b2c.changeSandbox(SANDBOX_HOST)
+  await ownership.sandboxChanged()
+  await settle()
+  assert.equal(b2c.held.filter((held) => held.args[1] === 'delete').length, 1, 'our delete is in flight')
+  // A fresh list no longer shows the copy, while our delete has not returned.
+  b2c.onSandbox.set(SANDBOX_HOST, [{ id: 'ws-someone', active: true }])
+  await ownership.redeploy()
+  await settle()
+  const onFirst = b2c.runs.filter((run) => run.host === SANDBOX_HOST).map((run) => run.args.join(' '))
+  assert.equal(onFirst.filter((run) => run === 'code deploy --code-version ws-shop --activate').length, 1, `only the first deploy of the name: ${onFirst.join(' | ')}`)
+  assert.ok(onFirst.includes('code deploy --code-version ws-shop-2 --activate'), 'a new name instead, at once')
+  assert.equal(stateOf(ownership), 'watching')
+  // The delete returns: the old copy settles and leaves the first sandbox's queue.
+  b2c.hold.clear()
+  b2c.release(b2c.held.findIndex((held) => held.args[1] === 'delete'))
+  await settle()
+  assert.ok(b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-shop-2' && version.active))
+})
