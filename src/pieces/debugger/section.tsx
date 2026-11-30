@@ -252,10 +252,10 @@ function closeScript(): void {
 }
 
 async function selectThread(thread: Thread): Promise<void> {
-  const frames = await act(() => plugin.request('debugger.stack', { threadId: thread.id }))
-  if (!frames) return
+  const stackFrames = await act(() => plugin.request('debugger.stack', { threadId: thread.id }))
+  if (!stackFrames) return
   resetVariables()
-  const top = frames[0]
+  const top = stackFrames[0]
   set(frameId, top ? top.id : null)
   if (top) void loadScopes(top.id)
 }

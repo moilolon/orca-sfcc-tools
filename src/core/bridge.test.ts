@@ -63,14 +63,15 @@ function commentLine(line: string): boolean {
 const GLOBAL_WORDS = /(?<![\w$.])(globalThis|window|self|frames|parent|top|opener|eval|Function|Reflect)(?![\w$])|defaultView/g
 
 /**
- * The names of GLOBAL_WORDS a module declares itself (`const top`, `function parent`, a typed or
- * arrow parameter `(top: Step)`, `top =>`, `catch (self)`): its own locals, which the code reads in
- * place of the window's. The rules read text, not scopes, so such a module may read the window's
- * by that name too; it would have to declare a local of the name on purpose.
+ * The names a module may declare a local of (`const top`, `function parent`, a typed or arrow
+ * parameter `(top: Step)`, `top =>`, `catch (top)`), which the code then reads in place of the
+ * window's: only `parent`, `top` and `opener`, ordinary names of other windows, which a sandboxed
+ * frame cannot read into. `globalThis`, `window`, `self` and `frames` are the frame's own window:
+ * never a local, so a local of one cannot make the window's pass elsewhere in the module.
  */
 function localNames(code: string): Set<string> {
   const names = new Set<string>()
-  const words = 'globalThis|window|self|frames|parent|top|opener'
+  const words = 'parent|top|opener'
   const declarations = [
     new RegExp(`\\b(?:const|let|var|function|class)\\s+(${words})(?![\\w$])`, 'g'),
     new RegExp(`[(,]\\s*(${words})\\s*\\??\\s*:(?!:)`, 'g'),
@@ -197,7 +198,9 @@ function codeOnly(source: string): string {
       }
       if (c === '/') {
         const arrow = last === '>' && source[lastAt - 1] === '='
-        if (REGEX_AFTER.has(last) || REGEX_AFTER_WORD.has(word) || arrow) {
+        // After `++` or `--` a `/` divides (a postfix update ends a value; `++/x/` is no code).
+        const update = (last === '+' || last === '-') && source[lastAt - 1] === last
+        if ((REGEX_AFTER.has(last) && !update) || REGEX_AFTER_WORD.has(word) || arrow) {
           const end = regexEnd(k)
           if (end !== -1) {
             blank(k + 1, end)
@@ -416,6 +419,11 @@ test('review round 7: each of the reviewer’s ten ways round the bridge, writte
     ['top[computed]', { [frame]: `const k = ['or', 'ca'].join('')\nexport const probe = () => (top as never)[k]` }],
     ['opener[computed]', { [frame]: `const k = ['or', 'ca'].join('')\nexport const probe = () => (opener as never)[k]` }],
     ['frames aliased', { [frame]: `const w = frames\nexport const probe = () => w` }],
+    // Review round 8 (C): a local of the window's own name, and a division after `++` or `--`.
+    ['a parameter named window, then window[k]', { [frame]: `export function g(window: Record<string, unknown>) { return window }\nconst k = ['or', 'ca'].join('')\nexport const probe = () => (window as never as Record<string, { plugin: { request: (n: string) => void } }>)[k].plugin.request('probe.a')` }],
+    ['a local named frames, then frames[k]', { [frame]: `export function g() { const frames = 1; return frames }\nconst k = ['or', 'ca'].join('')\nexport const probe = () => (frames as never as Record<string, unknown>)[k]` }],
+    ['a division after ++ read as a regular expression', { [frame]: `let a = 1\nconst k = ['or', 'ca'].join('')\nexport const probe = () => a++ / (frames as never as Record<string, { plugin: { request: (n: string) => number } }>)[k].plugin.request('a') / 1` }],
+    ['a division after -- read as a regular expression', { [frame]: `let a = 1\nexport const probe = () => a-- / orca.plugin.request('a') / 1` }],
     // R3: code inside a template's substitution, or after a closed comment, is still code.
     ['orca in a template’s substitution', { [frame]: 'export const probe = () => `a ${orca.plugin.request(\'probe.a\')} b`' }],
     ['orca after a comment that ends', { [frame]: `export const probe = () => /* note */ orca.plugin.request('probe.a')` }],
