@@ -38,6 +38,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          ACTION: ${{ github.event.action }}
         run: node .github/scripts/release.mjs pr
 
   # Its own job: the environment (and with it a deployment) is entered only when there is a bump

@@ -198,13 +198,34 @@ async function syncLabels(pr, group, wanted) {
   if (wanted && !have.includes(wanted)) await api('POST', `/issues/${pr.number}/labels`, { body: { labels: [wanted] } });
 }
 
+// The events the labeler workflow runs on too. It writes back the whole set of labels it read
+// when it started, so a label put meanwhile is lost: on those events ours are put again until
+// the labeler is surely done.
+const WITH_LABELER = ['opened', 'reopened', 'synchronize'];
+const SETTLE_ROUNDS = 4;
+const SETTLE_WAIT_MS = 8000;
+
+async function keepLabels(number, wanted) {
+  for (let round = 0; round < SETTLE_ROUNDS; round++) {
+    await new Promise((resolve) => setTimeout(resolve, SETTLE_WAIT_MS));
+    const have = (await api('GET', `/issues/${number}/labels?per_page=100`)).map((l) => l.name);
+    const lost = wanted.filter((l) => !have.includes(l));
+    if (lost.length) {
+      console.log(`Put again: ${lost.join(', ')}.`);
+      await api('POST', `/issues/${number}/labels`, { body: { labels: lost } });
+    }
+  }
+}
+
 async function commandPr() {
   const pr = await api('GET', `/pulls/${process.env.PR}`);
-  await syncLabels(pr, LEVELS, levelOf(pr.title));
-  await syncLabels(pr, SIZES.map(([label]) => label), sizeOf(pr.additions + pr.deletions));
+  const wanted = [levelOf(pr.title), sizeOf(pr.additions + pr.deletions)];
+  await syncLabels(pr, LEVELS, wanted[0]);
+  await syncLabels(pr, SIZES.map(([label]) => label), wanted[1]);
   const { target, files } = await pendingBump(pr, await tagNames());
   if (target === null) console.log(`No ${VERSION_FILE} on both branches: nothing to bump.`);
   output({ bump: Object.keys(files).length > 0, version: target ?? '' });
+  if (WITH_LABELER.includes(process.env.ACTION)) await keepLabels(pr.number, wanted.filter(Boolean));
 }
 
 // One commit on the branch with every file that needs the version, written through the API so
