@@ -1,9 +1,7 @@
-// What one read of a log becomes, shared by the worker and the command line of bin/errors.ts, so
-// both ask b2c the same thing and keep the same signatures and samples: the arguments of a read,
-// the occurrences of each signature, and each signature's sample, masked and normalised.
+// What one read of a log becomes: the arguments of a read, the occurrences of each signature, and
+// each signature's sample, masked and normalised.
 //
-// Pure over the `mask` it is given (the runner's own), with no Orca import: the command line
-// loads it under plain Node, so it imports explicit `.ts` files only.
+// Pure over the `mask` it is given (the runner's own), with no Orca import.
 import { ERROR_LEVELS, parseMessage, type LogEntry, type ParsedMessage } from './reader.ts'
 import type { Sample } from './seen.ts'
 import { identityOf, normalize, signatureOfIdentity } from './signature.ts'

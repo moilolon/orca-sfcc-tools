@@ -44,13 +44,12 @@ time.
 | `src/panel/` | The **SFCC** panel: the setup view and the section of each piece |
 | `src/pieces/isml/` | ISML syntax colouring (TextMate grammar and language configuration) |
 | `src/pieces/sandbox/` | Sandbox status, start and stop, the code version each workspace uploads to and the upload itself, the status bar and the commands |
-| `src/pieces/errors/` | Reading the log, error signatures, the seen list, the per-environment report and its command line |
+| `src/pieces/errors/` | Reading the log, error signatures and the seen list |
 | `src/pieces/debugger/` | The debug adapter client, breakpoints, the session and the threads, stack and variables view |
 | `src/pieces/engine/` | The analysis of the workspace's cartridges: the ISML and script parsers, the `dw.*` index, completion, hover, navigation and the problems list |
 | `src/pieces/editor/` | The plugin's own editor: text surface, highlighting, language features, and breakpoints and the stopped line in the margin |
 | `data/dw-api.json` | The committed `dw.*` index (names, types and links, no documentation text) |
 | `scripts/` | `build-manifest.ts` and `generate-dw-index.ts` (`npm run dw-index`), with the page parser they use |
-| `bin/errors.ts` | The entry point of the [morning error report](#-morning-error-report) |
 | `docs/` | The build plan and the bot's prompt |
 | `.github/` | The checks workflow, the weekly Script API version check, the labeler and Dependabot |
 
@@ -100,7 +99,7 @@ are only read from `dw.json`, as described above.
 | `metadataRef` | empty | A git ref whose site archives and metadata the analysis reads when the checkout has none |
 | Orca | `>=1.4.248` | The host the plugin runs in |
 | `b2c` | n/a | Salesforce's CLI, installed and on `PATH` (or set in `b2cPath`) |
-| Node | `>=22.18` | For development and for `bin/errors.ts` |
+| Node | `>=22.18` | For development |
 
 ---
 
@@ -116,22 +115,13 @@ npm test
 
 ---
 
-## ☀️ Morning error report
+## ☀️ Weekly error report
 
-The errors piece also runs outside Orca, for a bot that reports each morning. It reads each
-environment's log through `b2c` and prints what is new since its last report and what is still
-not marked as seen in the panel: signatures, counts and normalised messages with values masked,
-never a raw entry, a host or a credential.
-
-```bash
-node bin/errors.ts --config-file <dw.json> --role sandbox --role production --json
-```
-
-It needs Node 22.18 or later and no build. It reads the panel's seen list and never writes it;
-it keeps its own cursor beside it, in the plugin's data folder. It exits 1 when an environment
-could not be read, and says which. The bot `sfcc-tools` runs it each weekday morning with the prompt in
-[`docs/bot-prompt.md`](docs/bot-prompt.md) and leaves one section per environment in its own
-chat, a line for each error.
+A bot can leave a weekly error report in its own chat. The plugin does not make it: the bot
+`sfcc-tools` reads an MCP server that keeps a ledger of the shared environments' errors and
+reads each sandbox's log files, and writes one section per environment from the prompt in
+[`docs/bot-prompt.md`](docs/bot-prompt.md). That server is no part of this repository: the
+prompt names the tools it expects, for whoever brings their own.
 
 ---
 

@@ -57,11 +57,11 @@ test('the data folder is the system’s own folder for application data, from th
   assert.equal(dataFolder({ ...outside, platform: 'win32', home: 'C:\\Users\\someone', env: {} }), 'C:\\Users\\someone\\AppData\\Roaming\\orca-sfcc-tools')
   assert.equal(dataFolder({ ...outside, platform: 'darwin', home: '/Users/someone', env: {} }), '/Users/someone/Library/Application Support/orca-sfcc-tools')
   assert.equal(dataFolder({ ...outside, platform: 'linux', home: '/home/someone', env: {} }), '/home/someone/.local/share/orca-sfcc-tools')
-  // The worker has no APPDATA: the command line, which has, must find the same folder.
+  // The worker has no APPDATA: a process that has one must find the same folder.
   assert.equal(dataFolder({ ...outside, platform: 'win32', home: 'C:\\Users\\someone', env: { APPDATA: 'D:\\Elsewhere' } }), 'C:\\Users\\someone\\AppData\\Roaming\\orca-sfcc-tools')
   assert.equal(dataFolder({ ...outside, platform: 'linux', home: '/home/someone', env: { [DATA_FOLDER_ENV]: '/tmp/data' } }), '/tmp/data')
   assert.equal(dataFolder({ ...outside, platform: 'linux', home: '/home/someone', env: { [DATA_FOLDER_ENV]: 'relative' } }), '/home/someone/.local/share/orca-sfcc-tools', 'only an absolute override')
-  assert.deepEqual(dataFiles('/data'), { seen: join('/data', 'seen.json'), report: join('/data', 'report.json') })
+  assert.deepEqual(dataFiles('/data'), { seen: join('/data', 'seen.json') })
 })
 
 test('a file that does not exist reads as null; the folder is made on the first write', async () => {
@@ -114,7 +114,7 @@ test('two writers at once lose nothing: in one process', async () => {
 
 test('two writers at once lose nothing: two processes, with a reader that never sees half a file', async () => {
   const [major, minor] = process.versions.node.split('.').map(Number)
-  // Type stripping without a flag: Node 22.18 or later, as the command line needs.
+  // Type stripping without a flag: Node 22.18 or later.
   if (major < 22 || (major === 22 && minor < 18)) return
   const root = folder()
   try {
@@ -141,7 +141,7 @@ test('two writers at once lose nothing: two processes, with a reader that never 
         // Throws on a torn or half-written file.
         await readDataFile(path)
         reads++
-        // A reader as the command line is one: it reads, then does something else.
+        // A reader that only reads: it reads, then does something else.
         await new Promise((resolve) => setTimeout(resolve, 2))
       }
     })()
@@ -269,12 +269,6 @@ test('the seen list never overwrites a seen.json it cannot read', async () => {
   }
 })
 
-test('data-folder.ts loads under plain Node: it imports only Node and explicit .ts files', () => {
-  const source = readFileSync(fileURLToPath(new URL('./data-folder.ts', import.meta.url)), 'utf8')
-  const imports = [...source.matchAll(/from\s*['"]([^'"]+)['"]/g)].map((match) => match[1])
-  for (const spec of imports) assert.ok(spec.startsWith('node:') || spec.endsWith('.ts'), spec)
-})
-
 test('under the test runner the real data folder is refused unless the override is set', () => {
   // This file runs under the test runner, and its process has the override test-support sets.
   assert.equal(underTestRunner(), true)
@@ -286,7 +280,7 @@ test('under the test runner the real data folder is refused unless the override 
       (error: unknown) => error instanceof DataFileError && error.code === 'data_folder_in_test' && error.message === 'data_folder_in_test'
     )
   }
-  assert.equal(underTestRunner({}), false, 'Orca\'s worker and the command line are not under one')
+  assert.equal(underTestRunner({}), false, 'Orca\'s worker is not under one')
   assert.equal(underTestRunner({ NODE_TEST_CONTEXT: 'child-v8' }), true)
   assert.equal(underTestRunner({ VITEST: 'true' }), true)
 })
@@ -381,10 +375,10 @@ test('a temporary file a writer killed before its rename left behind is swept on
     writeFileSync(fresh, '{')
     const old = (Date.now() - STALE_LOCK_MS - 5_000) / 1000
     utimesSync(left, old, old)
-    writeFileSync(join(root, 'report.json.4242.abcdef.tmp'), 'not mine')
-    utimesSync(join(root, 'report.json.4242.abcdef.tmp'), old, old)
+    writeFileSync(join(root, 'other.json.4242.abcdef.tmp'), 'not mine')
+    utimesSync(join(root, 'other.json.4242.abcdef.tmp'), old, old)
     await updateDataFile<number>(path, () => ({ version: 1, roles: { sandbox: 1 } }))
-    assert.deepEqual(readdirSync(root).sort(), ['report.json.4242.abcdef.tmp', 'seen.json', 'seen.json.4243.abcdef.tmp'], 'only its own old ones; one that may still be written stays')
+    assert.deepEqual(readdirSync(root).sort(), ['other.json.4242.abcdef.tmp', 'seen.json', 'seen.json.4243.abcdef.tmp'], 'only its own old ones; one that may still be written stays')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -401,10 +395,10 @@ test('a moved lock and a breaker a killed taker left behind are swept once old',
     }
     // A fresh one may belong to a takeover going on now, and another file's are not this one's.
     writeFileSync(join(root, 'seen.json.lock.4243.abcdef.stale'), 'x')
-    writeFileSync(join(root, 'report.json.lock.break'), 'x')
-    utimesSync(join(root, 'report.json.lock.break'), old, old)
+    writeFileSync(join(root, 'other.json.lock.break'), 'x')
+    utimesSync(join(root, 'other.json.lock.break'), old, old)
     await updateDataFile<number>(path, () => ({ version: 1, roles: { sandbox: 1 } }))
-    assert.deepEqual(readdirSync(root).sort(), ['report.json.lock.break', 'seen.json', 'seen.json.lock.4243.abcdef.stale'])
+    assert.deepEqual(readdirSync(root).sort(), ['other.json.lock.break', 'seen.json', 'seen.json.lock.4243.abcdef.stale'])
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

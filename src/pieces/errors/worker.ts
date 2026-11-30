@@ -12,7 +12,7 @@
 // entry already read (`cursor.<role>`), at most `MAX_ENTRIES`; an entry counts once, by the
 // newest time read from its own file. What is kept: per signature its counters and one bounded
 // sample, masked, never a raw entry, in `seen.json` of the plugin's data folder (data-folder.ts),
-// which every copy of the plugin and the command line of bin/errors.ts share; the cursors and the
+// which every copy of the plugin shares; the cursors and the
 // state of each read stay in the plugin's own storage. On its first start the piece copies the
 // seen lists an older version kept in storage into `seen.json`, once, when that file does not
 // exist yet, and leaves storage as it is.
