@@ -34,25 +34,41 @@ Changing it needs the owner's yes.
       Orca's settings are never read, nor anything carried over from them (spike S10: a value
       stored there cannot be removed); `settings:own` stays in the access list. Each value but the
       b2c path is kept per project in core's storage, `settings` (scope to values): under
-      `project:<id>`, the id Orca gives the project of the workspace the plugin works on
-      (`activeWorkspace()`, its id from `workspace.list`, one for all its worktrees); for a workspace
+      `project:<id>`, the id Orca gives the project (one for all its worktrees); for a workspace
       with no project, under `folder:<folder>`, the folder `b2c.configFolder()` names for it, compared
       as the sandbox choice compares it; else nowhere (no workspace, a remote one, or one with
       neither a project nor a `dw.json`), when the defaults are read and nothing of a project can
-      be set (`settings_no_project`). A project with nothing kept, or removed from Orca and added
+      be set (`settings_no_project`). **A value is read for a target** (`ScopeTarget`): the project
+      of the folder a call names (`configRoot`), of a workspace by its id (`workspaceId`), else of
+      the workspace the plugin works on. An operation that names its folder in each call (a log
+      read, a deletion) so reads one project's values throughout, whatever the focus does: the
+      runner reads the suffixes of the folder whose `dw.json` it reads, the errors piece a read's
+      log files from its folder's project, the sandbox piece a new version's prefix from the
+      picked workspace's project, the engine each index's ref from its own workspace's project.
+      Where a target's values are kept is told by `CoreWorkspaces.locate` from one list
+      (`createSettingsScope`): for the workspace worked on, the very list `active()` decided it
+      by; a row naming its project is enough; no project is told only by a whole list that shows
+      the workspace (a folder named is matched to its workspaces, or to those whose file is in it,
+      a main checkout). A list that fails, is cut short or does not show it tells nothing: the last
+      scope told for that target (per workspace, per folder, and for the workspace worked on, in
+      memory) is read, no change is told, and a write is refused (`settings_unavailable`); a
+      target never told is refused too (`settings_unavailable`), never read as the defaults: the
+      runner then starts nothing, an errors read reads nothing, and the sandbox names no version. A project with nothing kept, or removed from Orca and added
       again (a new id), reads the defaults, today's: `-dev`, `-stg`, `-prd`, the ref read and
       `origin/data/metadata`, off, `error` and `customerror`, `ws-`. The b2c path is the machine's,
       `b2cPath` in core's storage: empty is `b2c`, looked for on PATH. `checkSetting` decides
       whether a value is one its setting takes, and the code of a refusal: `suffix_invalid` (up to
       16 letters, digits, `.`, `-` or `_`; empty turns the environment off as before),
-      `ref_invalid` (the rule of the engine's `git.ts`, a test of the engine keeps them equal; the
-      empty one too, the switch being what turns the ref off), `prefix_invalid` (1 to 16 letters,
+      `ref_invalid` (`validRef` of `src/core/git-ref.ts`, the one rule, which the engine's
+      `git.ts` takes too, never a copy; the empty one too, the switch being what turns the ref off), `prefix_invalid` (1 to 16 letters,
       digits, `-` or `_`, what the sandbox piece's `prefixOf` keeps whole), `interval_invalid`,
       `log_files_invalid` (none, or one not offered), `b2c_path_invalid` (a control character, or
-      past 1,024 characters), `setting_invalid`, `setting_unknown`. A change, set in the setup view
-      or another project's values taken on a focus change or a pick or release
+      past 1,024 characters), `setting_invalid`, `setting_unknown`. A write carries the token of the
+      scope the view showed (`core.status`, a salted hash of the scope, never the scope) and is
+      refused for any other (`settings_scope_changed`). A change of the project worked on's values,
+      set in the setup view or another project's taken on a focus change or a pick or release
       (`workspaces.onUploadingChanged`), is told once per key whose value is now another
-      (`onDidChange`), from the newest state read), `sandbox-choice.ts` (the
+      (`onDidChange`), from the newest state told for sure; a read of another target tells nothing), `sandbox-choice.ts` (the
       sandbox chosen per configuration file, `sandboxChoices` in core's storage, keyed by the
       folder `b2c.configFolder()` names so worktrees that share a file share it; and
       `sandboxSalt`, 32 random bytes made once per machine; read only by `b2c.ts`), `store.ts`
@@ -90,9 +106,12 @@ Changing it needs the owner's yes.
       now), after which the view reads the setup again; the worker posts `core.changed`
       (`workspace`) when a focus change moves the workspace the plugin works on, so the names shown
       are always that file's; `core.status` gives `settings` too, the values of the project worked
-      on, whether they are kept (`kept`) and the b2c path set for the machine with the home folder
-      as `~`, and `core.setSetting { key, value }` sets one (a leading `~` of a b2c path is the home
-      folder), refused through the bridge with `checkSetting`'s code and nothing kept), importing
+      on, whether they are kept (`kept`), the token of their scope (`token`, null when nothing can be
+      set), `unknown` when the project cannot be told, and the b2c path set for the machine with the
+      home folder as `~`; `core.setSetting { key, value, token }` sets one (a project's value with
+      that token, the b2c path with none; a leading `~` of a b2c path is the home folder), refused
+      through the bridge with `checkSetting`'s code, `settings_unavailable` or
+      `settings_scope_changed`, and nothing kept; the view then reads the setup again), importing
       each piece's `protocol.ts`. Request names start with the
       piece id. **A refusal crosses as a value:** Orca passes a code thrown through
       `orca.panels.handle` to the caller only when it is one of the host's error codes
@@ -147,10 +166,15 @@ Changing it needs the owner's yes.
       a persisted atom (`SUFFIXES_OPEN_KEY`); the code version prefix as a text field; the errors'
       interval as a `Select` and their log files as `Checkbox`es; the metadata ref as a `Switch`
       and a text field that keeps the ref while it is off; under b2c, while it is not found or a
-      path is set, a text field for its path. A text field (`TextField` of `ui.tsx`) keeps a draft
-      while typing and sends it only on Enter or its *Save* button; a value refused leaves the
-      control on the value kept and says why under it; with nowhere to keep them, one line says so
-      and the project's controls are disabled), knowing no piece by name; `src/panel/ui.tsx` holds the blocks
+      path is set, a text field for its path: empty with no example path until one is saved, then
+      the path saved (the home folder as `~`), still editable, and emptied and saved, `b2c` on
+      PATH again; the one place the panel shows a path, the one the person typed. A text field
+      (`TextField` of `ui.tsx`) keeps a draft while typing and sends it only on Enter or its
+      *Save* button, with the token of the scope shown; drafts and refusals belong to that token
+      and go when another comes; a value refused leaves the control on the value kept and says why
+      under it (`settings_scope_changed`: the setup is read again); with nowhere to keep them, or
+      a project that cannot be told, one line says so and the project's controls are disabled;
+      every label is held to `LABEL_MAX_CHARS`, a test of both languages), knowing no piece by name; `src/panel/ui.tsx` holds the blocks
       every view is built from (see *Panel look*); `src/panel/navigation.ts` keeps the view
       open and gives a view `openSetup()`, for a notice whose fix is in the setup view;
       `src/panel/checks.ts` merges core's check
@@ -202,8 +226,9 @@ Changing it needs the owner's yes.
       was checked on are kept (`checkedSandboxes`); a name taken there is replaced by a new one, and
       the old one queued for deletion on its record's sandbox (not deletable without an id),
       `nameOn()`; a deletion pass drops its lists when a change comes),
-      `code-version.ts` (`<prefix><slug>`, the prefix the settings' `codeVersionPrefix`, read
-      when a name is made, kept per workspace id), `uploader.ts` (reads
+      `code-version.ts` (`<prefix><slug>`, the prefix the settings' `codeVersionPrefix` of the
+      named workspace's project, read when a name is made, kept per workspace id; a project that
+      cannot be told names nothing, `settings_unavailable`), `uploader.ts` (reads
       `code watch --jsonl` lines), `status.ts` (the sandbox state from `sandbox list`, start and
       stop followed on it: each takes the configuration in force when it is asked, the folder
       whose `dw.json` is read and the id the list gives under it, and every call of its follow
@@ -266,12 +291,14 @@ Changing it needs the owner's yes.
       once per read: every b2c call of the read, and the check of the request that asked it,
       names that folder as its `configRoot`. A read passes `--level ERROR` and
       `--level FATAL`, and the parser drops any other level too. It reads the log files the
-      settings name (`errorsFilter`, as `--filter`), chosen in the setup view among `LOG_FILES` of
+      settings of its folder's project name (`errorsFilter`, as `--filter`; a project that cannot be
+      told reads nothing, `settings_unavailable`), chosen in the setup view among `LOG_FILES` of
       `settings.ts`: `error`, `customerror`, `fatal` and `customfatal` (the files the platform
       writes ERROR and FATAL entries to, the system's and the custom loggers') and `custom-` (every
       named custom logger's file, which holds every level); a file of another level (`warn`,
       `info`, `debug`) holds nothing a read keeps and is not offered. The sandbox is read on its
-      own every `errorsInterval` minutes (0: only when asked). No URL host is kept: a URL is
+      own every `errorsInterval` minutes of the project worked on (0: only when asked), the last
+      interval read kept while that project cannot be told. No URL host is kept: a URL is
       reduced to its path, its locale segment to `<locale>`, and a host written without a scheme
       to `<host>`, in any letter case (never a file name, a `dw.*` name or a Java package);
       where the text around says it is one, two labels do: inside brackets (in a list there
@@ -423,6 +450,11 @@ Changing it needs the owner's yes.
       `origin/data/metadata` (`DEFAULT_METADATA_REF` of `checkout.ts`, the settings' default
       too, a test keeps them equal; the worker reads the ref of the settings while their switch,
       `readMetadataRef`, is on, and none while it is off, the ref kept for when it is on again).
+      Each index is built and configured with its own workspace's project's settings
+      (`Entry.applied`): a change heard because the plugin moved to another project leaves the
+      outgoing index as it is, a change of the indexed project's own configures it again, and a
+      kept index whose project's settings changed meanwhile is configured when it is the target
+      again.
       The default is read only
       when it exists: while git answers that it names no commit (or cannot resolve it before it
       was ever read) nothing is read, no `gitError` is said and each check is one `rev-parse`;
@@ -463,8 +495,9 @@ Changing it needs the owner's yes.
       --full-tree -r --name-only <ref> -- <path>` (from the repository's root, as `show` takes
       paths, whatever folder of it the workspace is) and `show <ref>:<path>` (null for a file the
       commit lacks, told from a failure by `ls-tree` of that path), at the commit (never the
-      moving ref), each refused before git starts unless the ref matches `REF_PATTERN` (no
-      leading `-`, `..` or `@{`) and the path is relative with no leading `-` or `..`; `git.exe`
+      moving ref), each refused before git starts unless the ref passes `validRef` (`REF_PATTERN`,
+      no leading `-`, `..` or `@{`; both in `src/core/git-ref.ts`, which has no imports, so the
+      setup view refuses a metadata ref by the same rule) and the path is relative with no leading `-` or `..`; `git.exe`
       only, no shell, in the workspace, with `GIT_OPTIONAL_LOCKS=0` and `GIT_NO_LAZY_FETCH=1`, a
       timeout and an output cap; stderr is never kept, a failure is a code (`GitFailure`). It
       writes nothing. The worker (`worker.ts`) indexes the workspace the plugin works on
@@ -772,7 +805,10 @@ Changing it needs the owner's yes.
       moment. Only an operation followed over several calls names it (a sandbox start or stop,
       a deletion), so a focus change in between does not give it another file. Only the folder
       of a local workspace Orca lists (`knownRoots`), or the main checkout of one, may be named;
-      any other is refused with `config_root_refused` before anything is read.
+      any other is refused with `config_root_refused` before anything is read. The key suffixes a
+      read uses are those of the project of the folder read (`settings.suffixes({ configRoot })`),
+      never of the one worked on at that moment; a folder whose project cannot be told reads
+      nothing (`settings_unavailable`).
     - `run()` is for one-shot commands and adds `--json`. `start()` is for long-lived ones: it
       hands over stderr line by line and stdout in raw chunks, takes `write()` and `end()` for
       stdin, always reads both streams, and adds `--jsonl` only with `jsonl: true`; its `exited`
@@ -966,7 +1002,8 @@ control, ASCII boxes).
   `i18n.ts`; the Spanish one is often longer, so check it wraps.
 - **Never** a host, a path, a credential or a value of `dw.json`, in any block (the names of its
   `configs` in the setup view's sandbox choice are the one exception of `dw.json`; the b2c path
-  the person set, with the home folder as `~`, the one path): whatever a view
+  field is the one place a path shows: the one the person typed, shortened with `~`, and never an
+  example path, as a placeholder or in a scenario): whatever a view
   shows of `b2c`'s output, or of a script, goes through `b2c.mask(text)` first.
 - **Check it** at a narrow width (`orca plugin shot … --width 300`) as well as the default one.
 - **Scenarios name their view:** each one opens the view in its `persisted.plugin.view`. A
@@ -987,8 +1024,9 @@ control, ASCII boxes).
   `settings:own`, `workspace:read`, `workspace:write`, `notifications:show`. A change to it, or
   to the commands, needs the owner's approval in Orca again; a phase that needs more stops.
 - **Captures:** `orca plugin shot . --scenario <name> --json` draws a scenario of
-  `src/panel/checks.ts` (core's `found`, `wrongPath`, `configured`, `missing`, `invalidConfig`,
-  `settings`, `settingsSuffixes`, `b2cNotFound`, `settingsNotKept`, `keptWorkspace`,
+  `src/panel/checks.ts` (core's `found`, `configured`, `missing`, `invalidConfig`,
+  `settings`, `settingsSuffixes`, `b2cNotFound`, `b2cPathSaved` (an invented path, plainly a
+  fixture), `settingsNotKept`, `keptWorkspace`,
   `uploadingWorkspace`, the `selector…` ones and `workerTimeout`, plus each piece's, drawn over a ready setup, each on
   the view it names) with the worker on a stand-in host, without loading the plugin, into
   `.orca/shots/`. It needs Orca's window hidden or minimized and fails otherwise: never bring
