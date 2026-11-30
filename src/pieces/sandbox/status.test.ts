@@ -255,3 +255,28 @@ test('a start being followed belongs to its sandbox: choosing another one stops 
   await sandbox.fire('start')
   assert.deepEqual(b2c.runs.at(-1)?.args, ['sandbox', 'start', other.id])
 })
+
+test('review fault 3: a start fires only on the sandbox its list was read on, and its follow stays there', async () => {
+  const { b2c, timers, sandbox } = watch()
+  const otherStopped = { ...other, state: 'stopped' }
+  b2c.sandboxList = { data: [live('stopped'), otherStopped] }
+  await sandbox.refresh()
+  // The other sandbox is chosen; no event has reached the watch yet.
+  b2c.sandboxHost = other.hostName
+  await sandbox.fire('start')
+  const fired = b2c.runs.at(-1)
+  assert.deepEqual(fired?.args, ['sandbox', 'start', other.id], 'the id the other sandbox’s own list gave, never the first one’s')
+  assert.equal(fired?.options.sandboxId, `id:${other.hostName}`)
+  // Its follow lists only on that sandbox: the first one chosen again, the list is refused before
+  // it runs (a refused call is not among the runs), and the watch says why.
+  b2c.sandboxHost = SANDBOX_HOST
+  const before = b2c.runs.length
+  await timers.advance(FOLLOW_INTERVAL_MS)
+  assert.deepEqual(b2c.runs.slice(before).filter((run) => run.args.join(' ') === 'sandbox list'), [])
+  assert.equal(sandbox.snapshot().reason, 'sandbox_changed')
+  // On its own sandbox again, the follow reads it.
+  b2c.sandboxHost = other.hostName
+  await timers.advance(FOLLOW_INTERVAL_MS)
+  const follow = b2c.runs.slice(before).filter((run) => run.args.join(' ') === 'sandbox list')
+  assert.ok(follow.length > 0 && follow.every((run) => run.options.sandboxId === `id:${other.hostName}`))
+})
