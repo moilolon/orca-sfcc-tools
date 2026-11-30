@@ -32,10 +32,13 @@ Use only the tools of the MCP server `sfcc-tools`, and only these, in this order
 4. For each of those sandboxes, `list_sandbox_logs` with its `env`, `archive: true`,
    `levels: ["error", "customerror"]` and `days: 7`.
 5. For each file listed, `read_sandbox_log` with the same `env`, the `file`, `archived` as the
-   listing says, `tail: 4194304`, `grep: "^\\[[^\\]]+\\] (ERROR|FATAL) "` and `maxLines: 300`.
-   That is the first line of each error, with no stack. `matchedLines` is how many entries the
-   file holds, even when only the last 300 came back (`truncated`). Ask for no more lines than
-   that: a larger answer is refused whole.
+   listing says, `tail: 4194304`, `group: true` and, as `grep`, the regular expression
+   `^\[[^\]]+\] (ERROR|FATAL) ` (it ends with a space), which keeps the first line of each
+   error. The answer is the file's errors grouped by what they say:
+   `entries` is how many it holds, and each of `groups` has its `count`, `level`, `message`
+   (ids, addresses and numbers already taken out), `logger`, `where` (the controllers or jobs
+   it was logged under) and its `first` and `last` time. Never ask for a file's lines: without
+   `group` a busy day is refused whole as too large.
 
 Rules of the reading:
 
@@ -94,12 +97,12 @@ other emoji, and none inside a line.
 **A sandbox:**
 
 - **Title line:** the sandbox, how many error entries these seven days (the sum of every file's
-  `matchedLines`) and in how many files, and the days read, first to last. When the listing ends
+  `entries`) and in how many files, and the days read, first to last. When the listing ends
   before seven days back, say which days are missing.
-- Group the lines that are the same error once numbers, ids and quoted values are set aside, and
-  list at most eight groups, most frequent first: how many, the message, and the pipeline or
-  controller its line names. A group with lines of a `truncated` read is counted from the lines
-  that came back: write it as `at least N`.
+- Add up the groups of every file that have the same `message`, and list at most ten, most
+  frequent first: how many, its level, the message, where (`where`, else the `logger`), and the
+  days it was logged on when not on all of them. Then `and N more kinds`. A file whose answer
+  came back `truncated` holds more kinds than it listed: say so once.
 - A sandbox with no entry is one line: `no errors`.
 
 **In every section:**
