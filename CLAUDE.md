@@ -15,7 +15,7 @@ Changing it needs the owner's yes.
   module (`*.test.ts`).
     - `orca-plugin.json` is **generated**: `npm run manifest` merges `src/manifest.base.json`
       (identity, engine, access list, core settings, the panel) with every
-      `src/pieces/*/manifest.json`, pieces in alphabetical order. Never edit it by hand; a test
+      `src/pieces/*/manifest.json`, pieces in alphabetical order. Never edit it by hand (only the release app does, to bump its version together with the base's); a test
       fails when it differs from the merge. Two branches that both changed it conflict only
       there: run `npm run manifest` again. A fragment may only hold `contributes`. Two pieces
       may declare the same hook or event: it is emitted once, and fails when their options

@@ -1,39 +1,173 @@
-# Labels a pull request by the files it changes and by its branch (.github/workflows/labeler.yml).
-# Each key is a label of the repository (the common ones come from workbench's reference); a label
-# for a part of this repo goes here with its folders. The branch gives the type, as the Git
-# conventions name branches (<type>/<description>). Top-level entries of a label are AND-ed:
-# alternatives go inside "any".
+# Labels a pull request by its branch and by the files it changes (.github/workflows/labeler.yml).
+# The first block is the same in every moilolon repo and comes from workbench's reference: change
+# it there, not here. The branch gives the type, as the Git conventions name branches
+# (<type>/<description>). Top-level entries of a label are AND-ed: alternatives go inside "any".
+# The version labels (major, minor, patch) and the size ones come from version.yml; release and
+# breaking, from release.yml.
+
+# --- By type (the branch) ---
+
+enhancement:
+  - head-branch: ["^feature/"]
+
+bug:
+  - head-branch: ["^bugfix/"]
+
+hotfix:
+  - head-branch: ["^hotfix/"]
+
+refactor:
+  - head-branch: ["^refactor/"]
+
+style:
+  - head-branch: ["^style/"]
+
+maintenance:
+  - head-branch: ["^chore/"]
 
 documentation:
   - any:
       - changed-files:
           - any-glob-to-any-file:
               - "**/README.md"
-              - "**/CLAUDE.md"
               - "docs/**"
-              - ".claude/**"
               - "LICENSE"
       - head-branch: ["^docs/"]
+
+tests:
+  - any:
+      - changed-files:
+          - any-glob-to-any-file:
+              - "test/**"
+              - "tests/**"
+              - "**/*.test.*"
+              - "**/*.spec.*"
+      - head-branch: ["^test/"]
+
+# --- By content (the files) ---
 
 ci:
   - changed-files:
       - any-glob-to-any-file:
           - ".github/**"
 
+# package.json and its lock are left out: every release changes their version.
 dependencies:
   - changed-files:
       - any-glob-to-any-file:
-          - "package.json"
-          - "package-lock.json"
           - ".npmrc"
           - "requirements*.txt"
           - "pyproject.toml"
 
-bug:
-  - head-branch: ["^bugfix/", "^hotfix/"]
+claude:
+  - changed-files:
+      - any-glob-to-any-file:
+          - ".claude/**"
+          - "**/CLAUDE.md"
 
-enhancement:
-  - head-branch: ["^feature/"]
+config:
+  - changed-files:
+      - any-glob-to-any-file:
+          - ".gitignore"
+          - ".gitattributes"
+          - ".editorconfig"
+          - "tsconfig*.json"
+          - "eslint.config.*"
+          - "vercel.json"
 
-release:
-  - head-branch: ["^chore/bump-version-"]
+images:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "assets/**"
+          - "**/*.png"
+          - "**/*.svg"
+          - "**/*.jpg"
+          - "**/*.webp"
+          - "**/*.ico"
+
+# --- By technology (the extension) ---
+
+javascript:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "**/*.js"
+          - "**/*.mjs"
+          - "**/*.cjs"
+
+typescript:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "**/*.ts"
+          - "**/*.tsx"
+
+python:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "**/*.py"
+
+powershell:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "**/*.ps1"
+
+web:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "**/*.html"
+          - "**/*.css"
+
+# --- This repo's own labels: one per part of it, each with its description in the line above ---
+
+# What every piece shares (src/core/)
+core:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/core/**"
+
+# The components panel (src/panel/)
+panel:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/panel/**"
+
+# The Node worker (src/worker/)
+worker:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/worker/**"
+
+# The debugger piece (src/pieces/debugger/)
+debugger:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/pieces/debugger/**"
+
+# The editor piece (src/pieces/editor/)
+editor:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/pieces/editor/**"
+
+# The engine piece (src/pieces/engine/)
+engine:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/pieces/engine/**"
+
+# The errors piece (src/pieces/errors/)
+errors:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/pieces/errors/**"
+
+# The isml piece (src/pieces/isml/)
+isml:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/pieces/isml/**"
+
+# The sandbox piece (src/pieces/sandbox/)
+sandbox:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/pieces/sandbox/**"
