@@ -3,7 +3,7 @@
 // the active view under it, and a setup view that says that state and how to fix it. While no
 // piece has a view, the setup view is the whole panel and there is no bar. Every text comes from
 // src/core/i18n.ts or the piece's own table, in Orca's language. It never shows a host, a path or
-// a credential.
+// a credential; of dw.json, only the names of the sandboxes its `configs` lists, to choose one.
 //
 // What the panel knows of a piece is its section (src/panel/sections.ts): the name, whether it is
 // delivered and has a view, what it listens to and what it draws. Nothing here names a piece.
@@ -17,6 +17,7 @@ import {
   plugin,
   read,
   Row,
+  Select,
   set,
   settings,
   Skeleton,
@@ -54,6 +55,8 @@ const customFile = atom<boolean | null>(null)
 const failedView = atom<string | null>(FAILED_VIEW_KEY, null, { persist: 'plugin' })
 /** Raised by *Try again* on a view whose render threw, so the view is drawn again. */
 const attempt = atom(0)
+/** A choice of sandbox on its way to the worker. */
+const choosing = atom(false)
 
 const ROLE_KEYS: Record<Role, CoreMessageKey> = {
   sandbox: 'roleSandbox',
@@ -118,6 +121,25 @@ async function load(): Promise<void> {
   }
 }
 
+/** Chooses the sandbox the sandbox role reads: a name of `configs`, or null for the plain keys. */
+async function chooseSandbox(name: string | null): Promise<void> {
+  set(choosing, true)
+  try {
+    set(status, await plugin.request('core.chooseSandbox', { name }, { timeoutMs: 60_000 }))
+    set(problem, null)
+  } catch (error) {
+    set(problem, codeOf(error))
+  } finally {
+    set(choosing, false)
+  }
+}
+
+/** Whether the sandbox chosen is one the file no longer lists. */
+function sandboxMissing(current: CoreStatus | null): boolean {
+  const chosen = current?.sandbox?.chosen ?? null
+  return chosen !== null && !(current?.sandbox?.names ?? []).includes(chosen)
+}
+
 /** What needs the person's attention first, worded in a few words for the status line. */
 type Attention = { key: CoreMessageKey; tone: StateTone }
 
@@ -127,6 +149,7 @@ function attentionOf(current: CoreStatus | null, failure: string | null, failedP
   if (current && !current.b2c.found) return { key: 'attentionB2c', tone: 'failed' }
   if (failedPieces > 0) return { key: 'attentionPiece', tone: 'failed' }
   if (current?.config === 'missing') return { key: 'attentionConfigMissing', tone: 'attention' }
+  if (current?.config === 'ok' && sandboxMissing(current)) return { key: 'attentionSandboxMissing', tone: 'attention' }
   if (current && ROLES.some((role) => current.instances[role] === 'incomplete')) return { key: 'attentionIncomplete', tone: 'attention' }
   return null
 }
@@ -223,9 +246,54 @@ function Environments({ current, busy }: { current: CoreStatus; busy: boolean })
       {ROLES.map((role) => {
         const state = ROLE_STATES[current.instances[role]]
         // Without a file, every environment is absent for the same reason, said once below.
-        const reason = state.reason && current.config === 'ok' ? text(state.reason) : undefined
+        const missing = role === 'sandbox' && sandboxMissing(current)
+        const reason = state.reason && current.config === 'ok' ? text(missing ? 'sandboxNotFoundReason' : state.reason) : undefined
         return <ListRow key={role} tone={state.tone} title={text(ROLE_KEYS[role])} detail={reason} note={text(state.key)} noteTone={state.tone} />
       })}
+    </Group>
+  )
+}
+
+/** The values of the sandbox choice: the plain keys, or `name:` and an entry's name (never empty). */
+const PLAIN_KEYS_OPTION = 'keys'
+const NAME_OPTION = 'name:'
+
+/**
+ * Which sandbox the sandbox role reads, when the file lists others under `configs`: its plain keys
+ * (the default) or one entry, by name. A name chosen that the file no longer lists is said with a
+ * notice whose button goes back to the plain keys.
+ */
+function SandboxChoice({ current, busy }: { current: CoreStatus; busy: boolean }) {
+  const choice = current.sandbox
+  if (!choice || current.config !== 'ok' || (choice.names.length === 0 && choice.chosen === null)) return null
+  const missing = sandboxMissing(current)
+  const disabled = busy || read(choosing)
+  const options = [
+    { value: PLAIN_KEYS_OPTION, label: text('sandboxPlainKeys') },
+    ...choice.names.map((name) => ({ value: `${NAME_OPTION}${name}`, label: name })),
+    ...(missing && choice.chosen !== null ? [{ value: `${NAME_OPTION}${choice.chosen}`, label: text('sandboxNotListed', { name: choice.chosen }), disabled: true }] : [])
+  ]
+  const onChange = (value: string) => {
+    const name = value.startsWith(NAME_OPTION) ? value.slice(NAME_OPTION.length) : null
+    if (name !== choice.chosen) void chooseSandbox(name)
+  }
+  return (
+    <Group title={text('sandboxGroup')}>
+      <Select
+        label={text('sandboxChoice')}
+        value={choice.chosen === null ? PLAIN_KEYS_OPTION : `${NAME_OPTION}${choice.chosen}`}
+        options={options}
+        disabled={disabled}
+        onChange={onChange}
+      />
+      {missing ? (
+        <Notice
+          tone="attention"
+          title={text('sandboxMissingTitle')}
+          detail={text('sandboxMissingFix')}
+          action={{ label: text('sandboxUsePlain'), disabled, onPress: () => void chooseSandbox(null) }}
+        />
+      ) : null}
     </Group>
   )
 }
@@ -305,6 +373,7 @@ function SetupView({ sections, failed, locale, busy }: { sections: readonly Pane
       {current ? (
         <Stack gap="md">
           <Environments current={current} busy={busy} />
+          <SandboxChoice current={current} busy={busy} />
           <ConfigFile config={current.config} custom={custom} busy={busy} workspace={current.workspace} />
           <B2cState value={current.b2c} busy={busy} />
           <Pieces sections={sections} failed={failed} locale={locale} />

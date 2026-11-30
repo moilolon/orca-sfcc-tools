@@ -807,7 +807,7 @@ test('every check scenario of the plugin draws the view it names', async () => {
 
 test('the panel’s checks hold core’s scenarios first, then only scenarios named after a piece', () => {
   const names = Object.keys(CHECKS)
-  const core = ['found', 'wrongPath', 'configured', 'missing', 'invalidConfig', 'customConfigFile', 'keptWorkspace', 'uploadingWorkspace', 'workerTimeout']
+  const core = ['found', 'wrongPath', 'configured', 'missing', 'invalidConfig', 'customConfigFile', 'keptWorkspace', 'uploadingWorkspace', 'selectorPlainKeys', 'selectorEntry', 'selectorNotListed', 'workerTimeout']
   assert.deepEqual(names.slice(0, core.length), core)
   // However many the pieces have added from their folders, each one is a piece's and is drawn
   // over a stubbed setup.
@@ -983,4 +983,69 @@ test('a view that takes too long to draw is not drawn again until it is reset: a
   set(tick, 1)
   await panel.settled()
   assert.match(panel.summary().join('\n'), /Errores ha tardado demasiado en dibujarse/)
+})
+
+// ---------------------------------------------------------------------------------------------
+// The sandbox, among the file's configs
+
+/** A worker whose file lists `names` under `configs`, `chosen` the sandbox; each choice is kept. */
+function hostChoosing(names: string[], chosen: string | null) {
+  const asked: unknown[] = []
+  // A name the file no longer lists leaves the sandbox incomplete, as the worker says it.
+  const missing = chosen !== null && !names.includes(chosen)
+  let current: CoreStatus = { ...FOUND, instances: { ...FOUND.instances, sandbox: missing ? 'incomplete' : 'ready' }, sandbox: { names, chosen } }
+  const host = mockHost({
+    capabilities: CAPABILITIES,
+    requests: {
+      'core.status': () => current,
+      'core.chooseSandbox': (input: { name: string | null }) => {
+        asked.push(input)
+        current = { ...current, instances: { ...current.instances, sandbox: 'ready' }, sandbox: { names, chosen: input.name } }
+        return current
+      }
+    }
+  })
+  return { host, asked }
+}
+
+test('the sandbox is chosen in the setup view only when the file lists others, by their names and nothing else of the file', async () => {
+  panel = await mount(CORE, { host: hostAnswering(FOUND), locale: 'en' })
+  assert.equal(panel.find({ type: 'Select' }), null, 'no other sandbox: no choice')
+  panel.unmount()
+
+  const { host, asked } = hostChoosing(['alpha', 'beta'], null)
+  panel = await mount(CORE, { host, locale: 'en' })
+  assert.ok(panel.find({ type: 'Select', label: 'Sandbox to use' }))
+  assert.ok(!panel.summary().join('\n').includes('Sandbox not in dw.json'))
+  await panel.select({ type: 'Select', label: 'Sandbox to use' }, 'name:beta')
+  assert.deepEqual(asked, [{ name: 'beta' }])
+  await panel.select({ type: 'Select', label: 'Sandbox to use' }, 'keys')
+  assert.deepEqual(asked, [{ name: 'beta' }, { name: null }])
+  assert.deepEqual(panel.errors, [])
+  assert.deepEqual(panel.refusals, [])
+})
+
+test('a sandbox chosen that the file no longer lists is said, with one button back to the plain keys, in both languages', async () => {
+  for (const [locale, title, reason, button] of [
+    ['en', 'Sandbox not in dw.json', 'Not in dw.json any more', 'Use dw.json keys'],
+    ['es', 'El sandbox ya no está en dw.json', 'Ya no está en dw.json', 'Usar claves de dw.json']
+  ] as const) {
+    const { host, asked } = hostChoosing(['alpha', 'beta'], 'gamma')
+    panel = await mount(CORE, { host, locale })
+    assert.ok(panel.summary().join('\n').includes(title), `${locale}: the notice`)
+    assert.ok(panel.find({ text: reason }), `${locale}: the sandbox row says why`)
+    await panel.press({ type: 'Button', text: button })
+    assert.deepEqual(asked, [{ name: null }])
+    assert.ok(!panel.summary().join('\n').includes(title), `${locale}: the answer is drawn`)
+    panel.unmount()
+  }
+})
+
+test('the core scenarios of the sandbox choice draw the setup view with the choice', async () => {
+  for (const name of ['selectorPlainKeys', 'selectorEntry', 'selectorNotListed']) {
+    const status = (CHECKS[name].requests?.['core.status'] as () => CoreStatus)()
+    assert.deepEqual(status.sandbox?.names, ['alpha', 'beta'], name)
+  }
+  assert.equal((CHECKS.selectorEntry.requests?.['core.status'] as () => CoreStatus)().sandbox?.chosen, 'beta')
+  assert.equal((CHECKS.selectorNotListed.requests?.['core.status'] as () => CoreStatus)().instances.sandbox, 'incomplete')
 })
