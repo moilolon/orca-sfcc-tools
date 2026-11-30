@@ -8,9 +8,6 @@ export const messages = defineMessages(
   {
     title: 'Problems',
     stateNone: 'No workspace',
-    stateBuilding: 'Indexing…',
-    stateReady: 'Indexed',
-    stateFailed: 'Index failed',
     index_failed: 'The checkout could not be indexed.',
     folder_missing: 'The workspace folder is gone: looking for it again.',
     git_not_found: 'git was not found on the PATH.',
@@ -141,9 +138,6 @@ export const messages = defineMessages(
   {
     title: 'Problemas',
     stateNone: 'Ningún espacio de trabajo',
-    stateBuilding: 'Indexando…',
-    stateReady: 'Indexado',
-    stateFailed: 'Falló el índice',
     index_failed: 'No se pudo indexar el checkout.',
     folder_missing: 'La carpeta del espacio de trabajo no está: se vuelve a buscar.',
     git_not_found: 'No se encontró git en el PATH.',
