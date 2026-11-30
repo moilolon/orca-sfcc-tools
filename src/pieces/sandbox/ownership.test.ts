@@ -921,7 +921,8 @@ test('review fault 2: a name kept for a workspace is used on another sandbox onl
   await settle()
   assert.ok(!b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-checkout-fix'))
   assert.ok(b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-checkout-fix-2' && version.active))
-  assert.deepEqual(ownership.stuckVersions(), [])
+  // The old name is gone from the first sandbox; the new name's copy on the other one is queued there.
+  assert.deepEqual(ownership.stuckVersions(), ['ws-checkout-fix-2'])
   // Checked once per sandbox: a pick on a sandbox already checked lists nothing.
   const again = b2c.runs.length
   await ownership.pick(SHOP.id)
@@ -979,4 +980,132 @@ test('the first sandbox chosen again: an owner whose version is whole there is w
   assert.equal(ownership.snapshot().deployed, true)
   assert.deepEqual(b2c.runs.slice(before).map((run) => run.args.join(' ')), ['code watch --code-version ws-shop'])
   assert.equal(alive(b2c).length, 1)
+})
+
+test('review round 3: a pick on another sandbox queues the copy left on the one its record names, deleted there only', async () => {
+  const { b2c, ownership } = setup()
+  await ownership.pick(FIX.id)
+  await settle()
+  await ownership.pick(SHOP.id)
+  await settle()
+  b2c.changeSandbox(OTHER_SANDBOX)
+  await ownership.sandboxChanged()
+  // The fix is picked on the other sandbox, where its name is free: the same name goes there.
+  await ownership.pick(FIX.id)
+  await settle()
+  assert.ok(b2c.versionsOn(OTHER_SANDBOX).some((version) => version.id === 'ws-checkout-fix' && version.active))
+  // Its copy on the first sandbox is queued there: not deletable while the other is chosen.
+  assert.deepEqual(ownership.stuckVersions(), ['ws-checkout-fix'])
+  // The first sandbox chosen again (Shop's version is active there): deleted there, only there.
+  b2c.changeSandbox(SANDBOX_HOST)
+  await ownership.sandboxChanged()
+  await settle()
+  assert.ok(!b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-checkout-fix'), 'the copy on the first sandbox is deleted')
+  assert.ok(b2c.versionsOn(OTHER_SANDBOX).some((version) => version.id === 'ws-checkout-fix'), 'the one on the other sandbox stays')
+  assert.ok(b2c.runs.filter((run) => run.args[1] === 'delete').every((run) => run.host === SANDBOX_HOST))
+})
+
+test('review round 3: a deploy that failed after it began uploading leaves a copy, tracked with its sandbox from the start', async () => {
+  const { b2c, ownership } = setup()
+  await ownership.pick(SHOP.id)
+  await settle()
+  b2c.changeSandbox(OTHER_SANDBOX)
+  await ownership.sandboxChanged()
+  // On the other sandbox the upload lands, then the activation fails.
+  b2c.fail.set('code deploy', 'b2c_failed')
+  b2c.sideEffects.set('code deploy', () => void b2c.versionsOn(OTHER_SANDBOX).push({ id: 'ws-shop', active: false }))
+  await ownership.redeploy()
+  await settle()
+  assert.equal(ownership.snapshot().reason, 'b2c_failed')
+  assert.ok(b2c.versionsOn(OTHER_SANDBOX).some((version) => version.id === 'ws-shop' && !version.active), 'the failed copy is there, not active')
+  b2c.fail.clear()
+  b2c.sideEffects.clear()
+  // Back on the first sandbox, Shop deploys there again: the failed copy is queued on the other.
+  b2c.changeSandbox(SANDBOX_HOST)
+  await ownership.sandboxChanged()
+  await ownership.redeploy()
+  await settle()
+  assert.equal(stateOf(ownership), 'watching')
+  assert.ok(b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-shop' && version.active), 'the first sandbox’s version is never deleted')
+  assert.deepEqual(ownership.stuckVersions(), ['ws-shop'], 'its copy on the other sandbox waits for that sandbox')
+  // The other sandbox chosen: the failed copy is deleted there.
+  b2c.changeSandbox(OTHER_SANDBOX)
+  await ownership.sandboxChanged()
+  await settle()
+  assert.ok(!b2c.versionsOn(OTHER_SANDBOX).some((version) => version.id === 'ws-shop'))
+  assert.ok(b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-shop'))
+})
+
+test('review round 3: returning to a sandbox whose copy is queued takes it out of the queue instead of deleting it', async () => {
+  const { b2c, ownership } = setup()
+  await ownership.pick(SHOP.id)
+  await settle()
+  b2c.changeSandbox(OTHER_SANDBOX)
+  await ownership.sandboxChanged()
+  await ownership.redeploy()
+  await settle()
+  // Shop's copy on the first sandbox is queued there.
+  assert.deepEqual(ownership.stuckVersions(), ['ws-shop'])
+  // Back to the first sandbox and deployed there again: that copy is deployed over, not deleted;
+  // the copy now queued is the other sandbox's.
+  b2c.changeSandbox(SANDBOX_HOST)
+  await ownership.sandboxChanged()
+  await ownership.redeploy()
+  await settle()
+  assert.ok(!b2c.runs.some((run) => run.args[1] === 'delete' && run.host === SANDBOX_HOST), 'nothing deleted on the first sandbox')
+  assert.ok(b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-shop' && version.active))
+  assert.deepEqual(ownership.stuckVersions(), ['ws-shop'], 'the other sandbox’s copy waits for it')
+  b2c.changeSandbox(OTHER_SANDBOX)
+  await ownership.sandboxChanged()
+  await settle()
+  // Shop's copy is the active one there (no other version was activated): kept until one is.
+  assert.ok(b2c.versionsOn(OTHER_SANDBOX).some((version) => version.id === 'ws-shop'))
+  assert.equal(ownership.pendingCount(), 1, 'waiting for another version to be active there')
+})
+
+test('review round 3: a queued version stored as the previous shape kept it (one sandbox id) is still read and deleted there', async () => {
+  const storage = memoryStorage({
+    'sandbox.pending': ['ws-old'],
+    'sandbox.pendingRoots': { 'ws-old': SHOP.path },
+    'sandbox.pendingSandboxes': { 'ws-old': `id:${SANDBOX_HOST}` }
+  })
+  const b2c = new FakeB2c()
+  b2c.versionsOn(SANDBOX_HOST).push({ id: 'ws-old', active: false }, { id: 'ws-live', active: true })
+  const { ownership } = setup({ storage, b2c })
+  await ownership.restore()
+  await settle()
+  assert.ok(!b2c.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-old'))
+  assert.equal(ownership.pendingCount(), 0)
+})
+
+test('review round 3: a name the previous plugin kept, present on the sandbox at pick, is replaced and the old one kept as not deletable', async () => {
+  const legacy = () =>
+    memoryStorage({
+      'sandbox.versions': { [SHOP.id]: 'ws-shop' },
+      'sandbox.deploys': { [SHOP.id]: { at: 1, complete: true } },
+      'sandbox.roots': { [SHOP.id]: SHOP.path }
+    })
+  // Present on the sandbox: a new name, and nothing deployed to or deleted under the old one.
+  const present = new FakeB2c()
+  present.versionsOn(SANDBOX_HOST).push({ id: 'ws-shop', active: true })
+  const first = setup({ storage: legacy(), b2c: present })
+  await first.ownership.restore()
+  await first.ownership.pick(SHOP.id)
+  await settle()
+  const commands = present.commands()
+  assert.equal(commands[0], 'code list')
+  assert.ok(commands.includes('code deploy --code-version ws-shop-2 --activate'), commands.join(' | '))
+  assert.ok(!commands.some((command) => / ws-shop( |$)/.test(command)), 'nothing deployed to, watched or deleted under the old name')
+  assert.equal(first.ownership.versionOf(SHOP.id), 'ws-shop-2')
+  assert.deepEqual(first.ownership.stuckVersions(), ['ws-shop'], 'the old one kept, as not deletable')
+  assert.ok(present.versionsOn(SANDBOX_HOST).some((version) => version.id === 'ws-shop'))
+  // Its twin: the name absent from the list keeps the name.
+  const absent = new FakeB2c()
+  const second = setup({ storage: legacy(), b2c: absent })
+  await second.ownership.restore()
+  await second.ownership.pick(SHOP.id)
+  await settle()
+  assert.deepEqual(absent.commands().slice(0, 2), ['code list', 'code deploy --code-version ws-shop --activate'])
+  assert.equal(second.ownership.versionOf(SHOP.id), 'ws-shop')
+  assert.deepEqual(second.ownership.stuckVersions(), [])
 })
