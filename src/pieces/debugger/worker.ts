@@ -5,6 +5,7 @@
 // worker goes away. A session belongs to the sandbox it began on: choosing another sandbox for its
 // workspace's dw.json ends it, disconnecting first like every way out.
 import { readFile, stat } from 'node:fs/promises'
+import type { JsonValue } from 'orca'
 import { posix, win32 } from 'node:path'
 import type { RoleState } from '../../core/instances'
 import type { Disposable, PieceContext, Workspace, WorkerPiece } from '../../core/piece'
@@ -118,14 +119,41 @@ export function activateDebugger(ctx: PieceContext, options: DebuggerOptions = {
   /** The scripts of each workspace's cartridges, by folder, the newest last. */
   const filesCache = new Map<string, { at: number; files: Promise<{ files: string[]; truncated: boolean; cartridges: string[] }> }>()
 
+  /** The writes of the unclean-end flag, one after the other. */
+  let flagWrites: Promise<void> = Promise.resolve()
+  /**
+   * The sandboxes (by `b2c.sandboxId`) where a session may have left a debugger client. An older
+   * worker kept one `true` that names no sandbox: cleaning with it could connect to a sandbox the
+   * stale client is not on, so it is dropped, with nothing cleaned. The next session on the sandbox
+   * it was on replaces that client anyway: its own first `launch` deletes any client of the same
+   * id (spike S1).
+   */
+  async function uncleanSandboxes(): Promise<string[]> {
+    const value = await ctx.store.get<JsonValue>(UNCLEAN_KEY, [])
+    if (Array.isArray(value)) return value.filter((id): id is string => typeof id === 'string')
+    ctx.log('an older debugger flag with no sandbox was dropped: nothing is cleaned with it')
+    await ctx.store.delete(UNCLEAN_KEY)
+    return []
+  }
+
   const session = createSession({
     b2c: ctx.b2c,
     log: ctx.log,
     platform: options.platform,
     timeouts: options.timeouts,
     unclean: {
-      get: async () => (await ctx.store.get<boolean>(UNCLEAN_KEY, false)) === true,
-      set: async (unclean) => (unclean ? ctx.store.set(UNCLEAN_KEY, true) : ctx.store.delete(UNCLEAN_KEY))
+      get: async (sandbox) => (await uncleanSandboxes()).includes(sandbox ?? ''),
+      set: (unclean, sandbox) => {
+        // One change at a time: two sessions' ends never lose each other's flag.
+        const key = sandbox ?? ''
+        const step = flagWrites.then(async () => {
+          const ids = (await uncleanSandboxes()).filter((id) => id !== key)
+          if (unclean) ids.push(key)
+          await (ids.length > 0 ? ctx.store.set(UNCLEAN_KEY, ids) : ctx.store.delete(UNCLEAN_KEY))
+        })
+        flagWrites = step.catch(() => undefined)
+        return step
+      }
     },
     onChange: schedule
   })

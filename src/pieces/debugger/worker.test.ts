@@ -399,7 +399,7 @@ test('core’s deactivation waits for the debugger’s disconnect answer, then t
   await worker.request('debugger.start', {})
   await until(() => states().some((state) => state.status === 'attached'), 'attached')
   adapter.last.event('stopped', { reason: 'breakpoint', threadId: 7 })
-  assert.equal(worker.host.data().storage['debugger.unclean'], true)
+  assert.deepEqual(worker.host.data().storage['debugger.unclean'], ['sandbox-one'], 'kept with the sandbox it is on')
   // The instance takes a while to delete the debugger client.
   let answered = false
   adapter.handlers.disconnect = (request, process) => {
@@ -436,12 +436,12 @@ test('deactivating tells an open view once that the session ended, with nothing 
 })
 
 test('a session that did not end cleanly is cleaned up on the next start, from the flag in storage', async () => {
-  const { worker, adapter, states } = await mount({ storage: { 'debugger.unclean': true } })
+  const { worker, adapter, states } = await mount({ storage: { 'debugger.unclean': ['sandbox-one'] } as never })
   await worker.request('debugger.start', {})
   await until(() => states().some((state) => state.status === 'attached'), 'attached')
   assert.equal(adapter.processes.length, 2)
   assert.deepEqual(adapter.processes[0].commands, ['initialize', 'launch', 'disconnect'])
-  assert.equal(worker.host.data().storage['debugger.unclean'], true, 'set again while the new session runs')
+  assert.deepEqual(worker.host.data().storage['debugger.unclean'], ['sandbox-one'], 'set again while the new session runs')
 })
 
 // ---- What the plugin's editor asks (phase 7.3) ----
@@ -638,4 +638,45 @@ test('round 3, finding 2: two saves of one file close together both move its bre
   // And it stays there: nothing after them moves it again.
   await new Promise((resolve) => setTimeout(resolve, 100))
   assert.deepEqual(worker.host.data().storage['debugger.breakpoints'], { w1: { [PAGE]: [5] } })
+})
+
+test('review round 2: an unclean end is cleaned up only on its own sandbox, with that sandbox expected', async () => {
+  const { worker, adapter, states, changeSandbox } = await mount()
+  // A session on the first sandbox ends without its disconnect being answered.
+  await worker.request('debugger.start', {})
+  await until(() => states().at(-1)?.status === 'attached', 'attached')
+  adapter.handlers.disconnect = () => 'none'
+  changeSandbox('sandbox-two')
+  await until(() => states().at(-1)?.status === 'ended', 'ended')
+  assert.equal(states().at(-1)?.reason, 'disconnect_unconfirmed')
+  delete adapter.handlers.disconnect
+  // On the second sandbox: no cleanup there, and the first one's flag stays.
+  const before = adapter.processes.length
+  await worker.request('debugger.start', {})
+  // The session's own adapter comes last: a cleanup would have started before it.
+  await until(() => adapter.processes.length > before && adapter.last.commands.includes('configurationDone'), 'attached on the second sandbox')
+  assert.equal(adapter.processes.length, before + 1, 'only the session itself started: nothing cleaned on another sandbox')
+  assert.equal(adapter.last.options.sandboxId, 'sandbox-two')
+  await worker.request('debugger.stop', {})
+  assert.deepEqual(worker.host.data().storage['debugger.unclean'], ['sandbox-one'], 'the first sandbox’s flag waits for it')
+  // The first sandbox again: its cleanup runs there, with its id expected, then the session.
+  changeSandbox('sandbox-one')
+  const again = adapter.processes.length
+  await worker.request('debugger.start', {})
+  await until(() => adapter.processes.length >= again + 2 && adapter.last.commands.includes('configurationDone'), 'attached on the first sandbox')
+  assert.equal(adapter.processes.length, again + 2)
+  assert.deepEqual(adapter.processes[again].commands, ['initialize', 'launch', 'disconnect'])
+  assert.equal(adapter.processes[again].options.sandboxId, 'sandbox-one')
+  await worker.request('debugger.stop', {})
+  assert.equal(worker.host.data().storage['debugger.unclean'], undefined, 'cleaned: no flag left')
+})
+
+test('review round 2: a flag an older worker left with no sandbox is dropped, and nothing is cleaned with it', async () => {
+  const { worker, adapter, states, logs } = await mount({ storage: { 'debugger.unclean': true } })
+  await worker.request('debugger.start', {})
+  await until(() => states().at(-1)?.status === 'attached', 'attached')
+  assert.equal(adapter.processes.length, 1, 'no cleanup session on a sandbox it may not belong to')
+  assert.ok(logs.some((line) => /older debugger flag/.test(line)), logs.join(' | '))
+  await worker.request('debugger.stop', {})
+  assert.equal(worker.host.data().storage['debugger.unclean'], undefined)
 })
