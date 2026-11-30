@@ -461,6 +461,59 @@ test('review round 4: a refusal any piece throws crosses Orca to its caller with
   await worker.deactivate()
 })
 
+/** The source without its comments, where a request may be named without being made. */
+function withoutComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')
+}
+
+/**
+ * What would let a refusal be lost on its way, in one module's source: a `plugin.request` that is
+ * not called right inside `answered(` (an alias of it, `const r = plugin.request`, a `.bind`, a
+ * `{ request } = plugin`), and a `panels.handle` that is not called on the `orca` core gives (an
+ * alias, a `{ panels } = orca`, the host's own before it is bridged).
+ */
+function bridgeViolations(source: string): string[] {
+  const code = withoutComments(source)
+  const found: string[] = []
+  for (const match of code.matchAll(/(?<![\w$])(?:api\.)?plugin\s*\.\s*request\b/g)) {
+    const at = match.index ?? 0
+    const before = code.slice(Math.max(0, at - 9), at)
+    const after = code.slice(at + match[0].length).match(/^\s*\(/)
+    if (before !== 'answered(' || !after) found.push(`a request outside answered(): ${code.slice(at, at + 40).split('\n')[0]}`)
+  }
+  for (const match of code.matchAll(/\{[^{}]*\brequest\b[^{}]*\}\s*=\s*(?:api\.)?plugin\b/g)) found.push(`plugin.request taken apart: ${match[0]}`)
+  for (const match of code.matchAll(/(?<![\w$])([\w$.]*)\bpanels\s*\.\s*handle\b/g)) {
+    const at = match.index ?? 0
+    const called = code.slice(at + match[0].length).match(/^\s*\(/)
+    if (!/^(?:ctx\.)?orca\.$/.test(match[1]) || !called) found.push(`a handler outside the bridged orca: ${code.slice(at, at + 40).split('\n')[0]}`)
+  }
+  for (const match of code.matchAll(/\{[^{}]*\bpanels\b[^{}]*\}\s*=\s*(?:ctx\.)?orca\b|=\s*(?:ctx\.)?orca\.panels\b(?!\s*\.)/g)) found.push(`orca.panels taken apart: ${match[0]}`)
+  return found
+}
+
+test('review round 5: the walk refuses a request or a handler that could slip by the bridge, an alias included', () => {
+  // Scratch modules: each would lose a refusal, and each is found.
+  const scratch = [
+    `const ask = plugin.request\nask('sandbox.status', {})`,
+    `const ask = api.plugin.request.bind(api.plugin)\nawait ask('debugger.file', input)`,
+    `const { request } = plugin\nawait request('errors.list', { role })`,
+    `await plugin.request('engine.hover', query)`,
+    `const handle = ctx.orca.panels.handle\nhandle('sandbox.pick', pick)`,
+    `const { panels } = ctx.orca\npanels.handle('sandbox.pick', pick)`,
+    `const panels = orca.panels\npanels.handle('core.status', status)`,
+    `host.panels.handle('core.status', status)`
+  ]
+  for (const source of scratch) assert.ok(bridgeViolations(source).length > 0, source)
+  // What the plugin writes passes, comments that name them included.
+  for (const source of [
+    `await answered(plugin.request('sandbox.status', {}))`,
+    `file: (input) => answered(api.plugin.request('debugger.file', input)),`,
+    `ctx.orca.panels.handle('sandbox.pick', (input) => pick(input))`,
+    `orca.panels.handle('core.status', async () => status())`,
+    `// every plugin.request goes through answered(); orca.panels.handle is bridged\nconst x = 1`
+  ]) assert.deepEqual(bridgeViolations(source), [], source)
+})
+
 test('review round 4: every request a panel or a frame makes takes its answer through answered()', () => {
   const root = join(import.meta.dirname, '..')
   const files: string[] = []
@@ -472,14 +525,8 @@ test('review round 4: every request a panel or a frame makes takes its answer th
     }
   }
   walk(root)
-  let requests = 0
-  for (const file of files) {
-    const source = readFileSync(file, 'utf8')
-    for (const match of source.matchAll(/(?<![\w.])((?:api\.)?plugin\.request)\(/g)) {
-      requests++
-      const before = source.slice(Math.max(0, (match.index ?? 0) - 9), match.index)
-      assert.equal(before, 'answered(', `${file.slice(root.length)} makes a request whose refusal would be lost`)
-    }
-  }
-  assert.ok(requests > 30, `${requests} requests found`)
+  // The bridge is the one module that takes Orca's own panels apart, to wrap them.
+  files.splice(files.indexOf(join(root, 'core', 'bridge.ts')), 1)
+  const found = files.flatMap((file) => bridgeViolations(readFileSync(file, 'utf8')).map((violation) => `${file.slice(root.length)}: ${violation}`))
+  assert.deepEqual(found, [])
 })
