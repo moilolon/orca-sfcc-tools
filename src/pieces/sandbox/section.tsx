@@ -4,9 +4,10 @@
 // the one that uploads; the workspaces of other projects folded away. Built only from the blocks of
 // src/panel/ui.tsx and Orca's components. It shows workspace names, branches and code versions,
 // never a host, a path or anything b2c printed: failures arrive as codes and are worded here.
-import { atom, Button, Code, Collapsible, IconButton, plugin, read, RelativeTime, Row, set, Stack, Text, type OrcaNode, type PanelContext } from 'orca'
+import { atom, Button, Code, Collapsible, IconButton, read, RelativeTime, Row, set, Stack, Text, type OrcaNode, type PanelContext } from 'orca'
 import { t } from '../../core/i18n'
 import type { PanelSection } from '../../core/piece'
+import { plugin } from '../../panel/bridge'
 import { openSetup } from '../../panel/navigation'
 import { Actions, Empty, ErrorState, Group, ListRow, MAX_ROWS, Notice, NoticeLine, PAGE_SIZE, ShowMore, StateMark, type NoticeAction, type StateTone } from '../../panel/ui'
 import { messages, wordSandboxError, type SandboxMessageKey } from './i18n'
@@ -43,7 +44,7 @@ type ActionRequest = 'sandbox.refresh' | 'sandbox.release' | 'sandbox.deploy' | 
 type ActionName = ActionRequest | 'sandbox.pick' | 'sandbox.forget' | 'sandbox.dropDelete'
 
 /** Refusals whose fix is in the setup view: their notice leads there. */
-const SETUP_CODES: ReadonlySet<string> = new Set(['sandbox_not_ready', 'config_missing', 'config_invalid', 'credentials_missing', 'role_not_configured', 'value_invalid', 'b2c_not_found'])
+const SETUP_CODES: ReadonlySet<string> = new Set(['sandbox_not_ready', 'config_missing', 'config_invalid', 'credentials_missing', 'role_not_configured', 'value_invalid', 'auth_method_invalid', 'b2c_not_found'])
 /** Refusals that trying again cannot change: their notice is only dismissed. */
 const FINAL_CODES: ReadonlySet<string> = new Set([
   'workspace_uploads',
@@ -113,7 +114,7 @@ const UPLOAD_STATES: Record<UploadState, { key: SandboxMessageKey; tone: StateTo
 /** The upload's state: a failure that needs a deploy, or a lost workspace, in its own words. */
 function uploadShown(current: SandboxStatus): { key: SandboxMessageKey; tone: StateTone } {
   const { state, reason } = current.upload
-  if (state === 'failed' && reason === 'deploy_needed') return { key: 'uploadDeployNeeded', tone: 'attention' }
+  if (state === 'failed' && (reason === 'deploy_needed' || reason === 'sandbox_changed')) return { key: 'uploadDeployNeeded', tone: 'attention' }
   if (state === 'failed' && (reason === 'workspace_not_found' || reason === 'workspace_list_unavailable')) return { key: 'uploadNotFound', tone: 'attention' }
   return UPLOAD_STATES[state]
 }
@@ -185,7 +186,7 @@ function Owner({ current, workspace, locale, ready, busy }: { current: SandboxSt
   const deploying = upload.state === 'deploying'
   const failed = upload.state === 'failed'
   const lost = failed && (upload.reason === 'workspace_not_found' || upload.reason === 'workspace_list_unavailable')
-  const needed = failed && upload.reason === 'deploy_needed'
+  const needed = failed && (upload.reason === 'deploy_needed' || upload.reason === 'sandbox_changed')
   // Reloading activates the version: only one whose last full deploy ended, while it is watched.
   const reloadable = upload.deployed && (upload.state === 'watching' || upload.state === 'uploading')
   const deploy: NoticeAction = { label: w('deployAgain'), icon: 'upload', disabled: busy || !ready, onPress: () => void act('sandbox.deploy') }
@@ -209,7 +210,7 @@ function Owner({ current, workspace, locale, ready, busy }: { current: SandboxSt
       {lost ? (
         <Notice tone="attention" title={w('uploadNotFound')} detail={wordSandboxError(locale, upload.reason ?? 'action_failed')} action={{ label: w('release'), icon: 'stop', disabled: busy, onPress: () => void act('sandbox.release') }} />
       ) : needed ? (
-        <Notice tone="attention" title={w('uploadDeployNeeded')} detail={wordSandboxError(locale, 'deploy_needed')} action={deploy} />
+        <Notice tone="attention" title={w('uploadDeployNeeded')} detail={wordSandboxError(locale, upload.reason ?? 'deploy_needed')} action={deploy} />
       ) : failed ? (
         <Notice tone="failed" title={w('failedTitle')} detail={wordSandboxError(locale, upload.reason ?? 'action_failed')} action={deploy} />
       ) : null}
@@ -371,7 +372,7 @@ function StuckGroup({ current, locale, busy }: { current: SandboxStatus; locale:
 /** What helps after a side action failed on its own: trying it again, or a deploy for a lost change. */
 function problemFix(action: SandboxAction, locale: string, busy: boolean): NoticeAction | undefined {
   const w = (key: SandboxMessageKey) => t(messages, locale, key)
-  const again: Partial<Record<SandboxAction, ActionRequest>> = { start: 'sandbox.start', stop: 'sandbox.stop', reload: 'sandbox.reload', upload: 'sandbox.deploy' }
+  const again: Partial<Record<SandboxAction, ActionRequest>> = { start: 'sandbox.start', stop: 'sandbox.stop', reload: 'sandbox.reload', upload: 'sandbox.deploy', deploy: 'sandbox.deploy' }
   const request = again[action]
   if (!request) return undefined
   return { label: request === 'sandbox.deploy' ? w('deployAgain') : w('retry'), icon: request === 'sandbox.deploy' ? 'upload' : 'refresh', disabled: busy, onPress: () => void act(request) }

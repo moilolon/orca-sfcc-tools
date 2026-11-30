@@ -7,7 +7,8 @@
 // What it shows comes from the worker, masked: a file's path in the workspace and the names a
 // problem's message is made of (an attribute, a template, a key). Never a host or a value of
 // dw.json. The words are this piece's (`i18n.ts`), from each problem's code.
-import { atom, Box, Button, Code, env, IconButton, Input, plugin, read, RelativeTime, Row, Select, Skeleton, Stack, Text, update, type OrcaNode, type PanelContext } from 'orca'
+import { atom, Box, Button, Code, env, IconButton, Input, read, RelativeTime, Row, Select, Skeleton, Stack, Text, update, type OrcaNode, type PanelContext } from 'orca'
+import { plugin } from '../../panel/bridge'
 import { t } from '../../core/i18n'
 import type { PanelSection } from '../../core/piece'
 import { Empty, ErrorState, ListRow, Notice, NoticeLine, PAGE_SIZE, ShowMore, StateBadge, StateMark, MAX_ROWS, type StateTone } from '../../panel/ui'

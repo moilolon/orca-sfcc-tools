@@ -8,7 +8,9 @@
 // sandbox by that id, so focusing another workspace never loses it; an answer made with another
 // configuration (a list already running when it was asked) does not count for it. Nothing global
 // changes: other pieces, and this one when nothing is followed, read the dw.json of the moment.
-// A list that is refused leaves the state unknown and breaks nothing else.
+// A list that is refused leaves the state unknown and breaks nothing else. A start or stop belongs
+// to the sandbox it began on: choosing another sandbox stops following it (`sandboxChanged`), and
+// no list asked before the change counts.
 import { B2cError, type B2c, type ConfigChoice } from '../../core/b2c'
 import type { SandboxAction, SandboxState, SandboxStatus } from './protocol'
 
@@ -83,6 +85,16 @@ function choiceOf(root: string | null | undefined): ConfigChoice {
   return root === undefined ? {} : { configRoot: root }
 }
 
+/**
+ * The code of a failure as the status says it: the runner's `sandbox_changed` (another sandbox
+ * than the one this read or operation began on) becomes `sandbox_switched`, worded for the
+ * sandbox's state rather than for an upload.
+ */
+function statusCodeOf(error: unknown): string {
+  const code = codeOf(error)
+  return code === 'sandbox_changed' ? 'sandbox_switched' : code
+}
+
 /** An id b2c can be given as it is: what the ODS API uses (a UUID) or `realm-instance`. */
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 
@@ -121,7 +133,7 @@ export type SandboxWatchDeps = {
 type Root = string | null | undefined
 
 /** A start or stop being followed: the configuration it was asked with, carried to its end. */
-type Following = { verb: 'start' | 'stop'; since: number; root: Root; id: string }
+type Following = { verb: 'start' | 'stop'; since: number; root: Root; id: string; sandboxId: string }
 
 export class SandboxWatch {
   private state: SandboxState = 'unknown'
@@ -131,12 +143,37 @@ export class SandboxWatch {
   private id: string | null = null
   /** The folder whose dw.json the list that gave `id` was read with. */
   private idRoot: Root = undefined
+  /** The id of the sandbox (`b2c.sandboxId`) the list that gave `id` was read on. */
+  private idSandbox: string | null = null
   private following: Following | null = null
   private timer: unknown = null
   private reading: Promise<void> | null = null
   private disposed = false
+  /** Raised each time another sandbox is chosen: what was asked before it no longer counts. */
+  private sandbox = 0
 
   constructor(private readonly deps: SandboxWatchDeps) {}
+
+  /**
+   * Another sandbox was chosen. A start or stop being followed belongs to the sandbox it began on:
+   * it stops being followed (the operation goes on on that sandbox, unseen here). The id the last
+   * list gave is dropped, and a list already running no longer counts: the state is unknown until
+   * the next read, which the caller asks for.
+   */
+  sandboxChanged(): void {
+    this.sandbox++
+    this.stopFollowing()
+    if (this.timer !== null) this.deps.timers.clearTimeout(this.timer)
+    this.timer = null
+    this.reading = null
+    this.id = null
+    this.idRoot = undefined
+    this.idSandbox = null
+    this.state = 'unknown'
+    this.reason = null
+    this.checkedAt = null
+    if (!this.disposed) this.deps.onChange()
+  }
 
   snapshot(): SandboxStatus['sandbox'] {
     return { state: this.state, following: this.following?.verb ?? null, reason: this.reason, checkedAt: this.checkedAt }
@@ -157,7 +194,12 @@ export class SandboxWatch {
 
   /** Reads the list again; one read at a time, a second caller shares it. */
   refresh(): Promise<void> {
-    if (!this.reading) this.reading = this.read().finally(() => (this.reading = null))
+    if (!this.reading) {
+      const reading: Promise<void> = this.read().finally(() => {
+        if (this.reading === reading) this.reading = null
+      })
+      this.reading = reading
+    }
     return this.reading
   }
 
@@ -166,11 +208,19 @@ export class SandboxWatch {
     return this.deps.configRoot ? await this.deps.configRoot() : undefined
   }
 
-  /** Lists the sandboxes with the dw.json of `root`, and finds ours (by `id` too, when given). */
-  private async list(root: Root, id?: string): Promise<{ id: string; state: string } | null> {
+  /**
+   * Lists the sandboxes with the dw.json of `root`, refused unless its sandbox is `sandboxId` when
+   * given, and finds ours (by `id` too, when given).
+   */
+  private async list(root: Root, id: string | undefined, sandboxId: string | null): Promise<{ id: string; state: string } | null> {
     const choice = choiceOf(root)
-    const { json } = await this.deps.b2c.run(['sandbox', 'list'], { role: 'sandbox', timeoutMs: LIST_TIMEOUT_MS, ...choice })
+    const { json } = await this.deps.b2c.run(['sandbox', 'list'], { role: 'sandbox', timeoutMs: LIST_TIMEOUT_MS, ...choice, ...(sandboxId ? { sandboxId } : {}) })
     return findSandbox(this.deps.b2c, json, choice, id)
+  }
+
+  /** The id of the sandbox the dw.json of `root` names now; null when none. */
+  private sandboxIdOf(root: Root): Promise<string | null> {
+    return this.deps.b2c.sandboxId(choiceOf(root)).catch(() => null)
   }
 
   /**
@@ -180,34 +230,40 @@ export class SandboxWatch {
    */
   private async read(): Promise<void> {
     const follow = this.following
+    const sandbox = this.sandbox
     const root = follow ? follow.root : await this.currentRoot()
-    const counts = () => !this.following || this.following.root === root
+    // A follow's list is read on the sandbox the operation began on; any other on the one named now.
+    const sandboxId = follow ? follow.sandboxId : await this.sandboxIdOf(root)
+    // An answer made before another sandbox was chosen does not count either.
+    const counts = () => sandbox === this.sandbox && (!this.following || this.following.root === root)
     try {
-      const found = await this.list(root, follow?.id)
+      const found = await this.list(root, follow?.id, sandboxId)
       if (!counts()) return
       this.checkedAt = this.deps.timers.now()
       this.deps.onProblem('status', null)
-      this.apply(found, root)
+      this.apply(found, root, sandboxId)
     } catch (error) {
       if (!counts()) return
       this.state = 'unknown'
-      this.reason = codeOf(error)
+      this.reason = statusCodeOf(error)
       this.deps.onProblem('status', this.reason)
     }
     if (!this.disposed) this.deps.onChange()
   }
 
-  /** What a list made with the dw.json of `root` found. */
-  private apply(found: { id: string; state: string } | null, root: Root): void {
+  /** What a list made with the dw.json of `root`, on the sandbox `sandboxId`, found. */
+  private apply(found: { id: string; state: string } | null, root: Root, sandboxId: string | null): void {
     if (!found) {
       this.id = null
       this.idRoot = undefined
+      this.idSandbox = null
       this.state = 'unknown'
       this.reason = 'sandbox_not_listed'
       this.stopFollowing()
     } else {
       this.id = found.id
       this.idRoot = root
+      this.idSandbox = sandboxId
       this.reason = null
       this.settle(stateOf(found.state), found.state)
     }
@@ -236,45 +292,53 @@ export class SandboxWatch {
   /**
    * Fires `sandbox start` or `stop` with the configuration in force now and follows it on the list
    * with that configuration. Throws, before running anything, when the sandbox was not found, is
-   * busy or is already in that state. When the last list was made with another dw.json, the list
-   * is read again with this one first, so the id fired is the one this dw.json names.
+   * busy or is already in that state. When the last list was made with another dw.json, or on
+   * another sandbox, the list is read again with this one first, so the id fired is the one this
+   * dw.json names. The start or stop, and every list of its follow, carry the id of the sandbox it
+   * began on: the runner refuses them on any other (`sandbox_changed`, said `sandbox_switched`).
    */
   async fire(verb: 'start' | 'stop'): Promise<void> {
     if (this.following) throw new SandboxError('sandbox_busy')
+    const sandbox = this.sandbox
     const root = await this.currentRoot()
+    if (this.following) throw new SandboxError('sandbox_busy')
+    const sandboxId = await this.sandboxIdOf(root)
+    if (!sandboxId) throw new SandboxError('sandbox_not_ready')
     if (this.following) throw new SandboxError('sandbox_busy')
     let id = this.id
     let state = this.state
-    if (this.idRoot !== root) {
+    if (this.idRoot !== root || (this.id !== null && this.idSandbox !== sandboxId)) {
       let found: { id: string; state: string } | null
       try {
-        found = await this.list(root)
+        found = await this.list(root, undefined, sandboxId)
       } catch (error) {
-        throw new SandboxError(codeOf(error))
+        throw new SandboxError(statusCodeOf(error))
       }
       if (this.following) throw new SandboxError('sandbox_busy')
       this.checkedAt = this.deps.timers.now()
-      this.apply(found, root)
+      this.apply(found, root, sandboxId)
       this.deps.onChange()
       id = found?.id ?? null
       state = found ? stateOf(found.state) : 'unknown'
     }
+    // Another sandbox was chosen while the list was read: the id found is not that one's.
+    if (sandbox !== this.sandbox) throw new SandboxError('sandbox_switched')
     if (state === 'busy') throw new SandboxError('sandbox_busy')
     if (!id || state === 'unknown') throw new SandboxError('sandbox_not_listed')
     if (verb === 'start' && state === 'started') throw new SandboxError('sandbox_already_started')
     if (verb === 'stop' && state === 'stopped') throw new SandboxError('sandbox_already_stopped')
     if (!SAFE_ID.test(id)) throw new SandboxError('sandbox_not_listed')
-    const following: Following = { verb, since: this.deps.timers.now(), root, id }
+    const following: Following = { verb, since: this.deps.timers.now(), root, id, sandboxId }
     this.following = following
     this.state = 'busy'
     this.deps.onChange()
     // Not awaited: the operation is followed on the list, never on b2c.
-    void this.deps.b2c.run(['sandbox', verb, id], { role: 'sandbox', timeoutMs: LIST_TIMEOUT_MS, ...choiceOf(root) }).then(
+    void this.deps.b2c.run(['sandbox', verb, id], { role: 'sandbox', timeoutMs: LIST_TIMEOUT_MS, sandboxId, ...choiceOf(root) }).then(
       () => this.deps.onProblem(verb, null),
       (error) => {
         if (this.following !== following) return
         this.stopFollowing()
-        this.deps.onProblem(verb, codeOf(error))
+        this.deps.onProblem(verb, statusCodeOf(error))
         void this.refresh()
       }
     )

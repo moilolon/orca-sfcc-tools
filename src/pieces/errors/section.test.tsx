@@ -3,12 +3,14 @@
 // placeholders as code, and frames), an environment not ready, a read that failed, and Spanish.
 import { messages as pieceMessages } from './i18n'
 import { NOTICE_MAX_CHARS } from '../../panel/ui'
-import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
+import { afterEach, assert, mount, test, type TestPanel } from 'orca/testing'
 import * as panelModule from '../../panel/panel'
 import { READY_STATUS } from '../../panel/scenarios'
 import type { Role } from '../../core/instances'
 import type { ErrorRow, RoleErrors } from './protocol'
 import { scenarios } from './scenarios'
+import { refusedAnswer } from '../../core/refusal'
+import { orcaHost } from '../../core/test-support'
 
 let panel: TestPanel | undefined
 afterEach(() => panel?.unmount())
@@ -48,7 +50,7 @@ async function open(state: (role: Role) => RoleErrors, options: { locale?: strin
     sent.push({ name, input })
     return state((input as { role: Role }).role)
   }
-  const host = mockHost({
+  const host = orcaHost({
     capabilities: CAPABILITIES,
     requests: {
       'core.status': () => READY_STATUS,
@@ -250,7 +252,7 @@ test('Read now shows the read running at once, and its rows when the worker tell
 test('an older answer that arrives after a newer one is dropped: Read now never sticks on Reading…', async () => {
   const version = (seq: number) => ({ worker: 'worker-a', seq })
   let latest = answer('sandbox', { version: version(1) })
-  const host = mockHost({
+  const host = orcaHost({
     capabilities: CAPABILITIES,
     requests: {
       'core.status': () => READY_STATUS,
@@ -297,7 +299,7 @@ test('in Spanish', async () => {
 
 test('every scenario of the piece draws its view without an error, the detail ones their detail', async () => {
   for (const [name, scenario] of Object.entries(scenarios)) {
-    const host = mockHost({ capabilities: CAPABILITIES, ...scenario, requests: { 'core.status': () => READY_STATUS, ...scenario.requests } })
+    const host = orcaHost({ capabilities: CAPABILITIES, ...scenario, requests: { 'core.status': () => READY_STATUS, ...scenario.requests } })
     panel = await mount(panelModule, { host, persisted: { plugin: { view: 'errors', ...scenario.persisted?.plugin } } })
     assert.deepEqual(panel.errors, [], name)
     assert.deepEqual(panel.warnings, [], name)
@@ -315,4 +317,18 @@ test('every text the view draws fits two lines of a 300 px sidebar, in both lang
       if (!notDrawn.test(key)) assert.ok(value.length <= NOTICE_MAX_CHARS, `${language} ${key}: ${value.length} characters`)
     }
   }
+})
+
+test('review round 4: a list the worker refuses reaches the view across Orca with its code, in its own words', async () => {
+  // The seen list in the data folder cannot be read: the bridged worker answers its code.
+  const host = orcaHost({
+    capabilities: CAPABILITIES,
+    requests: {
+      'core.status': () => READY_STATUS,
+      'errors.list': (() => refusedAnswer('data_file_invalid')) as never
+    }
+  })
+  panel = await mount(panelModule, { host, locale: 'en', persisted: { plugin: { view: 'errors' } } })
+  assert.ok(panel.find({ text: 'The seen list in the data folder is damaged.' }), panel.summary().join(' | '))
+  assert.equal(panel.find({ text: /could not be completed/ }), null, 'not a generic failure')
 })

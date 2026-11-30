@@ -57,6 +57,28 @@ const CORE_SCENARIOS: PieceScenarios = {
       'core.status': (): CoreStatus => ({ ...READY_STATUS, workspace: { name: 'garden-shop-feature-a-very-long-branch-name-for-the-row', reason: 'uploading' } })
     }
   },
+  /** A stubbed answer: the file lists two other sandboxes under `configs`; its plain keys are used. */
+  selectorPlainKeys: {
+    requests: { 'core.status': (): CoreStatus => ({ ...READY_STATUS, sandbox: { names: ['alpha', 'beta'], chosen: null } }) }
+  },
+  /** A stubbed answer: the file names its plain keys' sandbox `garden`, which is the one used. */
+  selectorPlainNamed: {
+    requests: { 'core.status': (): CoreStatus => ({ ...READY_STATUS, sandbox: { names: ['alpha', 'beta'], chosen: null, plain: 'garden' } }) }
+  },
+  /** A stubbed answer: the entry `beta` of `configs` is the sandbox. */
+  selectorEntry: {
+    requests: { 'core.status': (): CoreStatus => ({ ...READY_STATUS, sandbox: { names: ['alpha', 'beta'], chosen: 'beta' } }) }
+  },
+  /** A stubbed answer: the entry chosen, `gamma`, is no longer listed, so the sandbox has none. */
+  selectorNotListed: {
+    requests: {
+      'core.status': (): CoreStatus => ({
+        ...READY_STATUS,
+        instances: { ...READY_STATUS.instances, sandbox: 'incomplete' },
+        sandbox: { names: ['alpha', 'beta'], chosen: 'gamma' }
+      })
+    }
+  },
   /** The worker does not answer in time: the setup view's error state, with its retry. */
   workerTimeout: {
     requests: {

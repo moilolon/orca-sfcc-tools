@@ -55,11 +55,15 @@ const CODES = [
   'role_not_configured',
   'credentials_missing',
   'value_invalid',
+  'auth_method_invalid',
   'flag_not_allowed',
   'unsafe_argument',
   'cwd_not_found',
   'config_invalid',
   'config_root_refused',
+  'sandbox_not_found',
+  'sandbox_changed',
+  'sandbox_file_changed',
   'timeout',
   'action_failed'
 ]

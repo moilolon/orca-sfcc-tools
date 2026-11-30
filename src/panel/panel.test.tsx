@@ -6,8 +6,9 @@
 // written in this file, and the plugin's own panel only against what `SECTIONS` and the piece
 // ids say, so a phase that delivers a piece from its folder never has to edit this file.
 import { atom, Button, plugin, read, Row, set, Stack, Text, Tree, type OrcaNode } from 'orca'
-import { afterEach, assert, hostError, mockHost, mount, test, type TestPanel } from 'orca/testing'
+import { afterEach, assert, hostError, mount, test, type TestPanel } from 'orca/testing'
 import { PIECE_IDS, type PanelSection } from '../core/piece'
+import { refusedAnswer } from '../core/refusal'
 import type { CoreStatus } from '../protocol'
 import * as panelModule from './panel'
 import { createPanel, ORCA_LIMITS, SLOW_VIEW_MS, treeCost, VIEW_BUDGET } from './panel'
@@ -16,6 +17,7 @@ import { mergeScenarios, opensOwnView, READY_STATUS, viewOf as namedView } from 
 import { SECTIONS } from './sections'
 import { Actions, Group, ListRow, StateBadge } from './ui'
 import { BAR_KEY, SETUP_VIEW, viewBoxKey } from './views'
+import { orcaHost } from '../core/test-support'
 
 let panel: TestPanel | undefined
 afterEach(() => panel?.unmount())
@@ -38,7 +40,7 @@ const MISSING: CoreStatus = {
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 
 function hostAnswering(status: CoreStatus | Error, settings: Record<string, string> = {}) {
-  return mockHost({
+  return orcaHost({
     capabilities: CAPABILITIES,
     settings,
     requests: {
@@ -704,7 +706,7 @@ test('every scenario names the view it draws: a piece’s its own, core’s the 
 async function viewDrawnBy(module: Parameters<typeof mount>[0], scenario: (typeof CHECKS)[string]): Promise<string | null> {
   const { persisted, theme, events, ...hostOptions } = scenario
   void events
-  panel = await mount(module, { host: mockHost({ capabilities: CAPABILITIES, ...hostOptions }), persisted, theme, locale: 'en' })
+  panel = await mount(module, { host: orcaHost({ capabilities: CAPABILITIES, ...hostOptions }), persisted, theme, locale: 'en' })
   const drawn = openView(panel)
   panel.unmount()
   panel = undefined
@@ -807,7 +809,7 @@ test('every check scenario of the plugin draws the view it names', async () => {
 
 test('the panel’s checks hold core’s scenarios first, then only scenarios named after a piece', () => {
   const names = Object.keys(CHECKS)
-  const core = ['found', 'wrongPath', 'configured', 'missing', 'invalidConfig', 'customConfigFile', 'keptWorkspace', 'uploadingWorkspace', 'workerTimeout']
+  const core = ['found', 'wrongPath', 'configured', 'missing', 'invalidConfig', 'customConfigFile', 'keptWorkspace', 'uploadingWorkspace', 'selectorPlainKeys', 'selectorPlainNamed', 'selectorEntry', 'selectorNotListed', 'workerTimeout']
   assert.deepEqual(names.slice(0, core.length), core)
   // However many the pieces have added from their folders, each one is a piece's and is drawn
   // over a stubbed setup.
@@ -983,4 +985,168 @@ test('a view that takes too long to draw is not drawn again until it is reset: a
   set(tick, 1)
   await panel.settled()
   assert.match(panel.summary().join('\n'), /Errores ha tardado demasiado en dibujarse/)
+})
+
+// ---------------------------------------------------------------------------------------------
+// The sandbox, among the file's configs
+
+/** A worker whose file lists `names` under `configs`, `chosen` the sandbox; each choice is kept. */
+function hostChoosing(names: string[], chosen: string | null) {
+  const asked: unknown[] = []
+  // A name the file no longer lists leaves the sandbox incomplete, as the worker says it.
+  const missing = chosen !== null && !names.includes(chosen)
+  let current: CoreStatus = { ...FOUND, instances: { ...FOUND.instances, sandbox: missing ? 'incomplete' : 'ready' }, sandbox: { names, chosen } }
+  const host = orcaHost({
+    capabilities: CAPABILITIES,
+    requests: {
+      'core.status': () => current,
+      'core.chooseSandbox': (input: { name: string | null }) => {
+        asked.push({ name: input.name })
+        current = { ...current, instances: { ...current.instances, sandbox: 'ready' }, sandbox: { names, chosen: input.name } }
+        return current
+      }
+    }
+  })
+  return { host, asked }
+}
+
+test('the sandbox is chosen in the setup view only when the file lists others, by their names and nothing else of the file', async () => {
+  panel = await mount(CORE, { host: hostAnswering(FOUND), locale: 'en' })
+  assert.equal(panel.find({ type: 'Select' }), null, 'no other sandbox: no choice')
+  panel.unmount()
+
+  const { host, asked } = hostChoosing(['alpha', 'beta'], null)
+  panel = await mount(CORE, { host, locale: 'en' })
+  assert.ok(panel.find({ type: 'Select', label: 'Sandbox to use' }))
+  assert.ok(!panel.summary().join('\n').includes('Sandbox not in dw.json'))
+  await panel.select({ type: 'Select', label: 'Sandbox to use' }, 'name:beta')
+  assert.deepEqual(asked, [{ name: 'beta' }])
+  await panel.select({ type: 'Select', label: 'Sandbox to use' }, 'keys')
+  assert.deepEqual(asked, [{ name: 'beta' }, { name: null }])
+  assert.deepEqual(panel.errors, [])
+  assert.deepEqual(panel.refusals, [])
+})
+
+test('a sandbox chosen that the file no longer lists is said, with one button back to the plain keys, in both languages', async () => {
+  for (const [locale, title, reason, button] of [
+    ['en', 'Sandbox not in dw.json', 'Not in dw.json any more', 'Use dw.json keys'],
+    ['es', 'El sandbox ya no está en dw.json', 'Ya no está en dw.json', 'Usar claves de dw.json']
+  ] as const) {
+    const { host, asked } = hostChoosing(['alpha', 'beta'], 'gamma')
+    panel = await mount(CORE, { host, locale })
+    assert.ok(panel.summary().join('\n').includes(title), `${locale}: the notice`)
+    assert.ok(panel.find({ text: reason }), `${locale}: the sandbox row says why`)
+    await panel.press({ type: 'Button', text: button })
+    assert.deepEqual(asked, [{ name: null }])
+    assert.ok(!panel.summary().join('\n').includes(title), `${locale}: the answer is drawn`)
+    panel.unmount()
+  }
+})
+
+test('the core scenarios of the sandbox choice draw the setup view with the choice', async () => {
+  for (const name of ['selectorPlainKeys', 'selectorEntry', 'selectorNotListed']) {
+    const status = (CHECKS[name].requests?.['core.status'] as () => CoreStatus)()
+    assert.deepEqual(status.sandbox?.names, ['alpha', 'beta'], name)
+  }
+  assert.equal((CHECKS.selectorEntry.requests?.['core.status'] as () => CoreStatus)().sandbox?.chosen, 'beta')
+  assert.equal((CHECKS.selectorNotListed.requests?.['core.status'] as () => CoreStatus)().instances.sandbox, 'incomplete')
+})
+
+test('a name no longer listed, of the longest a file may hold, still fits two lines at 300 px in both languages', () => {
+  const longest = 'n'.repeat(64)
+  for (const locale of ['en', 'es']) {
+    const label = panelModule.sandboxNotListedLabel(locale, longest)
+    assert.ok(label.length <= 76, `${locale}: ${label.length} characters`)
+    assert.ok(label.startsWith('nnnn') && label.includes('…'), label)
+  }
+  // A short name is shown whole.
+  assert.equal(panelModule.sandboxNotListedLabel('en', 'gamma'), 'gamma (not listed)')
+})
+
+test('review fault 4: a choice the worker refuses as made for another file shows the setup as it is, with no error', async () => {
+  let file = 'token-of-shop'
+  // The other file's choice, as the worker answers with it.
+  let chosen: string | null = null
+  const host = orcaHost({
+    capabilities: CAPABILITIES,
+    requests: {
+      'core.status': () => ({ ...FOUND, sandbox: { names: ['alpha', 'beta'], chosen, file } }),
+      // A refusal as the bridged worker answers it, which Orca passes to the panel as a value.
+      'core.chooseSandbox': (input: { name: string | null; file: string }) => {
+        if (input.file !== file) return refusedAnswer('sandbox_file_changed') as never
+        chosen = input.name
+        return { ...FOUND, sandbox: { names: ['alpha', 'beta'], chosen, file } }
+      }
+    }
+  })
+  panel = await mount(CORE, { host, locale: 'en' })
+  // The workspace worked on changed since the names were shown; its file has beta chosen.
+  file = 'token-of-fix'
+  chosen = 'beta'
+  await panel.select({ type: 'Select', label: 'Sandbox to use' }, 'name:alpha')
+  const sent = host.calls.filter((call) => call.method === 'plugin.request' && (call.params as { name?: string }).name === 'core.chooseSandbox')
+  assert.deepEqual((sent[0].params as { input: unknown }).input, { name: 'alpha', file: 'token-of-shop' })
+  assert.equal(panel.find({ type: 'Select', label: 'Sandbox to use' })?.props.value, 'name:beta', 'the choice as it is in the file now worked on')
+  assert.ok(!panel.summary().join('\n').includes('Something went wrong'))
+  // Now with the fix's token: chosen.
+  await panel.select({ type: 'Select', label: 'Sandbox to use' }, 'name:alpha')
+  assert.deepEqual((host.calls.filter((call) => call.method === 'plugin.request' && (call.params as { name?: string }).name === 'core.chooseSandbox').at(-1)?.params as { input: unknown }).input, { name: 'alpha', file: 'token-of-fix' })
+})
+
+test('review round 3: a name the file no longer lists, refused, says so and shows the setup as it is', async () => {
+  let names = ['alpha', 'beta']
+  const host = orcaHost({
+    capabilities: CAPABILITIES,
+    requests: {
+      'core.status': () => ({ ...FOUND, sandbox: { names, chosen: null, file: 'token' } }),
+      'core.chooseSandbox': () => refusedAnswer('sandbox_not_found') as never
+    }
+  })
+  panel = await mount(CORE, { host, locale: 'en' })
+  // beta left the file since its names were shown.
+  names = ['alpha']
+  await panel.select({ type: 'Select', label: 'Sandbox to use' }, 'name:beta')
+  // The setup is read again: beta is no longer offered.
+  const offered = (panel.find({ type: 'Select', label: 'Sandbox to use' })?.props.options as { value: string }[] | undefined)?.map((option) => option.value)
+  assert.deepEqual(offered, ['keys', 'name:alpha'])
+  assert.ok(panel.find({ text: 'The sandbox chosen is no longer in dw.json.' }), panel.summary().join(' | '))
+  assert.equal(panel.find({ type: 'Select', label: 'Sandbox to use' })?.props.value, 'keys')
+})
+
+test('the plain keys’ sandbox shows the name the file gives it; one equal to an entry’s is told apart; both languages fit', async () => {
+  // Named: the name, in place of dw.json keys; the not-listed notice goes back to it by name.
+  const named = orcaHost({ capabilities: CAPABILITIES, requests: { 'core.status': () => ({ ...FOUND, instances: { ...FOUND.instances, sandbox: 'incomplete' }, sandbox: { names: ['alpha', 'beta'], chosen: 'gamma', file: 't', plain: 'garden' } }) } })
+  panel = await mount(CORE, { host: named, locale: 'en' })
+  const offered = () => (panel?.find({ type: 'Select' })?.props.options as { value: string; label: string }[]).map((option) => `${option.value}=${option.label}`)
+  assert.deepEqual(offered().slice(0, 3), ['keys=garden', 'name:alpha=alpha', 'name:beta=beta'])
+  assert.ok(panel.find({ type: 'Button', text: 'Use garden' }))
+  panel.unmount()
+  // The same name as an entry: both offered, told apart, each its own value.
+  const same = orcaHost({ capabilities: CAPABILITIES, requests: { 'core.status': () => ({ ...FOUND, sandbox: { names: ['alpha', 'beta'], chosen: null, file: 't', plain: 'alpha' } }) } })
+  panel = await mount(CORE, { host: same, locale: 'en' })
+  assert.deepEqual(offered(), ['keys=alpha (dw.json keys)', 'name:alpha=alpha', 'name:beta=beta'])
+  panel.unmount()
+  // None: dw.json keys, as before.
+  panel = await mount(CORE, { host: orcaHost({ capabilities: CAPABILITIES, requests: { 'core.status': () => ({ ...FOUND, sandbox: { names: ['alpha'], chosen: null, file: 't', plain: null } }) } }), locale: 'es' })
+  assert.deepEqual(offered()[0], 'keys=Claves de dw.json')
+  // The longest names a file may hold fit two lines at 300 px in both languages.
+  const longest = 'n'.repeat(64)
+  for (const locale of ['en', 'es']) {
+    assert.ok(panelModule.sandboxPlainLabel(locale, longest, [longest]).length <= 76, locale)
+    assert.equal(panelModule.sandboxPlainLabel(locale, longest, []), longest)
+  }
+})
+
+test('review round 5: the button back to the plain keys is a label of 24 characters at most, the longest name in both languages', () => {
+  const longest = 'n'.repeat(64)
+  for (const locale of ['en', 'es']) {
+    const label = panelModule.sandboxUseLabel(locale, longest)
+    assert.ok(label.length <= panelModule.LABEL_MAX_CHARS, `${locale}: ${label}`)
+    assert.ok(panelModule.sandboxUseLabel(locale, null).length <= panelModule.LABEL_MAX_CHARS)
+  }
+  assert.equal(panelModule.sandboxUseLabel('en', longest), 'Use dw.json keys')
+  assert.equal(panelModule.sandboxUseLabel('es', longest), 'Usar claves de dw.json')
+  // A short name keeps its words.
+  assert.equal(panelModule.sandboxUseLabel('en', 'garden'), 'Use garden')
+  assert.equal(panelModule.sandboxUseLabel('es', 'garden'), 'Usar garden')
 })

@@ -403,3 +403,23 @@ test('a moved lock and a breaker a killed taker left behind are swept once old',
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('a list is a role’s, or a sandbox’s of configs as sandbox:<name>; the lists never mix, and no other key is taken', async () => {
+  const root = folder()
+  try {
+    const path = join(root, 'seen.json')
+    const store = createSeenFileStore(path)
+    const seen = createSeenList(store)
+    await seen.record('sandbox', [{ signature: 'plain', at: 1, sample: SAMPLE }])
+    await seen.record('sandbox:alpha', [{ signature: 'alpha', at: 2, sample: SAMPLE }])
+    await seen.record('sandbox:with spaces', [{ signature: 'spaces', at: 3, sample: SAMPLE }])
+    assert.deepEqual((await seen.list('sandbox')).map((row) => row.signature), ['plain'])
+    assert.deepEqual((await seen.list('sandbox:alpha')).map((row) => row.signature), ['alpha'])
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(path, 'utf8')).roles).sort(), ['sandbox', 'sandbox:alpha', 'sandbox:with spaces'])
+    for (const key of ['seen.sandbox:', `seen.sandbox:${'x'.repeat(65)}`, 'seen.sandbox:a\nb', 'seen.other:alpha', 'seen.Sandbox', 'cursor.sandbox']) {
+      await assert.rejects(store.get(key, null), (error: unknown) => error instanceof DataFileError)
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

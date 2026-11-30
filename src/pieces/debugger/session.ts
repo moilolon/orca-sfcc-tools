@@ -42,7 +42,12 @@ export type SessionSnapshot = {
   verified: Record<string, VerifiedLine[]>
 }
 
-export type CleanFlag = { get(): Promise<boolean>; set(unclean: boolean): Promise<void> }
+/**
+ * Whether a debugger client may be left on a sandbox, kept per sandbox (`sandbox`: the id of the
+ * sandbox the session began on, undefined for a session started with none). A session cleans up
+ * only the sandbox it runs on, so a flag of another sandbox waits until that one is chosen again.
+ */
+export type CleanFlag = { get(sandbox: string | undefined): Promise<boolean>; set(unclean: boolean, sandbox: string | undefined): Promise<void> }
 
 export type SessionDeps = {
   b2c: Pick<B2c, 'start' | 'mask'>
@@ -83,6 +88,8 @@ type Connection = {
   client: DapClient
   /** Whether `launch` was ever written: from then on a debugger client may exist on the instance. */
   launched: boolean
+  /** The id of the sandbox this adapter was started on (expected by the runner), or none. */
+  sandbox: string | undefined
   /** The `launch` still waiting for its answer: a disconnect waits for it, or it could land first. */
   launching: Promise<unknown> | null
   /** Set once `close` began, so every caller shares the one close. */
@@ -132,6 +139,8 @@ export function createSession(deps: SessionDeps) {
   const mask = async (text: string) => cut(await deps.b2c.mask(text))
 
   let root: string | null = null
+  /** The id of the sandbox the session began on, carried by every adapter it starts. */
+  let expected: string | undefined
   let conn: Connection | null = null
   let stopping: Promise<void> | null = null
   /** Every adapter started and not yet closed, the cleanup session's included. */
@@ -192,8 +201,10 @@ export function createSession(deps: SessionDeps) {
       role: 'sandbox',
       cwd,
       // The dw.json of the folder debugged, named: a focus change since it was chosen cannot
-      // hand b2c another workspace's sandbox.
+      // hand b2c another workspace's sandbox; and the sandbox it began on, which the runner
+      // checks on that same read (`sandbox_changed` on any other).
       configRoot: cwd,
+      ...(expected ? { sandboxId: expected } : {}),
       // stdout is the protocol and nothing else; stderr is b2c's log, masked by the runner.
       onStdout: (chunk) => (client ? client.receive(chunk) : early.push(chunk)),
       onEvent: (event) => {
@@ -218,6 +229,7 @@ export function createSession(deps: SessionDeps) {
       running,
       client,
       launched: false,
+      sandbox: expected,
       launching: null,
       closing: null,
       lastStderr: null,
@@ -290,7 +302,7 @@ export function createSession(deps: SessionDeps) {
       if (!(await within(connection.running.exited, timeouts.exitMs))) connection.running.stop()
       connection.client.close()
       opened.delete(connection)
-      if (clean && connection.launched && ![...opened].some((other) => other.launched)) await deps.unclean.set(false)
+      if (clean && connection.launched && ![...opened].some((other) => other.launched && other.sandbox === connection.sandbox)) await deps.unclean.set(false, connection.sandbox)
       return clean
     })()
     return connection.closing
@@ -501,7 +513,7 @@ export function createSession(deps: SessionDeps) {
      * Starts a session in `cwd` (the workspace's folder) with `files` as its breakpoints. Answers
      * once it is attached or failed; never throws.
      */
-    async start(cwd: string, files: readonly BreakpointFile[]): Promise<SessionSnapshot> {
+    async start(cwd: string, files: readonly BreakpointFile[], sandboxId?: string): Promise<SessionSnapshot> {
       if (disposed) {
         deps.log('start refused: the worker is stopping')
         return state
@@ -515,13 +527,15 @@ export function createSession(deps: SessionDeps) {
         if (token !== attempt || disposed) throw new Cancelled()
       }
       root = cwd
+      expected = sandboxId
       halted.clear()
       framePaths = new Map()
       update(empty('connecting'))
       const run = async (): Promise<SessionSnapshot> => {
         let connection: Connection | null = null
         try {
-          if (await deps.unclean.get()) {
+          // Only a client this session's own sandbox may hold is cleaned up, there (`expected`).
+          if (await deps.unclean.get(expected)) {
             live()
             await cleanup(cwd, live)
           }
@@ -534,7 +548,7 @@ export function createSession(deps: SessionDeps) {
           await connection.client.request('initialize', initializeArguments())
           live()
           // From here a debugger client may exist on the instance until a disconnect is answered.
-          await deps.unclean.set(true)
+          await deps.unclean.set(true, expected)
           live()
           const initialized = connection.waitEvent('initialized', timeouts.launchMs)
           initialized.catch(() => {})
@@ -583,9 +597,10 @@ export function createSession(deps: SessionDeps) {
      * Disconnects (which releases a halted request), closes the adapter and answers once it ended.
      * A start under way is overtaken: it writes nothing more, and what it opened is closed. Ends
      * with `disconnect_unconfirmed` when the instance may still hold the debugger client (a
-     * disconnect got no answer), which the next start cleans up.
+     * disconnect got no answer), which the next start cleans up; else with `reason`, why it was
+     * stopped when not by a person (`sandbox_changed`: another sandbox was chosen).
      */
-    async stop(): Promise<SessionSnapshot> {
+    async stop(reason: string | null = null): Promise<SessionSnapshot> {
       if (stopping) {
         await stopping
         return state
@@ -609,8 +624,8 @@ export function createSession(deps: SessionDeps) {
         if (stopping === done) stopping = null
         halted.clear()
         framePaths = new Map()
-        const unconfirmed = await deps.unclean.get().catch(() => true)
-        update({ ...empty('ended'), reason: unconfirmed ? 'disconnect_unconfirmed' : null })
+        const unconfirmed = await deps.unclean.get(expected).catch(() => true)
+        update({ ...empty('ended'), reason: unconfirmed ? 'disconnect_unconfirmed' : reason })
       }
       return state
     },

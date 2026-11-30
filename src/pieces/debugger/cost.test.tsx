@@ -1,10 +1,11 @@
 // What drawing the debugger view costs with a long script open: its lines are computed once per
 // change, a page at a time, a post that changes nothing draws nothing, and a breakpoint toggled
 // draws the view once.
-import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
+import { afterEach, assert, mount, test, type TestPanel } from 'orca/testing'
 import type { DebuggerScripts, DebuggerSource, DebuggerState } from './protocol'
 import { builds, section, WINDOW_LINES } from './section'
 import { treeCost, VIEW_BUDGET } from '../../panel/panel'
+import { orcaHost } from '../../core/test-support'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 const PATH = 'cartridges/app_example/cartridge/scripts/long.js'
@@ -34,7 +35,7 @@ test('a 3,000-line script: a window of lines, one draw per change and none for a
       }
     },
     {
-      host: mockHost({
+      host: orcaHost({
         capabilities: CAPABILITIES,
         requests: {
           'debugger.state': () => state,
@@ -89,7 +90,7 @@ test('a 10,000-line script of the longest lines, paged from the first line to th
   panel = await mount(
     { setup: section.setup, default: () => section.render('en') },
     {
-      host: mockHost({ capabilities: CAPABILITIES, requests: { 'debugger.state': () => STATE, 'debugger.scripts': () => SCRIPTS, 'debugger.source': () => LONG } }),
+      host: orcaHost({ capabilities: CAPABILITIES, requests: { 'debugger.state': () => STATE, 'debugger.scripts': () => SCRIPTS, 'debugger.source': () => LONG } }),
       persisted: { plugin: { debuggerScript: PATH } }
     }
   )
@@ -128,7 +129,7 @@ test('a cartridge of 20,000 scripts in one folder, open: its tree is built once 
       }
     },
     {
-      host: mockHost({ capabilities: CAPABILITIES, requests: { 'debugger.state': () => state, 'debugger.scripts': () => BIG } }),
+      host: orcaHost({ capabilities: CAPABILITIES, requests: { 'debugger.state': () => state, 'debugger.scripts': () => BIG } }),
       persisted: { plugin: { debuggerWorkspace: 'w-example', debuggerScriptsOpen: ['c:cartridges/app_big', 'd:cartridges/app_big/cartridge', 'd:cartridges/app_big/cartridge/scripts'] } }
     }
   )
@@ -166,7 +167,7 @@ test('an open script’s rows are built once per change of the script, its windo
   panel = await mount(
     { setup: section.setup, default: () => section.render('en') },
     {
-      host: mockHost({
+      host: orcaHost({
         capabilities: CAPABILITIES,
         requests: {
           'debugger.state': () => state,

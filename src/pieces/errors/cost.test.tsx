@@ -1,11 +1,12 @@
 // What drawing the errors view costs with many errors: each list is drawn a page at a time, an
 // answer that changes nothing draws nothing, and the worker's event draws the view once.
-import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
+import { afterEach, assert, mount, test, type TestPanel } from 'orca/testing'
 import type { Role } from '../../core/instances'
 import { MAX_ROWS, PAGE_SIZE } from '../../panel/ui'
 import { treeCost, VIEW_BUDGET } from '../../panel/panel'
 import type { ErrorRow, RoleErrors } from './protocol'
 import { section } from './section'
+import { orcaHost } from '../../core/test-support'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 const NOW = Date.now()
@@ -42,7 +43,7 @@ test('500 errors: a page of each list drawn, few nodes, one draw per change and 
         return section.render('en')
       }
     },
-    { host: mockHost({ capabilities: CAPABILITIES, requests: { 'errors.list': ({ role }: { role: Role }) => answer(role) } }) }
+    { host: orcaHost({ capabilities: CAPABILITIES, requests: { 'errors.list': ({ role }: { role: Role }) => answer(role) } }) }
   )
   const firstMs = performance.now() - started
   assert.deepEqual(panel.errors, [])
@@ -80,7 +81,7 @@ test('500 errors with both lists shown to their cap: an ordinary view, drawn, un
     intervalMinutes: 5,
     rows: rows().map((row) => ({ ...row, message: `${row.message} ${'word '.repeat(52)}`.slice(0, 290) }))
   })
-  panel = await mount({ setup: section.setup, default: () => section.render('en') }, { host: mockHost({ capabilities: CAPABILITIES, requests: { 'errors.list': ({ role }: { role: Role }) => long(role) } }) })
+  panel = await mount({ setup: section.setup, default: () => section.render('en') }, { host: orcaHost({ capabilities: CAPABILITIES, requests: { 'errors.list': ({ role }: { role: Role }) => long(role) } }) })
   for (;;) {
     const more = panel.findAll({ type: 'Button' }).find((button) => /^Show \d+ more$/.test(button.text))
     if (!more) break

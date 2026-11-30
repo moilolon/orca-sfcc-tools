@@ -14,7 +14,7 @@ export type SandboxState = 'started' | 'stopped' | 'busy' | 'unknown'
 export type UploadState = 'none' | 'deploying' | 'watching' | 'uploading' | 'failed'
 
 /** The side actions whose last failure the section shows. */
-export type SandboxAction = 'status' | 'start' | 'stop' | 'reload' | 'delete' | 'upload'
+export type SandboxAction = 'status' | 'start' | 'stop' | 'reload' | 'delete' | 'upload' | 'pick' | 'deploy' | 'release' | 'forget'
 
 export type SandboxWorkspace = {
   id: string

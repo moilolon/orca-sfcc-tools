@@ -3,7 +3,9 @@
 // never decides who uploads.
 import { assert, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { bridgedOrca } from '../../core/bridge'
 import { translator } from '../../core/i18n'
+import { acrossOrca, answered } from '../../core/refusal'
 import type { PieceContext } from '../../core/piece'
 import { plainSettings } from '../../core/test-support'
 import type { SandboxStatus } from './protocol'
@@ -11,7 +13,7 @@ import { STATUS_ITEM, UPLOAD_ITEM } from './status-bar'
 import { coded, FakeB2c, FakeTimers, FIX, fakeWorkspaces, memoryStorage, pieceStore, REMOTE, SANDBOX_HOST, settle, SHOP, type Listed } from './testing'
 import { FOLLOW_INTERVAL_MS } from './status'
 import { HOST_TIMEOUT_MS } from './ownership'
-import { COMMANDS, startSandbox } from './worker'
+import { ANSWER_WITHIN_MS, COMMANDS, startSandbox } from './worker'
 
 type Handler = (input: unknown) => Promise<unknown>
 
@@ -54,7 +56,16 @@ function fakeOrca(settings: Record<string, unknown> = {}) {
     orca,
     calls,
     posts,
-    request: (name: string, input: unknown = {}) => handlers.get(name)!(input) as Promise<SandboxStatus>,
+    // As a panel receives it across Orca: a thrown code not the host's is `action_failed`, and a
+    // refusal the bridge answered is thrown again with its code.
+    request: (name: string, input: unknown = {}) =>
+      answered(
+        Promise.resolve()
+          .then(() => handlers.get(name)!(input))
+          .catch((error: unknown) => {
+            throw acrossOrca(error)
+          })
+      ) as Promise<SandboxStatus>,
     command: (id: string) => commands.get(id)!() as Promise<string>,
     async emit(event: string, payload: unknown) {
       for (const fn of events.get(event) ?? []) await fn(payload)
@@ -78,7 +89,8 @@ async function start(
   const fake = fakeOrca(options.settings)
   const timers = new FakeTimers()
   const ctx: PieceContext = {
-    orca: fake.orca,
+    // The `orca` core gives every piece: its handlers cross the bridge.
+    orca: bridgedOrca(fake.orca),
     b2c,
     settings: plainSettings(),
     store: pieceStore(storage),
@@ -437,5 +449,59 @@ test('the view’s state is answered even when the workspace list never comes', 
   const status = await answer
   assert.deepEqual(status.workspaces, [])
   assert.deepEqual(status.leftovers, [])
+  sandbox.dispose()
+})
+
+test('choosing another sandbox stops the upload and the start being followed, and reads the new sandbox’s list', async () => {
+  const { b2c, fake, sandbox } = await start()
+  await fake.request('sandbox.pick', { workspaceId: SHOP.id })
+  await settle()
+  b2c.sandboxList = { data: [{ id: 'aaaaaaaa-1111-2222-3333-444444444444', state: 'stopped', hostName: SANDBOX_HOST, createdAt: '2024-01-02T03:04:05Z' }] }
+  await fake.request('sandbox.refresh')
+  await fake.request('sandbox.start')
+  assert.equal((await fake.request('sandbox.status')).sandbox.following, 'start')
+  const lists = b2c.commands().filter((command) => command === 'sandbox list').length
+
+  b2c.sandboxList = { data: [{ id: 'bbbbbbbb-1111-2222-3333-444444444444', state: 'started', hostName: 'sandbox-02.example.com', createdAt: '2024-03-01T00:00:00Z' }] }
+  b2c.changeSandbox('sandbox-02.example.com')
+  await settle()
+  const status = await fake.request('sandbox.status')
+  assert.equal(status.sandbox.following, null, 'the start is no longer followed')
+  assert.equal(status.sandbox.state, 'started', 'the new sandbox’s list was read')
+  assert.equal(b2c.commands().filter((command) => command === 'sandbox list').length, lists + 1)
+  assert.deepEqual([status.upload.state, status.upload.reason, status.upload.deployed], ['failed', 'sandbox_changed', false])
+  assert.equal(b2c.watchers.filter((watcher) => !watcher.stopped).length, 0, 'no watcher uploads to the new sandbox')
+  sandbox.dispose()
+})
+
+test('review round 5: a pick answers within its own bound with the state as it is, and goes on behind it', async () => {
+  const { b2c, fake, timers, sandbox } = await start()
+  // The new name's check on the sandbox takes its time.
+  b2c.hold.add('code list')
+  let answered: SandboxStatus | null = null
+  void fake.request('sandbox.pick', { workspaceId: SHOP.id }).then((status) => (answered = status))
+  await settle()
+  await timers.advance(ANSWER_WITHIN_MS)
+  await settle()
+  assert.ok(answered, 'answered before the view’s own bound')
+  assert.equal((answered as unknown as SandboxStatus).upload.state, 'none', 'with the state as it is')
+  // The pick goes on: the list comes, the deploy runs, the workspace uploads.
+  b2c.hold.clear()
+  b2c.release(b2c.held.findIndex((held) => held.args.join(' ') === 'code list'))
+  await settle()
+  assert.equal((await fake.request('sandbox.status')).upload.state, 'watching')
+
+  // One that fails after it was answered says so as the problem of the pick.
+  await fake.request('sandbox.release')
+  b2c.hold.add('code list')
+  b2c.codeVersions = []
+  const late = fake.request('sandbox.pick', { workspaceId: FIX.id })
+  await settle()
+  await timers.advance(ANSWER_WITHIN_MS)
+  await late
+  b2c.hold.clear()
+  b2c.release(b2c.held.map((held) => held.args.join(' ')).lastIndexOf('code list'), 'b2c_failed')
+  await settle()
+  assert.deepEqual((await fake.request('sandbox.status')).problem, { action: 'pick', code: 'b2c_failed' })
   sandbox.dispose()
 })

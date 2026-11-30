@@ -15,6 +15,8 @@ import { FakeRef, generatedCheckout } from './checkout/testing'
 import type { ProblemsList } from './protocol'
 import { committedDw } from './query/testing'
 import { createEnginePiece } from './worker'
+import { bridgedOrca } from '../../core/bridge'
+import { throughOrca } from '../../core/test-support'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 const SHOP = { id: 'w-shop', kind: 'worktree', name: 'Shop', path: 'C:/work/shop', branch: 'main', hostId: 'local' }
@@ -39,11 +41,11 @@ test('a full index and analysis of 10,000 files posts a handful of times, and no
     exists: async () => true
   })
   const kept: { dispose(): void | Promise<void> }[] = []
-  const worker = await mountWorker(
+  const worker = throughOrca(await mountWorker(
     {
       default: async (orca: OrcaWorkerApi) => {
         const ctx: PieceContext = {
-          orca,
+          orca: bridgedOrca(orca),
           b2c,
           settings: createSettings(orca.settings),
           store: createStore(orca.storage, 'engine'),
@@ -57,7 +59,7 @@ test('a full index and analysis of 10,000 files posts a handful of times, and no
       deactivate: () => Promise.all(kept.map((each) => each.dispose()))
     },
     { host }
-  )
+  ))
   const delay = monitorEventLoopDelay({ resolution: 1 })
   delay.enable()
   const started = performance.now()

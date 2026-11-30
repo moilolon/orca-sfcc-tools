@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import type { JsonValue } from 'orca'
 import {
   argumentWithValue,
   B2cError,
@@ -22,6 +23,7 @@ import {
   parseVersion,
   quoteWindowsArgument,
   resolveExecutable,
+  sandboxMissing,
   stripAnsi,
   unsafeShimArgument,
   type B2c,
@@ -31,7 +33,8 @@ import {
 import { B2C_COMMANDS, B2C_VERSION } from './b2c-commands-fixture'
 import type { FileSystem } from './dw-config'
 import { ALLOWED_FLAGS, type Role } from './instances'
-import { assertNoSecrets, fakeSpawner, INVENTED_DW, makeWorkspace, plainSettings } from './test-support'
+import { CHOICES_KEY, createSandboxChoices, SALT_KEY } from './sandbox-choice'
+import { assertNoSecrets, fakeSpawner, INVENTED_CONFIGS, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace, plainSettings } from './test-support'
 
 const POSIX = {
   platform: 'linux',
@@ -47,6 +50,13 @@ function runner(root: string | null, spawn = fakeSpawner(), extra: Partial<Param
   const logs: string[] = []
   const b2c = createB2c({ settings: plainSettings(), configRoot: async () => root, log: (line) => logs.push(line), spawn: spawn.spawn, killTree: (child) => child.kill(), ...POSIX, ...extra })
   return { b2c, calls: spawn.calls, logs }
+}
+
+/** The state without the token of its file (a salted hash) and the plain keys' name: tested on their own. */
+function withoutFile<T extends { sandbox?: { file?: string | null; plain?: string | null } }>(state: T): T {
+  if (!state.sandbox) return state
+  const { file: _file, plain: _plain, ...choice } = state.sandbox
+  return { ...state, sandbox: choice }
 }
 
 async function failureOf(promise: Promise<unknown>): Promise<B2cError | string> {
@@ -291,9 +301,10 @@ test('a role is ready, incomplete or absent, and only a ready one is ever starte
   withWorkspace(async (root) => {
     const { b2c, calls } = runner(root)
     // Production has no hostname-prd; staging has a host and a client id but an empty secret.
-    assert.deepEqual(await b2c.instances(), {
+    assert.deepEqual(withoutFile(await b2c.instances()), {
       config: 'ok',
-      instances: { sandbox: 'ready', development: 'ready', staging: 'incomplete', production: 'absent' }
+      instances: { sandbox: 'ready', development: 'ready', staging: 'incomplete', production: 'absent' },
+      sandbox: { names: [], chosen: null }
     })
     assert.equal(await codeOf(b2c.run(['logs', 'get'], { role: 'production' })), 'role_not_configured')
     assert.equal(await codeOf(b2c.run(['logs', 'get'], { role: 'staging' })), 'credentials_missing')
@@ -315,11 +326,12 @@ test('a sandbox is ready with a user and password alone; another role with only 
 
 test('no dw.json is missing, one that is not a JSON object is invalid: neither is four absent roles in silence', async () => {
   const absent = { sandbox: 'absent', development: 'absent', staging: 'absent', production: 'absent' }
-  assert.deepEqual(await runner(null).b2c.instances(), { config: 'missing', instances: absent })
+  const none = { names: [], chosen: null }
+  assert.deepEqual(await runner(null).b2c.instances(), { config: 'missing', instances: absent, sandbox: { ...none, file: null, plain: null } })
   for (const text of [`{ "hostname": "${INVENTED_DW.hostname}", broken`, '["hostname"]', '"text"', 'null', '']) {
     await withWorkspace(async (root) => {
       const { b2c, calls } = runner(root)
-      assert.deepEqual(await b2c.instances(), { config: 'invalid', instances: absent }, text)
+      assert.deepEqual(withoutFile(await b2c.instances()), { config: 'invalid', instances: absent, sandbox: none }, text)
       const broken = await failureOf(b2c.run(['code', 'list'], { role: 'sandbox' }))
       assert.ok(broken instanceof B2cError)
       assert.equal(broken.code, 'config_invalid')
@@ -2212,3 +2224,266 @@ test('the debugger’s client id reaches b2c only on debug, on the sandbox, with
     }
     assert.equal(calls.length, 2, 'nothing else started')
   }, READY_DW))
+
+// ---------------------------------------------------------------------------------------------
+// The sandbox chosen among the file's `configs`
+
+/** Core's storage in memory, and the choices over it, as the worker builds them. */
+function memoryCore() {
+  const data = new Map<string, JsonValue>()
+  const store = {
+    get: async <T extends JsonValue>(key: string, fallback: T) => (data.has(key) ? (data.get(key) as T) : fallback),
+    set: async (key: string, value: JsonValue) => void data.set(key, value)
+  }
+  return { data, choices: createSandboxChoices(store) }
+}
+
+const WITH_CONFIGS = JSON.stringify(INVENTED_DW_WITH_CONFIGS)
+
+test('the sandbox chosen is the one b2c is given, the plain keys until then; the other roles never change', () =>
+  withWorkspace(async (root) => {
+    const spawn = fakeSpawner()
+    const { b2c } = runner(root, spawn)
+    assert.deepEqual(withoutFile(await b2c.instances()).sandbox, { names: ['alpha', 'beta'], chosen: null })
+    await b2c.run(['code', 'list'], { role: 'sandbox' })
+    assert.equal(spawn.calls[0].options.env.SFCC_SERVER, INVENTED_DW.hostname)
+
+    let heard = 0
+    b2c.onSandboxChanged(() => heard++)
+    await b2c.chooseSandbox('alpha')
+    await b2c.chooseSandbox('alpha')
+    assert.equal(heard, 1, 'told once, for the one change')
+    assert.deepEqual(withoutFile(await b2c.instances()).sandbox, { names: ['alpha', 'beta'], chosen: 'alpha' })
+    await b2c.run(['code', 'list'], { role: 'sandbox' })
+    const env = spawn.calls[1].options.env
+    assert.deepEqual([env.SFCC_SERVER, env.SFCC_USERNAME, env.SFCC_CLIENT_ID], ['alpha-02.example.com', 'alpha.user@example.com', 'invented-alpha-client-id'])
+    // Nothing of the plain keys rides along: alpha has no short code or tenant.
+    assert.deepEqual([env.SFCC_SHORTCODE, env.SFCC_TENANT_ID], [undefined, undefined])
+    await b2c.run(['logs', 'get'], { role: 'development' })
+    assert.equal(spawn.calls[2].options.env.SFCC_SERVER, INVENTED_DW['hostname-dev'])
+
+    await b2c.chooseSandbox(null)
+    assert.equal(heard, 2)
+    await b2c.run(['code', 'list'], { role: 'sandbox' })
+    assert.equal(spawn.calls[3].options.env.SFCC_SERVER, INVENTED_DW.hostname)
+  }, WITH_CONFIGS))
+
+test('a name the file does not list is refused; one it no longer lists leaves the sandbox unusable, never the plain keys', () =>
+  withWorkspace(async (root) => {
+    const { b2c, calls } = runner(root)
+    let heard = 0
+    b2c.onSandboxChanged(() => heard++)
+    assert.equal(await codeOf(b2c.chooseSandbox('gamma')), 'sandbox_not_found')
+    assert.equal(heard, 0)
+    await b2c.chooseSandbox('beta')
+    writeFileSync(join(root, 'dw.json'), JSON.stringify({ ...INVENTED_DW, configs: [INVENTED_CONFIGS[0]] }))
+    const state = await b2c.instances()
+    assert.equal(state.instances.sandbox, 'incomplete')
+    assert.deepEqual(withoutFile(state).sandbox, { names: ['alpha'], chosen: 'beta' })
+    assert.equal(sandboxMissing(state), true)
+    assert.equal(await codeOf(b2c.run(['code', 'list'], { role: 'sandbox' })), 'sandbox_not_found')
+    assert.equal(await codeOf(b2c.start(['code', 'watch'], { role: 'sandbox' })), 'sandbox_not_found')
+    assert.equal(await b2c.sandboxId(), null)
+    assert.equal(calls.length, 0, 'nothing started')
+    // Back to the plain keys at any time.
+    await b2c.chooseSandbox(null)
+    assert.equal((await b2c.instances()).instances.sandbox, 'ready')
+    // With no file there is nothing to choose in.
+    assert.equal(await codeOf(runner(null).b2c.chooseSandbox(null)), 'sandbox_not_found')
+  }, WITH_CONFIGS))
+
+test('every entry of configs is masked and refused in arguments, chosen or not, and the plain keys once an entry is chosen', () =>
+  withWorkspace(async (root) => {
+    const { b2c, calls } = runner(root)
+    // The plain keys are the sandbox: alpha and beta are not, and are still hidden.
+    const basic = Buffer.from('alpha.user@example.com:Invented-Alpha-Password-2').toString('base64')
+    const masked = await b2c.mask(`beta-03.example.com said invented-beta-client-secret; alpha said ${basic} and Invented-Alpha-Password-2`)
+    for (const value of ['beta-03', 'invented-beta-client-secret', basic, 'Invented-Alpha-Password-2']) assert.ok(!masked.includes(value), value)
+    assert.equal(await refusalOf(b2c.run(['code', 'deploy', '--code-version', 'invented-alpha-client-secret'], { role: 'sandbox' })), 'unsafe_argument@3')
+    assert.equal(await refusalOf(b2c.run(['code', 'delete', 'x', `--filter=${basic}`], { role: 'sandbox' })), 'unsafe_argument@3')
+    // beta chosen: the plain keys are one more sandbox not chosen.
+    await b2c.chooseSandbox('beta')
+    assert.ok(!(await b2c.mask(`at ${INVENTED_DW.hostname}`)).includes(INVENTED_DW.hostname))
+    assert.equal(await refusalOf(b2c.run(['code', 'activate', INVENTED_DW.password], { role: 'sandbox' })), 'unsafe_argument@2')
+    assert.equal(calls.length, 0)
+    // The names are no secret: shown in the setup view, never masked.
+    assert.equal(await b2c.mask('alpha and beta'), 'alpha and beta')
+  }, WITH_CONFIGS))
+
+test('a sandbox id is a salted hash of the host: stable, in any letter case, per machine, never the host', async () => {
+  const core = memoryCore()
+  const upper = makeWorkspace(JSON.stringify({ ...INVENTED_DW_WITH_CONFIGS, hostname: INVENTED_DW.hostname.toUpperCase() }))
+  const plain = makeWorkspace(WITH_CONFIGS)
+  try {
+    const { b2c } = runner(plain, fakeSpawner(), { choices: core.choices })
+    const id = await b2c.sandboxId()
+    assert.match(id ?? '', /^[0-9a-f]{64}$/)
+    assert.equal(await b2c.sandboxId(), id, 'stable')
+    assert.ok(!JSON.stringify([id, [...core.data]]).includes('sandbox-01'), 'neither the id nor storage holds the host')
+    // The same host in another letter case, in another file: the same sandbox.
+    assert.equal(await runner(upper, fakeSpawner(), { choices: core.choices, knownRoots: async () => [upper] }).b2c.sandboxId({ configRoot: upper }), id)
+    // Another sandbox chosen: another id.
+    await b2c.chooseSandbox('alpha')
+    const alpha = await b2c.sandboxId()
+    assert.ok(alpha && alpha !== id)
+    // The salt is kept: a runner built again over the same storage gives the same ids.
+    assert.equal(typeof core.data.get(SALT_KEY), 'string')
+    assert.equal(await runner(plain, fakeSpawner(), { choices: createSandboxChoices({ get: async (key, fallback) => (core.data.get(key) ?? fallback) as never, set: async () => {} }) }).b2c.sandboxId(), alpha)
+    // Another machine, another salt: another id for the same host.
+    assert.notEqual(await runner(plain, fakeSpawner(), { choices: memoryCore().choices }).b2c.sandboxId(), alpha)
+    // No host, or no file: none.
+    assert.equal(await runner(null).b2c.sandboxId(), null)
+  } finally {
+    rmSync(upper, { recursive: true, force: true })
+    rmSync(plain, { recursive: true, force: true })
+  }
+})
+
+test('the choice is kept per configuration file: worktrees that read their main checkout’s share it', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'sfcc-tools-git-'))
+  try {
+    const main = join(base, 'main')
+    const worktree = join(base, 'worktrees', 'feature')
+    const other = join(base, 'other')
+    mkdirSync(join(main, '.git', 'worktrees', 'feature'), { recursive: true })
+    mkdirSync(worktree, { recursive: true })
+    mkdirSync(other, { recursive: true })
+    writeFileSync(join(main, '.git', 'worktrees', 'feature', 'commondir'), '../..\n')
+    writeFileSync(join(worktree, '.git'), `gitdir: ${join(main, '.git', 'worktrees', 'feature')}\n`)
+    writeFileSync(join(main, 'dw.json'), WITH_CONFIGS)
+    writeFileSync(join(other, 'dw.json'), WITH_CONFIGS)
+    const core = memoryCore()
+    const { b2c } = runner(worktree, fakeSpawner(), { choices: core.choices, knownRoots: async () => [worktree, other] })
+    await b2c.chooseSandbox('beta')
+    assert.equal((await b2c.instances({ configRoot: main })).sandbox?.chosen, 'beta', 'the main checkout reads the same file')
+    assert.equal((await b2c.instances({ configRoot: other })).sandbox?.chosen, null, 'another file keeps its own')
+    assert.deepEqual(Object.values(core.data.get(CHOICES_KEY) as Record<string, string>), ['beta'])
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('review fault 1: a call that expects a sandbox runs only when the very read of dw.json it uses names that sandbox', async () => {
+  const plain = JSON.stringify(INVENTED_DW_WITH_CONFIGS)
+  const other = JSON.stringify({ ...INVENTED_DW_WITH_CONFIGS, hostname: 'sandbox-02.example.com' })
+  // The file changes after every read of it: a runner that read it twice for one call (once to
+  // check, once for the environment) would check one sandbox and hand b2c the other.
+  let reads = 0
+  const flipping: FileSystem = {
+    async readText(path) {
+      if (!path.endsWith('dw.json')) return null
+      reads++
+      return reads % 2 === 1 ? plain : other
+    }
+  }
+  const core = memoryCore()
+  const spawn = fakeSpawner()
+  const { b2c } = runner('/work/shop', spawn, { fs: flipping, choices: core.choices })
+  const first = await b2c.sandboxId() // read 1: the plain keys' host
+  const second = await b2c.sandboxId() // read 2: sandbox-02
+  assert.ok(first && second && first !== second)
+  // Read 3 names the plain keys' host: expected, it runs with that host.
+  await b2c.run(['code', 'list'], { role: 'sandbox', sandboxId: first ?? '' })
+  assert.equal(spawn.calls.at(-1)?.options.env.SFCC_SERVER, INVENTED_DW.hostname)
+  // Read 4 names sandbox-02: refused before anything starts, whatever the next read would say.
+  const started = spawn.calls.length
+  assert.equal(await codeOf(b2c.run(['code', 'delete', 'v1', '--force'], { role: 'sandbox', sandboxId: first ?? '' })), 'sandbox_changed')
+  assert.equal(await codeOf(b2c.start(['code', 'watch'], { role: 'sandbox', sandboxId: 'not-an-id' })), 'sandbox_changed')
+  assert.equal(spawn.calls.length, started)
+  // Only the sandbox role can be expected to be a sandbox.
+  assert.equal(await codeOf(b2c.run(['logs', 'get'], { role: 'development', sandboxId: first ?? '' })), 'sandbox_changed')
+})
+
+test('the plain keys’ sandbox is named by the file’s top-level name, never masked, never logged; the choice stays null', () =>
+  withWorkspace(async (root) => {
+    const { b2c, logs } = runner(root)
+    const state = await b2c.instances()
+    assert.deepEqual([state.sandbox?.plain, state.sandbox?.chosen], ['garden', null])
+    assert.equal(await b2c.mask('garden is the plain one'), 'garden is the plain one')
+    await b2c.chooseSandbox('alpha')
+    await b2c.chooseSandbox(null)
+    assert.ok(!logs.join(' ').includes('garden'))
+  }, JSON.stringify({ ...INVENTED_DW_WITH_CONFIGS, name: 'garden' })))
+
+// ---------------------------------------------------------------------------------------------
+// How the client's secret is sent (`client-auth-method`)
+
+test('client-auth-method: b2c gets SFCC_CLIENT_AUTH_METHOD only when the file names one, in its environment and never as a flag', async () => {
+  // Inherited from the worker's own environment, in any case: never b2c's.
+  const env = { ...POSIX.env, SFCC_CLIENT_AUTH_METHOD: 'body', sfcc_client_auth_method: 'basic-unencoded' }
+  const inherited = (call: { options: { env: Record<string, string | undefined> } }) => Object.keys(call.options.env).filter((key) => /^sfcc_client_auth_method$/i.test(key))
+  await withWorkspace(
+    async (root) => {
+      const { b2c, calls } = runner(root, fakeSpawner(), { env })
+      await b2c.run(['code', 'list'], { role: 'sandbox' })
+      await b2c.run(['logs', 'get', '--level', 'ERROR'], { role: 'development' })
+      await b2c.start(['code', 'watch'], { role: 'sandbox' })
+      const [sandbox, development, watch] = calls
+      assert.equal(sandbox.options.env.SFCC_CLIENT_AUTH_METHOD, 'body')
+      assert.deepEqual(inherited(sandbox), ['SFCC_CLIENT_AUTH_METHOD'], 'one variable, the file’s')
+      assert.equal(development.options.env.SFCC_CLIENT_AUTH_METHOD, 'basic-unencoded', 'the role’s own key')
+      assert.equal(watch.options.env.SFCC_CLIENT_AUTH_METHOD, 'body')
+      for (const call of calls) assert.ok(!call.args.some((arg) => /auth-method|body|basic/.test(arg)), call.args.join(' '))
+      // The flag stays out of the allow list.
+      assert.equal(await codeOf(b2c.run(['sandbox', 'list', '--client-auth-method', 'body'], { role: 'sandbox' })), 'flag_not_allowed')
+      assert.equal(await codeOf(b2c.run(['sandbox', 'list', '--client-auth-method=body'], { role: 'sandbox' })), 'flag_not_allowed')
+    },
+    { ...INVENTED_DW, 'client-auth-method': 'body', 'client-auth-method-dev': 'basic-unencoded' }
+  )
+  // A file that names none: the inherited variable is dropped, so b2c uses its own default.
+  await withWorkspace(async (root) => {
+    const { b2c, calls } = runner(root, fakeSpawner(), { env })
+    await b2c.run(['code', 'list'], { role: 'sandbox' })
+    await b2c.run(['logs', 'get', '--level', 'ERROR'], { role: 'development' })
+    await b2c.run(['docs', 'search', 'Basket', '--workspace', 'all'])
+    assert.equal(calls.length, 3)
+    for (const call of calls) assert.deepEqual(inherited(call), [], call.args.join(' '))
+  })
+  // childEnvironment itself: the variable only with a method, and never inherited.
+  const base = { PATH: '/bin', SFCC_CLIENT_AUTH_METHOD: 'body' }
+  assert.equal(childEnvironment(base, {}, { platform: 'linux', homedir: '/home/someone' }).SFCC_CLIENT_AUTH_METHOD, undefined)
+  assert.equal(childEnvironment(base, {}, { platform: 'linux', homedir: '/home/someone', role: 'sandbox', clientAuthMethod: 'basic' }).SFCC_CLIENT_AUTH_METHOD, 'basic')
+})
+
+test('client-auth-method: its values are neither masked in a text nor refused in an argument, and never logged', () =>
+  withWorkspace(
+    async (root) => {
+      const { b2c, calls, logs } = runner(root)
+      // Run once so every value of the file is known to the masker.
+      await b2c.run(['code', 'list'], { role: 'sandbox' })
+      const text = 'a basic-unencoded header, a body, basic auth'
+      assert.equal(await b2c.mask(text), text)
+      // The secret is still masked beside them.
+      assert.equal(await b2c.mask(`body ${INVENTED_DW['client-secret']}`), 'body ***')
+      for (const args of [
+        ['logs', 'get', '--search', 'basic-unencoded'],
+        ['logs', 'get', '--search', 'body'],
+        ['logs', 'get', '--search=basic']
+      ])
+        assert.equal(await codeOf(b2c.run(args, { role: 'sandbox' })), 'resolved', args.join(' '))
+      assert.equal(calls.length, 4)
+      // A log line never names the variable (the words themselves are ordinary, and may be an argument).
+      assert.ok(!logs.join('\n').includes('SFCC_CLIENT_AUTH_METHOD'))
+    },
+    { ...INVENTED_DW, 'client-auth-method': 'basic-unencoded', 'client-auth-method-dev': 'body' }
+  ))
+
+test('client-auth-method: a value b2c does not know refuses the role with auth_method_invalid, starts nothing and says nothing of it', async () => {
+  for (const bad of ['Body', 'client_secret_post', 'basic-encoded']) {
+    await withWorkspace(
+      async (root) => {
+        const { b2c, calls, logs } = runner(root)
+        assert.equal((await b2c.instances()).instances.sandbox, 'incomplete')
+        const failure = await failureOf(b2c.run(['code', 'list'], { role: 'sandbox' }))
+        assert.ok(failure instanceof B2cError, String(failure))
+        assert.equal(failure.code, 'auth_method_invalid')
+        assert.equal(await codeOf(b2c.start(['code', 'watch'], { role: 'sandbox' })), 'auth_method_invalid')
+        assert.ok(!`${failure.message}\n${failure.detail ?? ''}\n${JSON.stringify(failure)}\n${logs.join('\n')}`.includes(bad))
+        // The other roles of the file still run.
+        assert.equal(await codeOf(b2c.run(['logs', 'get'], { role: 'development' })), 'resolved')
+        assert.equal(calls.length, 1)
+      },
+      { ...INVENTED_DW, 'client-auth-method': bad }
+    )
+  }
+})

@@ -42,7 +42,7 @@ export async function settle(rounds = 10): Promise<void> {
   for (let i = 0; i < rounds; i++) await new Promise<void>((resolve) => setImmediate(resolve))
 }
 
-type Deferred = { promise: Promise<RunResult>; resolve(json?: unknown): void; reject(code: string): void; args: string[]; options: RunOptions }
+type Deferred = { promise: Promise<RunResult>; resolve(json?: unknown): void; reject(code: string): void; args: string[]; options: RunOptions; host: string }
 
 export class FakeRunning implements Running {
   stopped = false
@@ -70,8 +70,16 @@ export class FakeRunning implements Running {
   }
 }
 
+/**
+ * b2c 2.11.0's message, as the runner hands it on (`detail`), when `code deploy --activate` finds
+ * the version active (seen on a real sandbox): its own words, then Salesforce's.
+ */
+export function activeRefusal(version: string): string {
+  return `Deployment failed: Cartridges were deployed, but code version "${version}" could not be activated: The code version '${version}' is active and can't be changed.`
+}
+
 export class FakeB2c implements B2c {
-  readonly runs: { args: string[]; options: RunOptions; root?: string | null }[] = []
+  readonly runs: { args: string[]; options: RunOptions; root?: string | null; host?: string }[] = []
   /** Reads dw.json per folder instead of `state` (see `ConfigFiles`). */
   files: ConfigFiles | null = null
   readonly watchers: FakeRunning[] = []
@@ -79,16 +87,70 @@ export class FakeB2c implements B2c {
   state: InstancesState = READY
   /** What `sandbox list` answers, or the code it fails with. */
   sandboxList: unknown | { fail: string } = { data: [{ id: 'aaaaaaaa-1111-2222-3333-444444444444', state: 'started', hostName: SANDBOX_HOST, createdAt: '2024-01-02T03:04:05Z' }] }
-  /** The code versions `code list` answers with. */
-  codeVersions: { id: string; active: boolean }[] = []
+  /** The code versions on each sandbox, by host in lower case: a call reads those of its own sandbox. */
+  readonly onSandbox = new Map<string, { id: string; active: boolean }[]>()
+  /** The code versions of the sandbox `sandboxHost` names, as `code list` answers on it. */
+  get codeVersions(): { id: string; active: boolean }[] {
+    return this.versionsOn(this.sandboxHost)
+  }
+  set codeVersions(list: { id: string; active: boolean }[]) {
+    this.onSandbox.set(this.sandboxHost.toLowerCase(), list)
+  }
+  versionsOn(host: string): { id: string; active: boolean }[] {
+    const key = host.toLowerCase()
+    let list = this.onSandbox.get(key)
+    if (!list) this.onSandbox.set(key, (list = []))
+    return list
+  }
+  /** What happens right after a command of these first words answered well: a test changes the world between two calls. */
+  after = new Map<string, () => void>()
   /** Commands whose first words are here wait for the test; others answer at once. */
   hold = new Set<string>()
   /** Commands that fail, by their first words, with a code. */
   fail = new Map<string, string>()
   /** What a command does on the sandbox before it fails (`fail`): a delete that times out goes on. */
   sideEffects = new Map<string, (args: readonly string[]) => void>()
+  /** Whether `code deploy --activate` of the version already active fails as b2c's SCAPI backend does. */
+  refuseActiveActivation = false
   /** The workspace folders that have a configuration file. */
   configured = new Set<string>()
+  /** The sandbox host when no `files` are given: changed by `changeSandbox`. */
+  sandboxHost = SANDBOX_HOST
+  /** The names `configs` lists and the one chosen, as `instances()` gives them. */
+  sandboxChoice: { names: string[]; chosen: string | null } = { names: [], chosen: null }
+  private readonly sandboxListeners = new Set<() => void>()
+
+  /** As the runner: the id of the sandbox host the call's dw.json names; here the host, marked. */
+  async sandboxId(options: ConfigChoice = {}): Promise<string | null> {
+    const host = this.files ? (await this.fileHost(options).catch(() => ({ host: undefined }))).host : this.sandboxHost
+    return host ? `id:${host.toLowerCase()}` : null
+  }
+
+  async chooseSandbox(name: string | null): Promise<void> {
+    if (name !== null && !this.sandboxChoice.names.includes(name)) throw new B2cError('sandbox_not_found')
+    if (this.sandboxChoice.chosen === name) return
+    this.sandboxChoice = { ...this.sandboxChoice, chosen: name }
+    this.tellSandboxChanged()
+  }
+
+  onSandboxChanged(listener: () => void): { dispose(): void } {
+    this.sandboxListeners.add(listener)
+    return { dispose: () => void this.sandboxListeners.delete(listener) }
+  }
+
+  /**
+   * Another sandbox is chosen: its host from now on (in `files` mode, the host of the folder
+   * `root`), and every listener told, as the runner tells them.
+   */
+  changeSandbox(host: string, root?: string): void {
+    if (this.files && root !== undefined) this.files.hosts[root] = host
+    else this.sandboxHost = host
+    this.tellSandboxChanged()
+  }
+
+  private tellSandboxChanged(): void {
+    for (const listener of [...this.sandboxListeners]) listener()
+  }
 
   async hasConfig(root: string): Promise<boolean> {
     return this.configured.has(root)
@@ -131,14 +193,17 @@ export class FakeB2c implements B2c {
     // Recorded at once, in the order called; the folder its dw.json came from once it is read.
     const record: (typeof this.runs)[number] = { args: [...args], options }
     this.runs.push(record)
+    // A named folder is recorded at once, so a call not awaited still shows which it named.
+    if (this.files && options.configRoot !== undefined) record.root = options.configRoot
+    await this.expect(record, options)
     if (this.files) {
-      // A named folder is recorded at once, so a call not awaited still shows which it named.
-      if (options.configRoot !== undefined) record.root = options.configRoot
       const { root, host } = await this.fileHost(options)
       record.root = root
       // The runner refuses a role that dw.json does not configure, before starting anything.
       if (options.role === 'sandbox' && host === undefined) throw new B2cError('role_not_configured')
     }
+    const host = this.files ? ((await this.fileHost(options).catch(() => ({ host: undefined }))).host ?? this.sandboxHost) : this.sandboxHost
+    record.host = host
     for (const [key, code] of this.fail) {
       if (!this.matches(args, key)) continue
       for (const [effectKey, effect] of this.sideEffects) if (this.matches(args, effectKey)) effect(args)
@@ -152,25 +217,53 @@ export class FakeB2c implements B2c {
         reject = (code) => ko(new B2cError(code as never))
       })
       options.signal?.addEventListener('abort', () => reject('aborted'))
-      this.held.push({ promise, resolve, reject, args: [...args], options })
+      this.held.push({ promise, resolve, reject, args: [...args], options, host })
       return promise
     }
+    let json: unknown
     if (this.matches(args, 'sandbox list')) {
       const list = this.sandboxList
       if (list && typeof list === 'object' && 'fail' in list) throw new B2cError((list as { fail: string }).fail as never)
-      return { stdout: '', stderr: '', json: list }
+      json = list
     }
-    if (this.matches(args, 'code list')) return { stdout: '', stderr: '', json: { data: this.codeVersions.map((v) => ({ ...v })) } }
-    if (this.matches(args, 'code deploy') && args.includes('--activate')) this.activate(args[args.indexOf('--code-version') + 1])
-    if (this.matches(args, 'code activate')) this.activate(args[2])
-    if (this.matches(args, 'code delete')) this.codeVersions = this.codeVersions.filter((v) => v.id !== args[2])
-    return { stdout: '', stderr: '', json: undefined }
+    if (this.matches(args, 'code list')) json = { data: this.versionsOn(host).map((v) => ({ ...v })) }
+    if (this.matches(args, 'code deploy') && args.includes('--activate')) {
+      const version = args[args.indexOf('--code-version') + 1]
+      // As b2c's SCAPI backend: the cartridges go up, then the activation of an active version is refused.
+      if (this.refuseActiveActivation && this.versionsOn(host).some((v) => v.id === version && v.active)) {
+        throw new B2cError('b2c_failed', { exitCode: 2, detail: activeRefusal(version) })
+      }
+      this.activateOn(host, version)
+    }
+    if (this.matches(args, 'code activate')) this.activateOn(host, args[2])
+    if (this.matches(args, 'code delete')) this.onSandbox.set(host.toLowerCase(), this.versionsOn(host).filter((v) => v.id !== args[2]))
+    for (const [key, effect] of this.after) if (this.matches(args, key)) effect()
+    return { stdout: '', stderr: '', json }
   }
 
-  /** What a successful activation does on the sandbox. */
+  /**
+   * As the runner: an expected sandbox is checked on the configuration of this very call, and a
+   * call refused so never starts: its record is taken out of the runs.
+   */
+  private async expect(record: (typeof this.runs)[number], options: RunOptions): Promise<void> {
+    if (options.sandboxId === undefined || options.sandboxId === (await this.sandboxId(options))) return
+    this.runs.splice(this.runs.indexOf(record), 1)
+    throw new B2cError('sandbox_changed')
+  }
+
+  /** What a successful activation does on the sandbox of `sandboxHost`. */
   activate(version: string): void {
-    if (!this.codeVersions.some((v) => v.id === version)) this.codeVersions.push({ id: version, active: false })
-    this.codeVersions = this.codeVersions.map((v) => ({ ...v, active: v.id === version }))
+    this.activateOn(this.sandboxHost, version)
+  }
+
+  /** What a successful activation does on the sandbox of `host`. */
+  activateOn(host: string, version: string): void {
+    const list = this.versionsOn(host)
+    if (!list.some((v) => v.id === version)) list.push({ id: version, active: false })
+    this.onSandbox.set(
+      host.toLowerCase(),
+      list.map((v) => ({ ...v, active: v.id === version }))
+    )
   }
 
   /** Ends the oldest held command well (activating a held deploy's version) or with a code. */
@@ -179,13 +272,15 @@ export class FakeB2c implements B2c {
     if (!held) throw new Error('nothing held')
     if (code) held.reject(code)
     else {
-      if (held.args[0] === 'code' && held.args[1] === 'deploy') this.activate(held.args[held.args.indexOf('--code-version') + 1])
+      if (held.args[0] === 'code' && held.args[1] === 'deploy') this.activateOn(held.host, held.args[held.args.indexOf('--code-version') + 1])
       held.resolve(undefined)
     }
   }
 
   async start(args: readonly string[], options: StartOptions = {}): Promise<Running> {
-    this.runs.push({ args: [...args], options })
+    const record: (typeof this.runs)[number] = { args: [...args], options }
+    this.runs.push(record)
+    await this.expect(record, options)
     const running = new FakeRunning(args, options)
     this.watchers.push(running)
     return running
@@ -195,14 +290,14 @@ export class FakeB2c implements B2c {
     return '2.11.0'
   }
   async instances(options: ConfigChoice = {}): Promise<InstancesState> {
-    if (this.files) return (await this.fileHost(options)).host === undefined ? MISSING : READY
-    return this.state
+    if (this.files) return { ...((await this.fileHost(options)).host === undefined ? MISSING : READY), sandbox: { ...this.sandboxChoice } }
+    return { ...this.state, sandbox: { ...this.sandboxChoice } }
   }
   async mask(text: string): Promise<string> {
     return text
   }
   async isHost(role: string, value: unknown, options: ConfigChoice = {}): Promise<boolean> {
-    const host = this.files ? (await this.fileHost(options).catch(() => ({ host: undefined }))).host : SANDBOX_HOST
+    const host = this.files ? (await this.fileHost(options).catch(() => ({ host: undefined }))).host : this.sandboxHost
     return role === 'sandbox' && typeof value === 'string' && host !== undefined && value.toLowerCase() === host
   }
 }

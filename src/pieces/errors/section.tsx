@@ -9,7 +9,8 @@
 //
 // What it shows comes from the worker already masked: the normalised first line, its fields, the
 // logger and the top frames of each signature. Never a host, a local path or a raw log entry.
-import { atom, Badge, Box, Button, Code, Collapsible, env, IconButton, plugin, read, RelativeTime, Row, Select, Stack, Text, update, type OrcaNode, type PanelContext } from 'orca'
+import { atom, Badge, Box, Button, Code, Collapsible, env, IconButton, read, RelativeTime, Row, Select, Stack, Text, update, type OrcaNode, type PanelContext } from 'orca'
+import { plugin } from '../../panel/bridge'
 import { t, wordError } from '../../core/i18n'
 import { ROLES, isRole, type Role } from '../../core/instances'
 import type { PanelSection } from '../../core/piece'

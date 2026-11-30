@@ -13,7 +13,6 @@ import {
   Collapsible,
   IconButton,
   Input,
-  plugin,
   read,
   Row,
   set,
@@ -28,6 +27,7 @@ import {
 } from 'orca'
 import { languageOf, t, wordError } from '../../core/i18n'
 import type { PanelSection } from '../../core/piece'
+import { plugin } from '../../panel/bridge'
 import { openSetup } from '../../panel/navigation'
 import { Empty, ErrorState, Group, ListRow, memo, Notice, NoticeLine, PAGE_SIZE, ShowMore, StateMark, type StateTone } from '../../panel/ui'
 import { messages, type MessageKey } from './i18n'
@@ -252,10 +252,10 @@ function closeScript(): void {
 }
 
 async function selectThread(thread: Thread): Promise<void> {
-  const frames = await act(() => plugin.request('debugger.stack', { threadId: thread.id }))
-  if (!frames) return
+  const stackFrames = await act(() => plugin.request('debugger.stack', { threadId: thread.id }))
+  if (!stackFrames) return
   resetVariables()
-  const top = frames[0]
+  const top = stackFrames[0]
   set(frameId, top ? top.id : null)
   if (top) void loadScopes(top.id)
 }

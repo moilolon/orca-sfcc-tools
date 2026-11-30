@@ -22,9 +22,13 @@ Changing it needs the owner's yes.
       differ.
     - `src/core/`: what every piece shares. `piece.ts` (the piece contracts and `PIECE_IDS`),
       `b2c.ts` (the only module that starts `b2c`), `dw-config.ts` (the only module that
-      reads `dw.json`, called only by `b2c.ts`), `instances.ts` (the four roles, the role guard
-      with `ALLOWED_COMMANDS`, and `ALLOWED_FLAGS`), `settings.ts`, `store.ts` (storage, one
-      namespace per piece), `workspaces.ts` (the workspace list; the uploading workspace
+      reads `dw.json`, called only by `b2c.ts`; the sandbox role reads the plain keys or the entry
+      of `configs` chosen, see *Rules*), `instances.ts` (the four roles, the role guard
+      with `ALLOWED_COMMANDS`, and `ALLOWED_FLAGS`), `settings.ts`, `sandbox-choice.ts` (the
+      sandbox chosen per configuration file, `sandboxChoices` in core's storage, keyed by the
+      folder `b2c.configFolder()` names so worktrees that share a file share it; and
+      `sandboxSalt`, 32 random bytes made once per machine; read only by `b2c.ts`), `store.ts`
+      (storage, one namespace per piece), `workspaces.ts` (the workspace list; the uploading workspace
       with its code version: `uploading()`, `upload()`; and the workspace the plugin works on,
       `active()` (read through `activeWorkspace()`) with its reason, whose folder `configRoot()`
       names: the uploading one; else the focused one when it has a configuration file
@@ -50,14 +54,63 @@ Changing it needs the owner's yes.
       `test-support.ts` holds the invented `dw.json` and the fake process the tests use;
       `b2c-commands-fixture.ts` lists every command of the b2c the allow list was checked
       against, for the tests that walk it.
-    - `src/protocol.ts`: the panel–worker contract (`core.status`), importing each piece's
-      `protocol.ts`. Request names start with the piece id.
+    - `src/protocol.ts`: the panel–worker contract (`core.status`, whose `sandbox` gives the
+      names the file lists under `configs`, the one chosen and `file`, the token of that file (a
+      salted hash of its folder, never the path); `core.chooseSandbox { name | null, file }` sets
+      it, refused with nothing chosen (`sandbox_not_found` for a name the file does not list,
+      `sandbox_file_changed` when `file` is not the token of the file the choice would apply to
+      now), after which the view reads the setup again; the worker posts `core.changed`
+      (`workspace`) when a focus change moves the workspace the plugin works on, so the names shown
+      are always that file's), importing each piece's `protocol.ts`. Request names start with the
+      piece id. **A refusal crosses as a value:** Orca passes a code thrown through
+      `orca.panels.handle` to the caller only when it is one of the host's error codes
+      (`HostErrorCode`; `.orca/types/orca-worker/index.d.ts`), any other arriving as
+      `action_failed`. So `src/core/refusal.ts` (no imports: the panel, the worker and the editor's
+      frame load it) has a handler answer an error with a code of the plugin's own (lower case, not
+      the host's) as `{ $refusal: { code, detail?, argument?, exitCode? } }`, never its message, and
+      `answered()` throws it again on the caller's side as a `RefusedError` with that code, the
+      error every caller already catches; a host error, or an error with no such code (`ENOENT`),
+      is thrown as before. The worker side is `bridgedOrca()` of `src/core/bridge.ts`, which core
+      builds once: it is the only `orca` a piece is given (`PieceContext.orca`) and the one core's
+      own handlers use, so no handler is left out. The callers are bridged **by construction**,
+      each in one module: the panel's `plugin` is imported from `orca` only by
+      `src/panel/bridge.ts` (`bridgedPlugin` of `refusal.ts`, whose `request` answers through
+      `answered()`), and every view imports it from there; the frame's API is read from Orca's
+      global only by `src/pieces/editor/app.ts`, once, through `bridgedFrameApi`, and every frame
+      module is handed that one; the worker's API, `activate`'s argument in
+      `src/worker/worker.ts`, goes only to `bridgedOrca`. A bridged object inherits from Orca's
+      (frozen, so neither changed nor proxied), holds its methods bound to Orca's, and changes only
+      `request` (or `panels.handle`), so an alias, an element access, `.call` or taking it apart
+      still answers through the bridge. `src/core/bridge.test.ts` holds it. On the raw text of every
+      module: an import from `orca` or its subpaths only of names (never `plugin` but in the
+      panel's bridge, only types of `orca/worker` and `orca/frame`), no `export … from` of them, no
+      dynamic `import()`, `require` or `createRequire`. On the code of what the panel and the frame
+      load (followed from their entries, type-only imports aside), with strings, template texts,
+      comments and regular expressions blanked by a small lexer (`codeOnly`) that takes as code
+      whatever it cannot tell (a quote right after a name, as in a JSX text's `it's`, starts no
+      string): the word `orca` never written as a name, and `globalThis`, `window`, `self`,
+      `frames`, `parent`, `top`, `opener`, `eval`, `Function`, `Reflect` and `defaultView` never
+      read but for a listed member; a local only of `parent`, `top` or `opener` (other windows,
+      which a sandboxed frame cannot read into) may be declared, never one of the frame's own
+      window, so a local `window` cannot make the window's pass elsewhere in the module; a `/`
+      after `++` or `--` divides. Orca's worker API used only in `bridgedOrca(host)`. The rules
+      guard against a slip, not against intent: a text rule cannot read every program as a parser
+      would, so code written to look like a string, a comment or a regular expression to it (a
+      division that only a parser tells from a regular expression) can still pass. The tests stand in for
+      Orca's bridge as Orca does: `throughOrca()` and `orcaHost()` of `src/core/test-support.ts` turn
+      a thrown code that is not the host's into `action_failed`, so a test that expects a refusal's
+      code passes only through the bridge.
     - `src/worker/worker.ts` builds core and starts every piece of `src/worker/pieces.ts`; its
       `deactivate()` awaits every piece's `dispose()` (which may be async) side by side, each
       within `DISPOSE_BOUND_MS`, then core's own handlers, logging only piece ids and codes;
       `src/panel/panel.tsx` draws a bar with one view per delivered piece of
       `src/panel/sections.ts` that has one, the status line and the setup view (the whole panel
-      while no piece has a view), knowing no piece by name; `src/panel/ui.tsx` holds the blocks
+      while no piece has a view; when the file lists other sandboxes under `configs`, a `Select`
+      of *dw.json keys* or one name, and a notice back to the plain keys for a name no longer
+      listed, its option cut to `NOTICE_MAX_CHARS` by `sandboxNotListedLabel`; the plain keys'
+      option shows the name the file gives them at its top level (`CoreStatus.sandbox.plain`),
+      `<name> (dw.json keys)` when an entry of `configs` has the same name, and the notice's button
+      goes back to it by that name, `sandboxPlainLabel`), knowing no piece by name; `src/panel/ui.tsx` holds the blocks
       every view is built from (see *Panel look*); `src/panel/navigation.ts` keeps the view
       open and gives a view `openSetup()`, for a notice whose fix is in the setup view;
       `src/panel/checks.ts` merges core's check
@@ -74,14 +127,56 @@ Changing it needs the owner's yes.
       its own files. A section whose `setup` throws is shown as not started until the panel is
       opened again.
     - `src/pieces/sandbox/`: `ownership.ts` (who uploads: none, deploying, watching,
-      uploading, failed; deletes the version of a removed workspace, deferred while active),
+      uploading, failed; deletes the version of a removed workspace, deferred while active; each
+      deploy record keeps the `b2c.sandboxId()` it went to, and each version queued for deletion the
+      ids of every sandbox a copy of it is left on (`pendingSandboxes`, a list per version; one id
+      as the previous shape kept it is read as a list of one), each copy deleted on its own sandbox
+      only; a pick or redeploy on a sandbox other than the one its record names queues the copy
+      left there (a failed deploy's too: the record names its sandbox from the deploy's start), and
+      takes out of the queue a copy of the name on the sandbox it now deploys to; a deletion
+      pass and a deploy of one version on one sandbox never overlap: the pass looks again at the
+      queue as it is (and at the owner's version and sandbox) right before each `code delete` and
+      marks the copy unsettled at once (`unsettledCopies`, stored before the delete starts, so it
+      holds across a restart; the writes of the marks are made one after the other, each the marks
+      as they are then); once that write is stored, with no other wait before the delete is
+      issued, it looks again (still unsettled, still queued for that sandbox, not the owner's) and
+      gives the delete up otherwise, leaving no mark of its own on a copy it did not delete. A
+      mark stays until the delete ends cleanly or a fresh `code list` of
+      that sandbox shows it gone or renamed `.deleted_…` (Salesforce can answer a timeout and go on
+      deleting), or a person forgets the version (`dropStuck` drops its marks with it). A pick or
+      redeploy never deploys over an unsettled copy, nor over one whose `code delete` this worker
+      issued and b2c has not returned (`deletesInFlight`, in memory, until the call itself returns,
+      whatever a list shows meanwhile), and never waits for a delete: it looks at that sandbox's list once (with its id expected) and, while the copy is
+      still there, takes a new name as for a taken one (`renameOn`; the unsettled copy stays queued
+      on its own sandbox), then takes the copy off the queue with no wait after its last look; the
+      pass removes from the queue only the copies it really deleted, never rewriting it from what
+      it read; and every b2c call of an operation (the name's `code list`, the
+      deploy, the watcher, a reload, a deletion pass's lists and deletes) passes that id as
+      `sandboxId`, so the runner refuses it on any other sandbox; a change of sandbox
+      (`b2c.onSandboxChanged`) whose id is not the owner's deploy's stops its watcher and deploy and
+      fails it `sandbox_changed`, shown as a deploy needed, its record left as it is; the sandbox of
+      a whole deploy chosen again watches it again, with no deploy; a restart watches a version only
+      when its record is complete and its id is the role's now, else `deploy_needed` (no id: an
+      older worker's) or `sandbox_changed`. A version name is used on a sandbox only once that
+      sandbox's `code list` showed it free, or the workspace's record says it went there; the ids it
+      was checked on are kept (`checkedSandboxes`); a name taken there is replaced by a new one, and
+      the old one queued for deletion on its record's sandbox (not deletable without an id),
+      `nameOn()`; a deletion pass drops its lists when a change comes),
       `code-version.ts` (`<prefix><slug>`, kept per workspace id), `uploader.ts` (reads
       `code watch --jsonl` lines), `status.ts` (the sandbox state from `sandbox list`, start and
       stop followed on it: each takes the configuration in force when it is asked, the folder
       whose `dw.json` is read and the id the list gives under it, and every call of its follow
       names that folder (`configRoot` of a call), so moving the focus never loses the sandbox;
-      an answer made with another `dw.json` does not count for it), `status-bar.ts` (its two
-      items' texts), `worker.ts` (requests, commands, `workspace.removed`; its state gives each
+      an answer made with another `dw.json` does not count for it; the id fired comes from a list
+      read on the sandbox named at the press (read again when the last one was another's), and the
+      start or stop and every list of its follow carry that sandbox's id (`sandboxId`), a refusal
+      of them said `sandbox_switched` (worded for the sandbox's state, not the upload's); a change of
+      sandbox (`sandboxChanged()`) stops following, drops the id and every list asked before it, and
+      the worker reads the list again), `status-bar.ts` (its two
+      items' texts), `worker.ts` (requests, commands, `workspace.removed`; a request still running
+      after `ANSWER_WITHIN_MS` (20 s, under the view's 90 s) is answered with the state as it is and
+      goes on behind it, a later refusal shown as the problem of its action (`pick`, `deploy`,
+      `release`, `forget`, …); its state gives each
       workspace's branch and whether it is of a project in use, which only chooses what the
       view lists first: the uploading workspace's project; else that of the workspace the plugin
       works on (`activeWorkspace()`) when it has a configuration file; else every project with
@@ -104,7 +199,15 @@ Changing it needs the owner's yes.
       folder in every test process that loads it, and **under a test runner the real folder is
       refused** (`data_folder_in_test`) unless the override is set, so no test can touch the
       owner's list; a test that does not load test-support sets it or the piece's `dataFolder`),
-      `{ version: 1, roles: { <role>: table } }`, shared by every copy of the plugin, written by
+      `{ version: 1, roles: { <list>: table } }` (a list is a role's; the sandbox has one per
+      sandbox: `sandbox` for the plain keys, as before the selector, and `sandbox:<name>` for an
+      entry of `configs`, `sandboxListKey()` of `b2c.ts`; the cursor, the read's state and its
+      `asked` mark are per list too, `cursor.<list>`, `status.<list>`, `asked.<list>`; a read takes
+      its list when asked and records nothing once another sandbox was chosen meanwhile; a name no
+      longer listed refuses the read with `sandbox_not_found`. A list is keyed by the entry's name
+      alone, not by its file or host: two files that name an entry alike share one list, and a host
+      changed under the same name keeps its list, as the plain keys' `sandbox` list always was),
+      shared by every copy of the plugin, written by
       the worker only, under an exclusive lock file and an atomic rename, read by anyone. A lock
       older than 30 s is taken over atomically (under a second `wx` lock, `.lock.break`, checked
       again, renamed to a name of the writer's own, then removed), and what a killed process left
@@ -198,9 +301,17 @@ Changing it needs the owner's yes.
       (looked at for `SAVE_WAIT_MS`; a save that failed or was refused moves nothing), so the
       store, the session and every view keep the lines that now run. The saves of one file move
       it one after another: a save made while another waits starts from that one's text, and a
-      save counts as written once the disk holds its text or a later one's. Every
+      save counts as written once the disk holds its text or a later one's. A session belongs to
+      the sandbox it began on (its `b2c.sandboxId()`, kept at its start, and passed as `sandboxId`
+      to every `b2c debug` it starts): a change of sandbox whose id for the debugged folder is
+      another one stops it, `sandbox_changed`. Every
       way out of a session disconnects first (a halted request is otherwise held), and a flag
-      in its storage makes the next start run a cleanup session after an unclean end.
+      in its storage makes the next start run a cleanup session after an unclean end. The flag is
+      kept per sandbox (`debugger.unclean`, the ids of the sandboxes that may hold a client): a
+      cleanup runs only for the sandbox the new session begins on, with its id expected, and a
+      flag of another sandbox waits until that one is chosen again. An older worker's `true`
+      names no sandbox: it is dropped with nothing cleaned (the next session on its sandbox
+      replaces the client with its own first `launch`).
     - `src/pieces/engine/` (phase 6, delivered with its **Problems** view since 6.5): the syntax
       layer, the checkout index, the queries and the problems (below), pure modules with no Node
       and no Orca imports (a test checks it) that the editor will load in its frame too,
@@ -258,7 +369,19 @@ Changing it needs the owner's yes.
       setting rebuilds the paths. The cartridge path, per storefront: the `cartridgePath`
       setting (one path, storefront `setting`); else each `sites/<site>/site.xml`
       `<custom-cartridges>` of the checkout; else the same at the `metadataRef` ref; each
-      storefront says its `source`. Metadata (custom attributes per object type, site
+      storefront says its `source`. `metadataRef` defaults to `origin/data/metadata`
+      (`DEFAULT_METADATA_REF` of `checkout.ts`, the manifest's default too, a test keeps them
+      equal; the worker falls back to it when the setting is absent or not a string, and a value
+      set wins, the empty one included). The default is read only when it exists: while git
+      answers that it names no commit (or cannot resolve it before it was ever read) nothing is
+      read, no `gitError` is said and each check is one `rev-parse`; it is read once it appears.
+      A failed check of git (busy, a timeout) keeps the default's last good paths and metadata, as
+      for any ref, with no `gitError` said; the default gone for real (a `fetch --prune`) is
+      dropped, quietly, where a typed ref that no longer exists keeps its last good data and says
+      `ref_not_found`. It is told from a typed ref by its value alone, since Orca hands an unset
+      setting as its default; any other ref that does not exist says `ref_not_found` as before.
+      Orca's Settings stores an emptied text field as unset (it reads as the default again), so the
+      Settings field cannot turn the ref off; only a stored empty value does. Metadata (custom attributes per object type, site
       preferences as `SitePreferences`', custom object types) is merged from `meta/*.xml` of the
       checkout and of the ref, per type and attribute: the checkout's definition wins where both
       have one, and each attribute says its `source`. Resolution: `*/` the first cartridge of
@@ -537,10 +660,38 @@ Changing it needs the owner's yes.
       none; a setting can name another file) for one purpose: to hand `b2c` the host and
       credentials of each role, in the environment of the child process (`SFCC_SERVER`,
       `SFCC_CLIENT_ID`, …). Never in its arguments, never stored, logged, shown or put in an error
-      message. The rest of the plugin only learns the state of the file (`ok`, `missing`,
+      message. With them goes how the role's client sends its secret to Account Manager, when the
+      file says it: `client-auth-method`, or the other spelling b2c's schema takes,
+      `clientAuthMethod` (b2c keeps whichever comes first in the file; the plugin reads both by
+      the same rule and refuses a role whose two spellings differ, `auth_method_invalid`, rather
+      than choosing) (under the role's suffix, or an entry's own; values
+      `basic`, b2c's default, `basic-unencoded` and `body`, as the installed b2c's `dw.schema.json`
+      and `--client-auth-method` help list them), as `SFCC_CLIENT_AUTH_METHOD`
+      (`RoleConfig.clientAuthMethod`), never the flag, which stays out of `ALLOWED_FLAGS`. Without
+      the key b2c gets no such variable (an inherited one is dropped with every `SFCC_*`), and any
+      other value leaves the role `incomplete` (`auth_method_invalid`), never taken as the
+      default, which would send the secret another way than the file asks. The rest of the plugin only learns the state of the file (`ok`, `missing`,
       `invalid`), of each role (`ready`, `incomplete`, `absent`), and, with `b2c.hasConfig(root)`,
-      whether a workspace has a file at all (asked of `dw-config.ts` without reading it).
-    - Roles: `sandbox` reads the plain keys; `development`, `staging` and `production` the same
+      whether a workspace has a file at all (asked of `dw-config.ts` without reading it). One
+      exception (ground rule 2): the names of the sandboxes the file lists under `configs`
+      (`InstancesState.sandbox`, `CoreStatus.sandbox`), shown in the setup view to choose one; the
+      name chosen is kept in core's storage and may key a list (`sandbox:<name>`), never logged.
+      A piece tells one sandbox from another with `b2c.sandboxId(options)` (SHA-256 of the host in
+      lower case, salted with `sandboxSalt`; null with no host), never by holding the host, and
+      hears a change with `b2c.onSandboxChanged`. An operation that began on one sandbox passes its
+      id as `sandboxId` to `run()` and `start()`: the call is refused before anything starts
+      (`sandbox_changed`) unless the read of `dw.json` that very call uses (the one whose variables
+      `b2c` would get) names that sandbox; a check before the call is not enough.
+    - Roles: `sandbox` reads the plain keys, or the entry of the file's `configs` chosen in the
+      setup view (an object with a `name`, a `hostname` and credentials under the plain keys, as
+      `b2c` reads them; a name of 1 to 64 characters, no control character, listed once, the
+      first entry of a name read), with no fallback either way: a name chosen that the file no
+      longer lists leaves the role `incomplete` (`sandbox_not_found`), and the entry's `active`
+      flag is ignored. A `name` at the file's top level names the plain keys' sandbox for display
+      only (`LoadedConfig.plainName`, by the rules of a name of `configs`, none when it breaks them):
+      the plain keys stay the choice null, their seen list `sandbox`, and nothing stored changes; like
+      the names of `configs` it is shown in the setup view and nowhere else, never logged, put in
+      an error or masked. One sandbox at a time; `development`, `staging` and `production` the same
       keys with their suffix (`-dev`, `-stg`, `-prd` by default), with no fallback to the plain
       ones. The guard is an allow list of whole commands, `ALLOWED_COMMANDS`: the sandbox runs
       `code list`, `deploy`, `watch`, `activate` and `delete`, `sandbox list`, `start` and
@@ -580,7 +731,8 @@ Changing it needs the owner's yes.
     - Masking is by exact value, never by shape: guessing what looks like a host destroys
       ordinary names (`jquery.min.js`, `dw.order.calculate`, a Java package in a stack trace).
       What is masked is every value the runner has read from a `dw.json` since the worker
-      started, for every role and from every file, so it does not depend on the workspace
+      started, for every role, every entry of `configs` (chosen or not, and the plain keys once
+      an entry is chosen) and from every file, all refused in arguments too, so it does not depend on the workspace
       focused at the moment: each value as written; a host in any letter case, and its first
       label on its own when it has six characters or more and holds a digit or a hyphen
       (`abcd-005`; a plain word such as `staging` is masked only within the whole host); the
@@ -592,7 +744,11 @@ Changing it needs the owner's yes.
       characters is masked only where it stands alone (a user `admin` leaves `admin-fix` whole),
       and a masked neighbour counts as an edge (`admin.<host>` gives `***.***`). Where two values
       overlap, both are masked whole (a client id that begins the secret leaves none of it). A
-      host the file does not hold, or an IP address, is not masked.
+      host the file does not hold, or an IP address, is not masked. `client-auth-method` is the
+      one value of a role neither masked nor shown: it is no secret and its values are ordinary
+      words (masking `body` or `basic` everywhere would destroy ordinary text), so it is kept apart
+      from the values the masker learns and refuses in arguments, and it is never put in a view, a
+      log or an error.
     - Error details, the stderr events of `start()` (raw lines without their ANSI escape
       sequences, and the strings and keys of a JSON line, once the line is whole; a line nested
       deeper than `MAX_JSON_DEPTH` arrives as its text with each string masked as the walk
@@ -612,7 +768,20 @@ Changing it needs the owner's yes.
       workspace on another host (`hostId` other than `local`) is never read as a local folder.
       Picking deploys it whole to its own code version with `--activate`, then runs `code watch`
       in it, with the workspace as the working folder and never its path as an argument.
-      Releasing leaves the version active. Every change of ownership goes through one queue, so
+      Releasing leaves the version active. A version already active cannot be activated again
+      (b2c 2.11.0's SCAPI backend refuses it after the upload; its OCAPI one takes it as done), so
+      each deploy first asks that sandbox's `code list` (its id expected, bounded): active, it
+      deploys without `--activate` and goes on to watching as after any deploy (the cartridges are
+      in the version that runs, as the watcher's own uploads are); inactive, `--activate` as
+      before; the list unavailable, `--activate`, and b2c's refusal is read as the version being
+      active (`isActiveRefusal`: Salesforce's own sentence naming that version, since b2c gives no
+      code for it). Nothing is activated or reloaded by itself: b2c's reload activates the first
+      other version of the list and then this one again, so it may pass through someone else's
+      version or a `.deleted_…` one; only a person's Reload runs it. When that Reload fails, the
+      sandbox's list (its id expected) says what is active: when the owner's version no longer is,
+      the watcher stops, the record is no longer a whole deploy and the upload fails `not_active`;
+      nothing is activated to repair it (a deploy does, with `--activate`); a list that cannot say
+      leaves the reload's problem alone. Every change of ownership goes through one queue, so
       there is never more than one watcher; every wait in it is bounded (host calls a few
       seconds, b2c calls their own timeout), release stops the watcher without waiting its turn,
       and after `dispose()` nothing queued starts and nothing is deployed. A version is deleted only on its workspace's
@@ -628,7 +797,10 @@ Changing it needs the owner's yes.
       When there is none, or it no longer holds a ready sandbox role (a removed worktree whose
       file went with it), nothing is deleted: the version stays queued and the view lists it as
       not deletable, for a person to forget. Never the focused workspace's file, which may name
-      another sandbox holding a version of the same name. A
+      another sandbox holding a version of the same name. Nor on another sandbox: a version is
+      queued with the `b2c.sandboxId()` it was deployed to and deleted only while its folder's
+      sandbox role has that id; one of another sandbox, or one an older worker kept with no id
+      (nothing proves where it is), is listed as not deletable the same way. A
       worker restart restarts the
       watcher without a redeploy, but only for a version whose last full deploy ended; the
       others show that a deploy is needed and are never reloaded.
@@ -737,7 +909,8 @@ control, ASCII boxes).
   names are cut by `truncate`, never by code. Monospace (`Code`) only for code, paths and code
   versions, inside a `Text` so it wraps. Every text in English and Spanish in the piece's
   `i18n.ts`; the Spanish one is often longer, so check it wraps.
-- **Never** a host, a path, a credential or a value of `dw.json`, in any block: whatever a view
+- **Never** a host, a path, a credential or a value of `dw.json`, in any block (the names of its
+  `configs` in the setup view's sandbox choice are the one exception): whatever a view
   shows of `b2c`'s output, or of a script, goes through `b2c.mask(text)` first.
 - **Check it** at a narrow width (`orca plugin shot … --width 300`) as well as the default one.
 - **Scenarios name their view:** each one opens the view in its `persisted.plugin.view`. A

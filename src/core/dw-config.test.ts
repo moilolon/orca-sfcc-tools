@@ -4,8 +4,8 @@ import { assert, test } from 'orca/testing'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { hasConfigFile, hasCredentials, loadConfig, locateConfig, mainCheckoutOf, mapRole } from './dw-config'
-import { assertNoSecrets, INVENTED_DW, makeWorkspace } from './test-support'
+import { hasConfigFile, hasCredentials, loadConfig, locateConfig, mainCheckoutOf, mapRole, sandboxName } from './dw-config'
+import { assertNoSecrets, INVENTED_CONFIGS, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace } from './test-support'
 
 const SUFFIXES = { development: '-dev', staging: '-stg', production: '-prd' }
 
@@ -198,4 +198,225 @@ test('whether a workspace has a file is told without reading it: its own, its ma
   } finally {
     rmSync(base, { recursive: true, force: true })
   }
+})
+
+// ---------------------------------------------------------------------------------------------
+// Other sandboxes under `configs`
+
+async function withConfigs(check: (root: string) => Promise<void>, dw: unknown = INVENTED_DW_WITH_CONFIGS): Promise<void> {
+  const root = makeWorkspace(JSON.stringify(dw))
+  try {
+    await check(root)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+const chose = (name: string | null) => async () => name
+
+test('the sandbox is the plain keys by default, and the file lists the names of its configs', () =>
+  withConfigs(async (root) => {
+    const loaded = await loadConfig({ root, configFile: '', suffixes: SUFFIXES })
+    assert.deepEqual(loaded.sandboxes, ['alpha', 'beta'])
+    assert.equal(loaded.chosen, null)
+    assert.equal(loaded.folder, root)
+    assert.deepEqual(loaded.roles.sandbox, mapRole(INVENTED_DW, 'sandbox', SUFFIXES))
+    // Chosen as null or empty: the plain keys too.
+    for (const none of [null, '']) assert.deepEqual((await loadConfig({ root, configFile: '', suffixes: SUFFIXES, sandbox: chose(none) })).roles.sandbox, loaded.roles.sandbox)
+    // The other roles never read an entry.
+    assert.deepEqual(loaded.roles.development, mapRole(INVENTED_DW, 'development', SUFFIXES))
+  }))
+
+test('the sandbox is the entry chosen, read from its own keys with no fallback to the plain ones', () =>
+  withConfigs(async (root) => {
+    let asked: string | null = null
+    const loaded = await loadConfig({
+      root,
+      configFile: '',
+      suffixes: SUFFIXES,
+      sandbox: async (folder) => {
+        asked = folder
+        return 'beta'
+      }
+    })
+    assert.equal(asked, root, 'asked for the folder the file was read in')
+    assert.equal(loaded.chosen, 'beta')
+    // beta has no user, password, short code or tenant: they stay absent, never the plain keys'.
+    assert.deepEqual(loaded.roles.sandbox, {
+      state: 'ready',
+      vars: { SFCC_SERVER: 'beta-03.example.com', SFCC_CLIENT_ID: 'invented-beta-client-id', SFCC_CLIENT_SECRET: 'invented-beta-client-secret' }
+    })
+    assert.deepEqual(loaded.roles.staging, mapRole(INVENTED_DW, 'staging', SUFFIXES))
+    // The plain keys and every entry are handed back to be masked, the chosen one included.
+    const others = JSON.stringify(loaded.others)
+    for (const value of [INVENTED_DW.password, INVENTED_DW.hostname, 'Invented-Alpha-Password-2', 'beta-03.example.com']) assert.ok(others.includes(value), value)
+  }))
+
+test('a name chosen that the file no longer lists leaves the sandbox incomplete, never the plain keys', () =>
+  withConfigs(async (root) => {
+    const loaded = await loadConfig({ root, configFile: '', suffixes: SUFFIXES, sandbox: chose('gamma') })
+    assert.deepEqual(loaded.roles.sandbox, { state: 'incomplete', reason: 'sandbox_not_found', vars: {} })
+    assert.equal(loaded.chosen, 'gamma')
+    assert.deepEqual(loaded.sandboxes, ['alpha', 'beta'])
+    // Still masked: the plain keys too, since they are not the sandbox now.
+    assert.ok(JSON.stringify(loaded.others).includes(INVENTED_DW['client-secret']))
+  }))
+
+test('only an object with a usable name is listed; every entry is masked whatever its name', () =>
+  withConfigs(
+    async (root) => {
+      const loaded = await loadConfig({ root, configFile: '', suffixes: SUFFIXES })
+      assert.deepEqual(loaded.sandboxes, ['alpha', 'with spaces'])
+      const others = JSON.stringify(loaded.others)
+      for (const value of ['dup-04.example.com', 'blank-05.example.com', 'ctl-06.example.com', 'long-07.example.com', 'nameless-08.example.com']) assert.ok(others.includes(value), value)
+      // The first entry of a name is the one read.
+      const alpha = await loadConfig({ root, configFile: '', suffixes: SUFFIXES, sandbox: chose('alpha') })
+      assert.equal(alpha.roles.sandbox.vars.SFCC_SERVER, 'alpha-02.example.com')
+    },
+    {
+      hostname: 'sandbox-01.example.com',
+      configs: [
+        INVENTED_CONFIGS[0],
+        { ...INVENTED_CONFIGS[1], name: 'alpha', hostname: 'dup-04.example.com' },
+        { name: '  ', hostname: 'blank-05.example.com' },
+        { name: 'tab\there', hostname: 'ctl-06.example.com' },
+        { name: 'x'.repeat(65), hostname: 'long-07.example.com' },
+        { hostname: 'nameless-08.example.com' },
+        { name: 'with spaces', hostname: 'spaces-09.example.com' },
+        'not an object',
+        null
+      ]
+    }
+  ))
+
+test('a file whose configs is not a list lists none; a worktree reads its main checkout’s and names that folder', async () => {
+  await withConfigs(
+    async (root) => {
+      const loaded = await loadConfig({ root, configFile: '', suffixes: SUFFIXES, sandbox: chose('alpha') })
+      assert.deepEqual(loaded.sandboxes, [])
+      assert.deepEqual(loaded.roles.sandbox, { state: 'incomplete', reason: 'sandbox_not_found', vars: {} })
+    },
+    { ...INVENTED_DW, configs: { alpha: INVENTED_CONFIGS[0] } }
+  )
+  const base = mkdtempSync(join(tmpdir(), 'sfcc-tools-git-'))
+  try {
+    const main = join(base, 'main')
+    const worktree = join(base, 'worktrees', 'feature')
+    mkdirSync(join(main, '.git', 'worktrees', 'feature'), { recursive: true })
+    mkdirSync(worktree, { recursive: true })
+    writeFileSync(join(main, '.git', 'worktrees', 'feature', 'commondir'), '../..\n')
+    writeFileSync(join(worktree, '.git'), `gitdir: ${join(main, '.git', 'worktrees', 'feature')}\n`)
+    writeFileSync(join(main, 'dw.json'), JSON.stringify(INVENTED_DW_WITH_CONFIGS))
+    const asked: string[] = []
+    const loaded = await loadConfig({
+      root: worktree,
+      configFile: '',
+      suffixes: SUFFIXES,
+      sandbox: async (folder) => {
+        asked.push(folder)
+        return 'alpha'
+      }
+    })
+    assert.deepEqual(asked, [main], 'the choice of the file the worktrees share')
+    assert.equal(loaded.folder, main)
+    assert.equal(loaded.roles.sandbox.vars.SFCC_SERVER, 'alpha-02.example.com')
+    // With the setting naming a file, the choice is kept for the workspace itself.
+    assert.equal((await loadConfig({ root: worktree, configFile: join(main, 'dw.json'), suffixes: SUFFIXES })).folder, worktree)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('a name is listed only when it can be shown and chosen', () => {
+  assert.equal(sandboxName('alpha'), 'alpha')
+  assert.equal(sandboxName('x'.repeat(64)), 'x'.repeat(64))
+  for (const bad of ['', '   ', 'x'.repeat(65), 'a\nb', 'a\u0000', 42, null, undefined, {}]) assert.equal(sandboxName(bad), null, JSON.stringify(bad))
+})
+
+test('a top-level name names the plain keys’ sandbox, for display only, by the rules of a name of configs', () =>
+  withConfigs(async (root) => {
+    const loaded = await loadConfig({ root, configFile: '', suffixes: SUFFIXES })
+    assert.equal(loaded.plainName, 'garden')
+    // Nothing else changes with it: the plain keys are still the sandbox, chosen as null.
+    assert.equal(loaded.chosen, null)
+    assert.deepEqual(loaded.roles.sandbox, mapRole(INVENTED_DW, 'sandbox', SUFFIXES))
+    assert.deepEqual(loaded.sandboxes, ['alpha', 'beta'])
+    // Not a value to mask: it is no credential and no host.
+    assert.ok(!JSON.stringify(loaded.others).includes('garden'))
+    for (const bad of ['', '   ', 'x'.repeat(65), 'tab\there', 42, null, { name: 'garden' }]) {
+      const file = { ...INVENTED_DW_WITH_CONFIGS, name: bad }
+      await withConfigs(async (other) => assert.equal((await loadConfig({ root: other, configFile: '', suffixes: SUFFIXES })).plainName, null, JSON.stringify(bad)), file)
+    }
+  }, { ...INVENTED_DW_WITH_CONFIGS, name: 'garden' }))
+
+// ---------------------------------------------------------------------------------------------
+// How the client's secret is sent (`client-auth-method`)
+
+test('client-auth-method: each of b2c’s values is read for the plain keys, a suffixed role and an entry of configs', async () => {
+  {
+    // b2c's own values, as its dw.json schema and its --client-auth-method help list them.
+    for (const method of ['basic', 'basic-unencoded', 'body']) {
+      // The plain keys: the sandbox.
+      const plain = mapRole({ ...INVENTED_DW, 'client-auth-method': method }, 'sandbox', SUFFIXES)
+      assert.equal(plain.state, 'ready', method)
+      assert.equal(plain.clientAuthMethod, method)
+      assert.deepEqual(plain.vars, mapRole(INVENTED_DW, 'sandbox', SUFFIXES).vars, 'never among the values masked')
+      // A suffixed role, under its own suffix only: the plain key is no fallback, nor the other way.
+      const development = mapRole({ ...INVENTED_DW, 'client-auth-method-dev': method }, 'development', SUFFIXES)
+      assert.equal(development.clientAuthMethod, method)
+      assert.equal(mapRole({ ...INVENTED_DW, 'client-auth-method': method }, 'development', SUFFIXES).clientAuthMethod, undefined)
+      assert.equal(mapRole({ ...INVENTED_DW, 'client-auth-method-dev': method }, 'sandbox', SUFFIXES).clientAuthMethod, undefined)
+      // An entry of configs, chosen: its own key, never the plain keys'.
+      const dw = { ...INVENTED_DW, 'client-auth-method': 'basic', configs: [INVENTED_CONFIGS[0], { ...INVENTED_CONFIGS[1], 'client-auth-method': method }] }
+      await withConfigs(async (root) => {
+        const beta = await loadConfig({ root, configFile: '', suffixes: SUFFIXES, sandbox: chose('beta') })
+        assert.equal(beta.roles.sandbox.state, 'ready')
+        assert.equal(beta.roles.sandbox.clientAuthMethod, method)
+        const alpha = await loadConfig({ root, configFile: '', suffixes: SUFFIXES, sandbox: chose('alpha') })
+        assert.equal(alpha.roles.sandbox.clientAuthMethod, undefined, 'alpha names none: b2c’s default, not the plain keys’')
+        assert.ok(!JSON.stringify(beta.others).includes(`"${method}"`), 'not among the values masked')
+      }, dw)
+    }
+    // Left out, null or blank: none, as for every key.
+    for (const none of [undefined, null, '', '  ']) assert.equal(mapRole({ ...INVENTED_DW, 'client-auth-method': none }, 'sandbox', SUFFIXES).clientAuthMethod, undefined)
+  }
+})
+
+test('client-auth-method: any value b2c does not know leaves the role incomplete with a reason of its own, never the default', () => {
+  for (const bad of ['Body', 'BASIC', 'post', 'basic ', 'client_secret_post', 'body\n', 1, true, ['body'], { method: 'body' }]) {
+    const role = mapRole({ ...INVENTED_DW, 'client-auth-method': bad }, 'sandbox', SUFFIXES)
+    assert.deepEqual([role.state, role.reason, role.clientAuthMethod], ['incomplete', 'auth_method_invalid', undefined], JSON.stringify(bad))
+    const staging = mapRole({ ...INVENTED_DW, 'client-secret-stg': 'secret', 'client-auth-method-stg': bad }, 'staging', SUFFIXES)
+    assert.equal(staging.reason, 'auth_method_invalid', JSON.stringify(bad))
+  }
+  // A role with no host stays absent whatever the key holds.
+  assert.equal(mapRole({ ...INVENTED_DW, 'client-auth-method-prd': 'post' }, 'production', SUFFIXES).state, 'absent')
+})
+
+test('client-auth-method: b2c’s other spelling clientAuthMethod is read too, by the same rule, and two spellings that differ are refused', async () => {
+  for (const method of ['basic', 'basic-unencoded', 'body']) {
+    // The other spelling alone: the plain keys, a suffixed role, an entry of configs.
+    assert.equal(mapRole({ ...INVENTED_DW, clientAuthMethod: method }, 'sandbox', SUFFIXES).clientAuthMethod, method)
+    assert.equal(mapRole({ ...INVENTED_DW, 'clientAuthMethod-dev': method }, 'development', SUFFIXES).clientAuthMethod, method)
+    assert.equal(mapRole({ ...INVENTED_DW, clientAuthMethod: method }, 'development', SUFFIXES).clientAuthMethod, undefined, 'no fallback')
+    const dw = { ...INVENTED_DW, configs: [INVENTED_CONFIGS[0], { ...INVENTED_CONFIGS[1], clientAuthMethod: method }] }
+    await withConfigs(async (root) => {
+      const beta = await loadConfig({ root, configFile: '', suffixes: SUFFIXES, sandbox: chose('beta') })
+      assert.equal(beta.roles.sandbox.clientAuthMethod, method)
+    }, dw)
+    // Both spellings, alike: that method.
+    assert.equal(mapRole({ ...INVENTED_DW, 'client-auth-method': method, clientAuthMethod: method }, 'sandbox', SUFFIXES).clientAuthMethod, method)
+  }
+  // Both spellings that differ: refused, whichever b2c would keep (the first in the file).
+  for (const [kebab, camel] of [['body', 'basic'], ['basic', 'body'], ['basic-unencoded', 'basic']]) {
+    for (const dw of [{ ...INVENTED_DW, 'client-auth-method': kebab, clientAuthMethod: camel }, { ...INVENTED_DW, clientAuthMethod: camel, 'client-auth-method': kebab }]) {
+      const role = mapRole(dw, 'sandbox', SUFFIXES)
+      assert.deepEqual([role.state, role.reason, role.clientAuthMethod], ['incomplete', 'auth_method_invalid', undefined], JSON.stringify([kebab, camel]))
+    }
+  }
+  // The other spelling with a value b2c does not know: refused as for the first.
+  assert.equal(mapRole({ ...INVENTED_DW, clientAuthMethod: 'Body' }, 'sandbox', SUFFIXES).reason, 'auth_method_invalid')
+  assert.equal(mapRole({ ...INVENTED_DW, 'client-auth-method': 'body', clientAuthMethod: 'post' }, 'sandbox', SUFFIXES).reason, 'auth_method_invalid')
+  // A blank other spelling is none, as for every key.
+  assert.equal(mapRole({ ...INVENTED_DW, 'client-auth-method': 'body', clientAuthMethod: '' }, 'sandbox', SUFFIXES).clientAuthMethod, 'body')
 })

@@ -39,7 +39,7 @@ import { readFile, stat } from 'node:fs/promises'
 import type { B2c } from '../../core/b2c'
 import type { Disposable, PieceContext, WorkerPiece, Workspace } from '../../core/piece'
 import { activeWorkspace, isLocal } from '../../core/workspaces'
-import { CheckoutIndex, type CheckoutSettings, type RefReader } from './checkout/checkout'
+import { CheckoutIndex, DEFAULT_METADATA_REF, type CheckoutSettings, type RefReader } from './checkout/checkout'
 import { diskFiles, watchCheckout, type Watcher } from './checkout/disk'
 import { normalizePath, skippedPath, type CheckoutFiles } from './checkout/files'
 import { createGitReader } from './checkout/git'
@@ -220,9 +220,14 @@ function mergePass(a: PassRequest | null, b: PassRequest): PassRequest {
 /** What Orca's command line answers when it could not run at all: only then `editor.open`. */
 const CANNOT_RUN: ReadonlySet<OpenFileFailure> = new Set(['orca_not_found', 'orca_shim_refused', 'orca_failed'])
 
-function settingsOf(raw: Record<string, unknown>): Required<CheckoutSettings> {
-  const text = (value: unknown) => (typeof value === 'string' ? value : '')
-  return { cartridgePath: text(raw[SETTING_CARTRIDGE_PATH]), metadataRef: text(raw[SETTING_METADATA_REF]) }
+/**
+ * The settings as the index takes them. A value the person set wins, the empty one included; an
+ * absent one, or one that is not a string, falls back as the manifest declares (`metadataRef`:
+ * `DEFAULT_METADATA_REF`). Orca hands a setting never set as its manifest default already.
+ */
+export function settingsOf(raw: Record<string, unknown>): Required<CheckoutSettings> {
+  const text = (value: unknown, fallback: string) => (typeof value === 'string' ? value : fallback)
+  return { cartridgePath: text(raw[SETTING_CARTRIDGE_PATH], ''), metadataRef: text(raw[SETTING_METADATA_REF], DEFAULT_METADATA_REF) }
 }
 
 export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {

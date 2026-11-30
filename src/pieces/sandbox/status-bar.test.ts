@@ -3,7 +3,7 @@ import { assert, test } from 'orca/testing'
 import { translator } from '../../core/i18n'
 import type { SandboxStatus } from './protocol'
 import { DEPLOYING, FAILED, IDLE, UPLOADING, WATCHING } from './scenarios'
-import { statusBarUpdates } from './status-bar'
+import { statusBarUpdates, wordCode } from './status-bar'
 
 const en = translator(() => 'en')
 const es = translator(() => 'es')
@@ -34,4 +34,17 @@ test('in Spanish too', () => {
   assert.deepEqual(texts(UPLOADING, es), ['Sandbox arrancado · ws-checkout-fix [success]', 'Subiendo a ws-checkout-fix [accent]'])
   assert.deepEqual(texts(FAILED, es), ['Sandbox arrancado · ws-checkout-fix [success]', 'Subida fallida [danger]'])
   assert.deepEqual(texts({ ...IDLE, role: 'absent' }, es), ['Sandbox no listo [warning]', 'hidden'])
+})
+
+test('review round 2: a start, stop or read refused because another sandbox is chosen has words of its own', () => {
+  for (const t of [en, es]) {
+    const status = wordCode(t, 'sandbox_switched')
+    const upload = wordCode(t, 'sandbox_changed')
+    assert.notEqual(status, upload, 'not the upload’s words')
+    assert.ok(!/deploy|despliega/i.test(status), status)
+    assert.ok(!status.includes('sandbox_switched'), 'worded, not shown as a code')
+    assert.ok(status.length <= 76, `${status.length} characters`)
+  }
+  assert.equal(wordCode(en, 'sandbox_switched'), 'Another sandbox is chosen now: refresh to see its state.')
+  assert.equal(wordCode(es, 'sandbox_switched'), 'Ahora hay otro sandbox elegido: actualiza para ver su estado.')
 })

@@ -49,21 +49,21 @@ function startsWithTag(text: string): boolean {
 
 export function lexIsmlLine(text: string, state: string): { tokens: LineTokens; state: string } {
   const bar = state.indexOf('|')
-  const frames = (bar === -1 ? state : state.slice(0, bar)).split(' ').filter(Boolean)
-  if (frames.length === 0) frames.push('x')
+  const frameStack = (bar === -1 ? state : state.slice(0, bar)).split(' ').filter(Boolean)
+  if (frameStack.length === 0) frameStack.push('x')
   let js = bar === -1 ? '' : state.slice(bar + 1)
   const out: LineTokens = []
   const n = text.length
   let i = 0
-  const top = () => frames[frames.length - 1]
+  const top = () => frameStack[frameStack.length - 1]
   const open = (frame: string, code = '') => {
-    if (frames.length >= MAX_FRAMES) return false
-    frames.push(frame)
+    if (frameStack.length >= MAX_FRAMES) return false
+    frameStack.push(frame)
     js = code
     return true
   }
   const close = () => {
-    if (frames.length > 1) frames.pop()
+    if (frameStack.length > 1) frameStack.pop()
     js = ''
   }
 
@@ -236,7 +236,7 @@ export function lexIsmlLine(text: string, state: string): { tokens: LineTokens; 
     push(out, i, p, afterEquals ? C.string : C.attr)
     i = p
   }
-  return { tokens: out, state: frames.join(' ') + '|' + js }
+  return { tokens: out, state: frameStack.join(' ') + '|' + js }
 }
 
 export const isml: LineLexer = {

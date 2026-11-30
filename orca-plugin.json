@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "sfcc-tools",
   "name": "SFCC Tools",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "description": "Salesforce Commerce Cloud work in Orca: ISML, cartridge upload, sandbox status and the new errors of its log, over the official b2c CLI.",
   "repository": "https://github.com/moilolon/orca-sfcc-tools",
@@ -87,10 +87,10 @@
       {
         "key": "metadataRef",
         "title": "Analysis: metadata git ref",
-        "description": "A git ref (a branch or tag) whose site archives and metadata the analysis reads, without checking it out, when the checkout has none. Empty: not read.",
+        "description": "A git ref (a branch or tag) whose site archives and metadata the analysis reads, without checking it out, when the checkout has none. Default: origin/data/metadata, read only when it exists; nothing is said while it does not.",
         "type": "string",
-        "default": "",
-        "placeholder": "origin/main"
+        "default": "origin/data/metadata",
+        "placeholder": "origin/data/metadata"
       },
       {
         "key": "errorsInterval",

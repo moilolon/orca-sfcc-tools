@@ -26,6 +26,12 @@ export const COMMANDS = {
   stop: 'sandbox.stop'
 } as const
 
+/**
+ * The longest a request of the view waits for its action before it answers with the state as it
+ * is (the view's own bound is 90 s); the action goes on behind it.
+ */
+export const ANSWER_WITHIN_MS = 20_000
+
 /** How often the sandbox list is read again while nothing is followed. */
 export const SLOW_REFRESH_MS = 15 * 60_000
 
@@ -280,9 +286,33 @@ export function startSandbox(ctx: PieceContext, timers: Timers = REAL_TIMERS, li
     }
   }
 
-  /** A request answers with the state after the action; a refusal rejects with its code. */
-  async function answer(action: () => Promise<void>): Promise<SandboxStatus> {
-    await action()
+  /**
+   * A request answers with the state after the action; a refusal rejects with its code. An action
+   * still running after `ANSWER_WITHIN_MS` (a pick or redeploy waiting its turn, or a `code list`)
+   * is answered with the state as it is, well within the view's own bound, and goes on behind it,
+   * as a deploy already does: a later refusal is shown as the problem of `late`.
+   */
+  async function answer(action: () => Promise<void>, late: SandboxAction | null = null): Promise<SandboxStatus> {
+    const running = action()
+    let timer: unknown = null
+    const outcome = await Promise.race([
+      running.then(() => 'done' as const),
+      new Promise<'late'>((resolve) => {
+        timer = timers.setTimeout(() => resolve('late'), ANSWER_WITHIN_MS)
+      })
+    ]).finally(() => timers.clearTimeout(timer))
+    if (outcome === 'late') {
+      void running.then(
+        () => {
+          if (late) onProblem(late, null)
+          changed()
+        },
+        (error) => {
+          if (late) onProblem(late, codeOf(error))
+          changed()
+        }
+      )
+    }
     changed()
     return status()
   }
@@ -301,14 +331,14 @@ export function startSandbox(ctx: PieceContext, timers: Timers = REAL_TIMERS, li
   const disposables: Disposable[] = [
     orca.panels.handle('sandbox.status', () => status()),
     orca.panels.handle('sandbox.refresh', () => answer(refresh)),
-    orca.panels.handle('sandbox.pick', (input) => answer(() => actions.pick(String(input?.workspaceId ?? '')))),
-    orca.panels.handle('sandbox.release', () => answer(actions.release)),
-    orca.panels.handle('sandbox.forget', (input) => answer(() => ownership.forget(String(input?.workspaceId ?? '')))),
+    orca.panels.handle('sandbox.pick', (input) => answer(() => actions.pick(String(input?.workspaceId ?? '')), 'pick')),
+    orca.panels.handle('sandbox.release', () => answer(actions.release, 'release')),
+    orca.panels.handle('sandbox.forget', (input) => answer(() => ownership.forget(String(input?.workspaceId ?? '')), 'forget')),
     orca.panels.handle('sandbox.dropDelete', (input) => answer(() => ownership.dropStuck(String(input?.codeVersion ?? '')))),
-    orca.panels.handle('sandbox.deploy', () => answer(actions.deploy)),
-    orca.panels.handle('sandbox.reload', () => answer(actions.reload)),
-    orca.panels.handle('sandbox.start', () => answer(actions.start)),
-    orca.panels.handle('sandbox.stop', () => answer(actions.stop)),
+    orca.panels.handle('sandbox.deploy', () => answer(actions.deploy, 'deploy')),
+    orca.panels.handle('sandbox.reload', () => answer(actions.reload, 'reload')),
+    orca.panels.handle('sandbox.start', () => answer(actions.start, 'start')),
+    orca.panels.handle('sandbox.stop', () => answer(actions.stop, 'stop')),
     orca.commands.register(COMMANDS.pick, () =>
       reply(async () => {
         // An explicit pick by hand, of the workspace the person ran it in: the only time the
@@ -365,7 +395,15 @@ export function startSandbox(ctx: PieceContext, timers: Timers = REAL_TIMERS, li
       await ownership.removed(event.workspaceListId ?? event.workspaceId)
     }),
     // A changed setting can change what dw.json is read and whether the sandbox is ready.
-    ctx.settings.onDidChange(() => changed())
+    ctx.settings.onDidChange(() => changed()),
+    // Another sandbox chosen: what was followed or uploaded on the last one stops, and the list is
+    // read again for the new one.
+    b2c.onSandboxChanged(() => {
+      if (disposed) return
+      sandbox.sandboxChanged()
+      void ownership.sandboxChanged().catch((error) => ctx.log(`the sandbox change was not taken in: ${codeOf(error)}`))
+      void refresh().finally(() => changed())
+    })
   ]
 
   let slowTimer: unknown = null

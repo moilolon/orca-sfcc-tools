@@ -17,6 +17,12 @@
 // seen lists an older version kept in storage into `seen.json`, once, when that file does not
 // exist yet, and leaves storage as it is.
 //
+// A list is kept per environment and, for the sandbox, per sandbox: `sandbox` for the plain keys
+// of dw.json, `sandbox:<name>` for an entry of its `configs` chosen in the setup view
+// (`sandboxListKey`). The cursor, the state of a read and its `asked` mark are per list too. A
+// read takes its list when it is asked, from the dw.json of its workspace; one that another choice
+// of sandbox overtook records nothing, so no entry of one sandbox lands in another's list.
+//
 // b2c's `logs get` reads only the last 64 KB of each log file (not a flag) and keeps at most
 // `--count` entries, so a busy log can hold entries no read ever sees. That cannot be fixed here;
 // it is detected, and the environment is marked "some entries may have been missed since <time>"
@@ -29,7 +35,7 @@
 //     than its window and was written since the read's start.
 import { randomUUID } from 'node:crypto'
 import { relative } from 'node:path'
-import { B2cError, type InstancesState } from '../../core/b2c'
+import { B2cError, sandboxListKey, sandboxMissing, type InstancesState } from '../../core/b2c'
 import { isRole, ROLES, type Role } from '../../core/instances'
 import { createOpenFile, type OpenFile } from '../../core/open-file'
 import type { Disposable, PieceContext, WorkerPiece } from '../../core/piece'
@@ -135,6 +141,19 @@ export function outgrewWindow(previous: Record<string, number>, current: Map<str
   return false
 }
 
+/**
+ * What one read is for: its environment, the list it keeps (`sandboxListKey`), the workspace whose
+ * dw.json every b2c call of it names, that file's state when the read was asked, and the number of
+ * sandbox choices seen then (a read overtaken by another choice records nothing).
+ */
+type Target = { role: Role; list: string; configRoot: string | null; state: InstancesState; choice: number }
+
+/** The environment a stored list belongs to (`sandbox:<name>` is the sandbox's), or null. */
+export function roleOfList(list: string): Role | null {
+  const role = list.startsWith('sandbox:') ? 'sandbox' : list
+  return isRole(role) ? role : null
+}
+
 function invalid(): Error {
   return Object.assign(new Error('invalid_params'), { code: 'invalid_params' })
 }
@@ -215,8 +234,11 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
     update: async (key, change) => (await migration, file.update(key, change))
   }
   const seen = createSeenList(store)
-  const reads = new Map<Role, Promise<void>>()
+  /** The reads running, by list: two reads of one list never overlap. */
+  const reads = new Map<string, Promise<void>>()
   let stopped = false
+  /** Raised on every choice of sandbox (`b2c.onSandboxChanged`). */
+  let choices = 0
   // Each answer says which state it shows: this worker, and a number raised on every change of a
   // role, so the panel can drop an answer that arrives after a newer one.
   const worker = randomUUID()
@@ -247,13 +269,33 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
     }
   }
 
-  const statusKey = (role: Role) => `status.${role}`
-  const cursorKey = (role: Role) => `cursor.${role}`
+  const statusKey = (list: string) => `status.${list}`
+  const cursorKey = (list: string) => `cursor.${list}`
   /** When the read running now was asked; kept until it ends, so a restarted worker runs it again. */
-  const askedKey = (role: Role) => `asked.${role}`
+  const askedKey = (list: string) => `asked.${list}`
+  const ASKED_PREFIX = 'asked.'
 
-  async function readStatus(role: Role): Promise<ReadStatus> {
-    const value = await ctx.store.get<SeenJson>(statusKey(role), null)
+  /** The environment's list in the dw.json of `configRoot` (default: the workspace worked on), and that file's state. */
+  async function targetOf(role: Role, configRoot?: string | null): Promise<Target> {
+    const root = configRoot !== undefined ? configRoot : await frameRoot()
+    // Taken before the file is read: a choice made meanwhile is seen.
+    const choice = choices
+    const state = await ctx.b2c.instances({ configRoot: root })
+    return { role, list: sandboxListKey(role, state), configRoot: root, state, choice }
+  }
+
+  /** The list of `role` the view shows now: the one of the workspace worked on. */
+  async function currentList(role: Role): Promise<string> {
+    if (role !== 'sandbox') return role
+    try {
+      return (await targetOf(role)).list
+    } catch {
+      return role
+    }
+  }
+
+  async function readStatus(list: string): Promise<ReadStatus> {
+    const value = await ctx.store.get<SeenJson>(statusKey(list), null)
     const stored = value && typeof value === 'object' && !Array.isArray(value) ? value : {}
     return {
       lastRead: typeof stored.lastRead === 'number' ? stored.lastRead : null,
@@ -264,7 +306,7 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
 
   async function updateStatusBar(): Promise<void> {
     // A seen list that cannot be read shows nothing: the view says why.
-    const count = await seen.newCount('sandbox').catch(() => 0)
+    const count = await seen.newCount(await currentList('sandbox')).catch(() => 0)
     try {
       await ctx.orca.host.call('statusBar.update', {
         id: STATUS_ITEM,
@@ -280,7 +322,7 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
   async function changed(role: Role): Promise<void> {
     bump(role)
     if (stopped) return
-    const newCount = await seen.newCount(role)
+    const newCount = await seen.newCount(await currentList(role))
     ctx.orca.panels.post('errors.changed', { role, newCount })
     if (role === 'sandbox') await updateStatusBar()
   }
@@ -289,29 +331,36 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
    * Why a role's log cannot be read with the dw.json read now, as a code the panel words; null
    * when it can. Never a value of the file.
    */
-  function refusalOf({ config, instances }: InstancesState, role: Role): string | null {
+  function refusalOf(state: InstancesState, role: Role): string | null {
+    const { config, instances } = state
     if (config === 'invalid') return 'config_invalid'
     if (instances[role] === 'ready') return null
+    if (role === 'sandbox' && sandboxMissing(state)) return 'sandbox_not_found'
     return instances[role] === 'incomplete' ? 'credentials_missing' : 'role_not_configured'
   }
 
   /** A read that could not run: why, kept with the last read's time untouched. */
-  async function refused(role: Role, code: string): Promise<void> {
-    ctx.log(`the ${role} log was not read: ${code}`)
-    await ctx.store.set(statusKey(role), { ...(await readStatus(role)), error: code })
+  async function refused(target: Pick<Target, 'role' | 'list'>, code: string): Promise<void> {
+    ctx.log(`the ${target.role} log was not read: ${code}`)
+    await ctx.store.set(statusKey(target.list), { ...(await readStatus(target.list)), error: code })
   }
 
-  async function read(role: Role, askedAt: number | undefined, chosen?: string | null): Promise<void> {
-    // The workspace is chosen once (by the request that asked, when one did): every b2c call of
-    // this read names its folder (`configRoot`), so a focus change meanwhile never reads one call
-    // with another workspace's dw.json.
-    const configRoot = chosen !== undefined ? chosen : await frameRoot()
-    const refusal = refusalOf(await ctx.b2c.instances({ configRoot }), role)
-    if (refusal) return refused(role, refusal)
+  async function read(target: Target, askedAt: number | undefined): Promise<void> {
+    // The workspace and the list are chosen once, when the read is asked: every b2c call of this
+    // read names its folder (`configRoot`), so a focus change meanwhile never reads one call with
+    // another workspace's dw.json, and what it finds goes to that list or nowhere.
+    const { role, list, configRoot } = target
+    const state = await ctx.b2c.instances({ configRoot })
+    const refusal = refusalOf(state, role)
+    if (refusal) return refused(target, refusal)
+    if (sandboxListKey(role, state) !== list || target.choice !== choices) {
+      ctx.log(`the ${role} read was dropped: another sandbox was chosen`)
+      return
+    }
     // Kept until the read ends: a worker restarted meanwhile runs it again.
-    await ctx.store.set(askedKey(role), askedAt ?? now())
+    await ctx.store.set(askedKey(list), askedAt ?? now())
     const settings = await rawSettings()
-    const cursor = cursorOf(await ctx.store.get<SeenJson>(cursorKey(role), null))
+    const cursor = cursorOf(await ctx.store.get<SeenJson>(cursorKey(list), null))
     const since = cursor?.at != null ? cursor.at - OVERLAP_MS : now() - FIRST_READ_MS
     const filters = filtersOf(settings[SETTING_FILTER])
     // The files' sizes first: growth during the read then counts at the next one, never lost.
@@ -327,7 +376,12 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
     } catch (error) {
       const code = error instanceof B2cError ? error.code : 'b2c_failed'
       ctx.log(`reading the ${role} log failed: ${code}`)
-      await ctx.store.set(statusKey(role), { ...(await readStatus(role)), error: code })
+      await ctx.store.set(statusKey(list), { ...(await readStatus(list)), error: code })
+      return
+    }
+    // Another sandbox chosen while b2c read: what it read may be either one's, so none of it counts.
+    if (target.choice !== choices) {
+      ctx.log(`the ${role} read was dropped: another sandbox was chosen`)
       return
     }
     const all = parseLogEntries(json, { levels: ERROR_LEVELS })
@@ -337,7 +391,7 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
     const { occurrences, newest } = occurrencesOf(entries)
     const samples = await maskedSamples(newest, (text) => ctx.b2c.mask(text))
     const recorded: Occurrence[] = occurrences.map(({ signature, at }) => ({ signature, at, sample: samples.get(signature) as Sample }))
-    const { added } = await seen.record(role, recorded)
+    const { added } = await seen.record(list, recorded)
 
     if (all.length > 0 || sizes !== null) {
       const newestAt = all.length > 0 ? Math.max(cursor?.at ?? 0, ...all.map((entry) => entry.timestamp)) : (cursor?.at ?? null)
@@ -347,12 +401,12 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
       for (const entry of all) files[entry.file] = Math.max(files[entry.file] ?? 0, entry.timestamp)
       // The sizes of the files listed now; a failed listing keeps the last ones.
       const fileSizes = sizes ? Object.fromEntries([...sizes].map(([name, { size }]) => [name, size])) : (cursor?.sizes ?? {})
-      await ctx.store.set(cursorKey(role), { at: newestAt, files, sizes: fileSizes })
+      await ctx.store.set(cursorKey(list), { at: newestAt, files, sizes: fileSizes })
     }
     // b2c kept at most MAX_ENTRIES, and read only the end of each file: any cut means entries
     // since the last read may never be seen. It is said in the view, never notified.
     const cut = windowFull(json, all) || (sizes !== null && outgrewWindow(cursor?.sizes ?? {}, sizes, since))
-    await ctx.store.set(statusKey(role), { lastRead: now(), error: null, missedSince: cut ? (cursor?.at ?? since) : null })
+    await ctx.store.set(statusKey(list), { lastRead: now(), error: null, missedSince: cut ? (cursor?.at ?? since) : null })
     if (cut) ctx.log(`the ${role} read may have missed entries`)
     if (added.length > 0 && !stopped) {
       const name = ctx.t(messages, ROLE_KEYS[role])
@@ -368,40 +422,50 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
   }
 
   /**
-   * Reads a role's log now, or joins the read already running. `askedAt` is when a read cut short
-   * by a restart was first asked: it is kept, so such a read is run again only within `RESUME_MS`.
+   * Reads a list's log now, or joins the read of that list already running. `askedAt` is when a
+   * read cut short by a restart was first asked: it is kept, so such a read is run again only
+   * within `RESUME_MS`.
    */
-  function refresh(role: Role, askedAt?: number, configRoot?: string | null): Promise<void> {
-    const running = reads.get(role)
+  function refresh(target: Target, askedAt?: number): Promise<void> {
+    const { role, list } = target
+    const running = reads.get(list)
     if (running) return running
     const reading = (async () => {
       try {
-        await read(role, askedAt, configRoot)
+        await read(target, askedAt)
       } catch (error) {
         // A seen list that cannot be read or locked fails the read: the view says why.
         const code = error instanceof B2cError || error instanceof DataFileError ? error.code : 'error'
         ctx.log(`reading the ${role} log failed: ${code}`)
-        await ctx.store.set(statusKey(role), { ...(await readStatus(role)), error: code }).catch(() => undefined)
+        await ctx.store.set(statusKey(list), { ...(await readStatus(list)), error: code }).catch(() => undefined)
       } finally {
-        reads.delete(role)
+        reads.delete(list)
         // A read the worker's stop may have cut short stays asked, for the next worker.
-        if (!stopped) await ctx.store.delete(askedKey(role)).catch(() => undefined)
+        if (!stopped) await ctx.store.delete(askedKey(list)).catch(() => undefined)
         await changed(role).catch(() => undefined)
       }
     })()
-    reads.set(role, reading)
+    reads.set(list, reading)
     void changed(role).catch(() => undefined)
     return reading
   }
 
+  /** Reads the list of `role` in the workspace worked on now. */
+  async function refreshRole(role: Role): Promise<void> {
+    return refresh(await targetOf(role))
+  }
+
   async function list(role: Role): Promise<RoleErrors> {
-    // Taken first: an answer that says it is not reading holds nothing older than the last read,
-    // and nothing older than its version.
-    const reading = reads.has(role)
-    const version = { worker, seq: versions.get(role) ?? 0 }
-    // One workspace for the whole answer: the environment's state and the frames' files.
+    // One workspace for the whole answer: the environment's state, its list and the frames' files.
     const root = await frameRoot()
-    const [{ instances }, rows, status, settings] = await Promise.all([ctx.b2c.instances({ configRoot: root }), seen.list(role), readStatus(role), rawSettings()])
+    const state = await ctx.b2c.instances({ configRoot: root })
+    const { instances } = state
+    const shown = sandboxListKey(role, state)
+    // Taken before the rows: an answer that says it is not reading holds nothing older than the
+    // last read, and nothing older than its version.
+    const reading = reads.has(shown)
+    const version = { worker, seq: versions.get(role) ?? 0 }
+    const [rows, status, settings] = await Promise.all([seen.list(shown), readStatus(shown), rawSettings()])
     const out: ErrorRow[] = []
     for (const row of rows) {
       const rowFrames = await Promise.all(
@@ -440,7 +504,7 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
 
   async function open(role: Role, signature: unknown, index: unknown): Promise<OpenFrameResult> {
     if (typeof signature !== 'string' || typeof index !== 'number' || !Number.isInteger(index) || index < 0) throw invalid()
-    const row = (await seen.list(role)).find((candidate) => candidate.signature === signature)
+    const row = (await seen.list(await currentList(role))).find((candidate) => candidate.signature === signature)
     const frame = row?.sample.frames[index]
     if (!frame) return { opened: false, reason: 'not_found' }
     const root = await frameRoot()
@@ -470,7 +534,7 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
   async function tick(mine: number): Promise<void> {
     timer = null
     if (stopped || mine !== generation) return
-    await refresh('sandbox')
+    await refreshRole('sandbox').catch(() => undefined)
     if (!stopped && mine === generation) await schedule()
   }
 
@@ -479,23 +543,23 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
     ctx.orca.panels.handle('errors.refresh', async (input) => {
       const role = roleOf(input)
       // A read that cannot run says why at once, and starts nothing.
-      // The workspace the read is for, chosen once: the check below and the read name its folder.
-      const configRoot = await frameRoot()
-      const refusal = reads.has(role) ? null : refusalOf(await ctx.b2c.instances({ configRoot }), role)
+      // The workspace and the list the read is for, chosen once: the check below and the read name its folder.
+      const target = await targetOf(role)
+      const refusal = reads.has(target.list) ? null : refusalOf(target.state, role)
       if (refusal) {
-        await refused(role, refusal)
+        await refused(target, refusal)
         await changed(role)
         return list(role)
       }
       // Started, not awaited: the answer says it is reading, and `errors.changed` brings the rest.
-      void refresh(role, undefined, configRoot)
+      void refresh(target)
       return list(role)
     }),
     ctx.orca.panels.handle('errors.mark', async (input) => {
       const role = roleOf(input)
       const signatures = (input as { signatures?: unknown }).signatures
       if (!Array.isArray(signatures) || !signatures.every((signature) => typeof signature === 'string')) throw invalid()
-      await seen.mark(role, signatures, now())
+      await seen.mark(await currentList(role), signatures, now())
       await changed(role)
       return list(role)
     }),
@@ -503,7 +567,7 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
       const role = roleOf(input)
       const signature = (input as { signature?: unknown }).signature
       if (typeof signature !== 'string') throw invalid()
-      await seen.forget(role, signature)
+      await seen.forget(await currentList(role), signature)
       await changed(role)
       return list(role)
     }),
@@ -514,22 +578,50 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
     }),
     ctx.settings.onDidChange((key) => {
       if (key === SETTING_INTERVAL) void schedule()
+    }),
+    // Another sandbox chosen: a read running for the last one records nothing, and the view and
+    // the status bar count the new one's list.
+    ctx.b2c.onSandboxChanged(() => {
+      choices++
+      void changed('sandbox').catch(() => undefined)
     })
   ]
 
-  /** Runs again, shortly after the start, each read a restart cut short not long ago. */
+  /**
+   * Runs again, shortly after the start, each read a restart cut short not long ago, when its list
+   * is still the one its environment reads; any other is let go.
+   */
   async function resumeCutReads(): Promise<void> {
-    for (const role of ROLES) {
-      const askedAt = await ctx.store.get<SeenJson>(askedKey(role), null)
-      if (typeof askedAt !== 'number') continue
-      const age = now() - askedAt
-      if (age >= 0 && age < RESUME_MS) {
-        ctx.log(`the ${role} read was cut short by a restart: it runs again`)
-        resumed.push(setTimer(() => void (stopped || refresh(role, askedAt)), START_DELAY_MS))
-      } else {
-        await ctx.store.delete(askedKey(role))
+    const asked = (await ctx.store.keys()).filter((key) => key.startsWith(ASKED_PREFIX)).map((key) => key.slice(ASKED_PREFIX.length))
+    for (const list of asked) {
+      const role = roleOfList(list)
+      const askedAt = await ctx.store.get<SeenJson>(askedKey(list), null)
+      const age = typeof askedAt === 'number' ? now() - askedAt : -1
+      if (role === null || typeof askedAt !== 'number' || age < 0 || age >= RESUME_MS) {
+        await ctx.store.delete(askedKey(list))
+        continue
       }
+      ctx.log(`the ${role} read was cut short by a restart: it runs again`)
+      resumed.push(setTimer(() => resume(role, list, askedAt), START_DELAY_MS))
     }
+  }
+
+  /**
+   * Runs a cut read again when its list is still the one its environment reads; else lets it go:
+   * the sandbox chosen since is another one, whose file must not fill that list. Counted as
+   * reading from the moment it is asked.
+   */
+  function resume(role: Role, list: string, askedAt: number): void {
+    if (stopped || reads.has(list)) return
+    const waiting = { promise: Promise.resolve() }
+    waiting.promise = (async () => {
+      const target = await targetOf(role).catch(() => null)
+      if (reads.get(list) === waiting.promise) reads.delete(list)
+      if (target?.list === list && !stopped) return refresh(target, askedAt)
+      await ctx.store.delete(askedKey(list)).catch(() => undefined)
+      await changed(role).catch(() => undefined)
+    })()
+    reads.set(list, waiting.promise)
   }
   const resumed: unknown[] = []
 

@@ -60,7 +60,8 @@ time.
 - **On the official CLI.** Upload, logs, the sandbox and debugging go through `b2c`,
   Salesforce's CLI.
   It is the only thing the plugin needs installed: it ships no binaries of its own.
-- **Four environments.** The sandbox reads the plain keys of `dw.json`; development, staging
+- **Four environments.** The sandbox reads the plain keys of `dw.json`, or one of the other
+  sandboxes it lists under `configs`, chosen in the setup view; development, staging
   and production read the same keys with a suffix (`-dev`, `-stg`, `-prd`, set in Settings).
   Only the sandbox can be uploaded to or debugged; the other three are read for logs only.
 - **One workspace uploads.** With several worktrees and one sandbox, the workspace that
@@ -75,7 +76,8 @@ time.
 This repo is **public** and holds only the plugin: nothing of any project it is used on.
 No hosts, sandbox names, credentials or customer data are written here. The plugin reads the
 workspace's `dw.json` for one purpose: to hand `b2c` the host and credentials of each
-environment, in the environment of the process it starts. They are never stored, logged,
+environment (and `client-auth-method`, when the API client takes its secret another way), in the
+environment of the process it starts. They are never stored, logged,
 shown in the panel or passed as arguments.
 
 ---
@@ -96,7 +98,7 @@ are only read from `dw.json`, as described above.
 | `errorsInterval` | `0` | Minutes between reads of the sandbox's log; 0 turns the timer off |
 | `errorsFilter` | `error,customerror` | The log file prefixes read for errors, separated by commas |
 | `cartridgePath` | empty | The cartridge path the analysis uses; empty reads each site's own |
-| `metadataRef` | empty | A git ref whose site archives and metadata the analysis reads when the checkout has none |
+| `metadataRef` | `origin/data/metadata` | A git ref whose site archives and metadata the analysis reads when the checkout has none; the default is read only when it exists |
 | Orca | `>=1.4.248` | The host the plugin runs in |
 | `b2c` | n/a | Salesforce's CLI, installed and on `PATH` (or set in `b2cPath`) |
 | Node | `>=22.18` | For development |

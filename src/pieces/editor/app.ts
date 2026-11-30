@@ -16,13 +16,15 @@ import { EditorModel } from './surface/model'
 import { SurfaceView, type Typography } from './surface/view'
 import { startSync } from './sync'
 import { STYLES } from './styles'
+import { bridgedFrameApi } from '../../core/refusal'
 
 type Notice = { text: string; choices?: string[]; onChoose?: (path: string) => void; dismissible?: boolean }
 
 /** How long the frame waits for `editor.locate`: Orca's longest request timeout. */
 const LOCATE_TIMEOUT_MS = 120_000
 
-const api = globalThis.orca
+/** Orca's frame API, its bridge to the worker bridged: the one place the frame reads Orca's global. */
+const api = bridgedFrameApi(globalThis.orca)
 const word = (key: keyof (typeof messages)['en'], vars?: Record<string, string | number>) => t(messages, api.locale, key, vars)
 
 function skeleton(): { surface: HTMLDivElement; notice: HTMLDivElement } {

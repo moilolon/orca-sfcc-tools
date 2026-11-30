@@ -85,9 +85,13 @@ export function boundSample(sample: Sample): Sample {
 
 type Table = Record<string, SeenRecord>
 
-/** The key a role's list is stored under. */
-export function listKey(role: string): string {
-  return `seen.${role}`
+/**
+ * The key a list is stored under. A list is a role's, and the sandbox has one per sandbox: `sandbox`
+ * for the plain keys of dw.json, `sandbox:<name>` for an entry of its `configs` (`sandboxListKey`
+ * of src/core/b2c.ts).
+ */
+export function listKey(list: string): string {
+  return `seen.${list}`
 }
 
 /** New first, then by the newest occurrence. */

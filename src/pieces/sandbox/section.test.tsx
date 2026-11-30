@@ -4,10 +4,12 @@
 // helps; a role that is not ready in one line; and the changes the worker posts.
 import { messages as pieceMessages } from './i18n'
 import { NOTICE_MAX_CHARS } from '../../panel/ui'
-import { afterEach, assert, hostError, mockHost, mount, test, type TestPanel } from 'orca/testing'
+import { afterEach, assert, mount, test, type TestPanel } from 'orca/testing'
+import { refusedAnswer } from '../../core/refusal'
 import type { SandboxStatus } from './protocol'
 import { DEPLOYING, FAILED, IDLE, UPLOADING, WATCHING } from './scenarios'
 import { section } from './section'
+import { orcaHost } from '../../core/test-support'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 
@@ -25,7 +27,7 @@ async function show(status: SandboxStatus, requests: Record<string, unknown> = {
   const picks: unknown[] = []
   panel = await mount(view(locale), {
     locale,
-    host: mockHost({
+    host: orcaHost({
       capabilities: CAPABILITIES,
       requests: {
         'sandbox.status': () => status,
@@ -120,7 +122,8 @@ test('an action refused by the worker is a compact notice: what, why, and Retry'
   const { panel } = await show(WATCHING, {
     'sandbox.reload': () => {
       reloads++
-      throw hostError('sandbox_busy')
+      // As the bridged worker answers a refusal.
+      return refusedAnswer('sandbox_busy')
     }
   })
   await panel.press({ type: 'Button', text: 'Reload' })
@@ -133,7 +136,8 @@ test('an action refused by the worker is a compact notice: what, why, and Retry'
 test('a refusal whose fix is in the setup leads there; one that cannot change is only dismissed', async () => {
   let shown = await show(WATCHING, {
     'sandbox.reload': () => {
-      throw hostError('sandbox_not_ready')
+      // As the bridged worker answers a refusal.
+      return refusedAnswer('sandbox_not_ready')
     }
   })
   await shown.panel.press({ type: 'Button', text: 'Reload' })
@@ -142,7 +146,8 @@ test('a refusal whose fix is in the setup leads there; one that cannot change is
   shown.panel.unmount()
   shown = await show(WATCHING, {
     'sandbox.stop': () => {
-      throw hostError('sandbox_already_stopped')
+      // As the bridged worker answers a refusal.
+      return refusedAnswer('sandbox_already_stopped')
     }
   })
   await shown.panel.press({ type: 'Button', text: 'Stop' })
@@ -259,7 +264,7 @@ test('a version left behind is deleted only after its button and then the confir
   assert.deepEqual(forgets, [{ workspaceId: 'w-old' }])
 })
 
-test('a version whose dw.json is gone is listed as not deletable, and only forgotten by its button and then the confirming one', async () => {
+test('a version whose dw.json is gone, or names another sandbox, is listed as not deletable, and only forgotten by its button and then the confirming one', async () => {
   const drops: unknown[] = []
   const { panel } = await show({ ...WATCHING, stuckDeletes: ['ws-old-checkout'] }, {
     'sandbox.dropDelete': (input: { codeVersion: string }) => {
@@ -269,7 +274,7 @@ test('a version whose dw.json is gone is listed as not deletable, and only forgo
   })
   assert.ok(panel.find({ text: 'Cannot delete' }))
   assert.ok(panel.find({ text: 'ws-old-checkout' }))
-  assert.ok(panel.find({ text: 'config gone' }))
+  assert.ok(panel.find({ text: 'not deletable' }))
   assert.equal(button(panel, 'Forget version'), null, 'nothing on one press')
   await panel.press({ role: 'button', label: 'Forget version' })
   assert.deepEqual(drops, [])
@@ -294,4 +299,12 @@ test('every text the view draws fits two lines of a 300 px sidebar, in both lang
       if (!notDrawn.test(key)) assert.ok(value.length <= NOTICE_MAX_CHARS, `${language} ${key}: ${value.length} characters`)
     }
   }
+})
+
+test('review round 4: a start refused because another sandbox is chosen reaches the view across Orca, in its own words', async () => {
+  const stopped: SandboxStatus = { ...IDLE, sandbox: { ...IDLE.sandbox, state: 'stopped' } }
+  const { panel } = await show(stopped, { 'sandbox.start': () => refusedAnswer('sandbox_switched') })
+  await panel.press({ type: 'Button', text: 'Start' })
+  assert.ok(panel.find({ text: 'Another sandbox is chosen now: refresh to see its state.' }), panel.summary().join(' | '))
+  assert.equal(panel.find({ text: /could not be completed/ }), null, 'not a generic failure')
 })

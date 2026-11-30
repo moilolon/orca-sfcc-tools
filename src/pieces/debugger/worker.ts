@@ -2,8 +2,10 @@
 // debugging commands, and the `debugger.state` event, coalesced so a burst of adapter events
 // reaches the panel as one post. A session runs on the sandbox only, in the debugged workspace's
 // folder (src/pieces/debugger/workspace.ts), and is always disconnected on stop and when the
-// worker goes away.
+// worker goes away. A session belongs to the sandbox it began on: choosing another sandbox for its
+// workspace's dw.json ends it, disconnecting first like every way out.
 import { readFile, stat } from 'node:fs/promises'
+import type { JsonValue } from 'orca'
 import { posix, win32 } from 'node:path'
 import type { RoleState } from '../../core/instances'
 import type { Disposable, PieceContext, Workspace, WorkerPiece } from '../../core/piece'
@@ -108,6 +110,8 @@ export function activateDebugger(ctx: PieceContext, options: DebuggerOptions = {
   let lastPosted: DebuggerState | null = null
   /** The workspace the running session debugs; the breakpoints shown are its own while it runs. */
   let sessionWorkspace: Workspace | null = null
+  /** The id of the sandbox the running session began on (`b2c.sandboxId`). */
+  let sessionSandbox: string | null = null
   /** The remaps of each saved file waiting their turn, by workspace and path, oldest first. */
   const remaps = new Map<string, { entries: SaveRemap[]; tail: Promise<void> }>()
   /** The hover's listings, kept for the halted stack they were read in. */
@@ -115,14 +119,41 @@ export function activateDebugger(ctx: PieceContext, options: DebuggerOptions = {
   /** The scripts of each workspace's cartridges, by folder, the newest last. */
   const filesCache = new Map<string, { at: number; files: Promise<{ files: string[]; truncated: boolean; cartridges: string[] }> }>()
 
+  /** The writes of the unclean-end flag, one after the other. */
+  let flagWrites: Promise<void> = Promise.resolve()
+  /**
+   * The sandboxes (by `b2c.sandboxId`) where a session may have left a debugger client. An older
+   * worker kept one `true` that names no sandbox: cleaning with it could connect to a sandbox the
+   * stale client is not on, so it is dropped, with nothing cleaned. The next session on the sandbox
+   * it was on replaces that client anyway: its own first `launch` deletes any client of the same
+   * id (spike S1).
+   */
+  async function uncleanSandboxes(): Promise<string[]> {
+    const value = await ctx.store.get<JsonValue>(UNCLEAN_KEY, [])
+    if (Array.isArray(value)) return value.filter((id): id is string => typeof id === 'string')
+    ctx.log('an older debugger flag with no sandbox was dropped: nothing is cleaned with it')
+    await ctx.store.delete(UNCLEAN_KEY)
+    return []
+  }
+
   const session = createSession({
     b2c: ctx.b2c,
     log: ctx.log,
     platform: options.platform,
     timeouts: options.timeouts,
     unclean: {
-      get: async () => (await ctx.store.get<boolean>(UNCLEAN_KEY, false)) === true,
-      set: async (unclean) => (unclean ? ctx.store.set(UNCLEAN_KEY, true) : ctx.store.delete(UNCLEAN_KEY))
+      get: async (sandbox) => (await uncleanSandboxes()).includes(sandbox ?? ''),
+      set: (unclean, sandbox) => {
+        // One change at a time: two sessions' ends never lose each other's flag.
+        const key = sandbox ?? ''
+        const step = flagWrites.then(async () => {
+          const ids = (await uncleanSandboxes()).filter((id) => id !== key)
+          if (unclean) ids.push(key)
+          await (ids.length > 0 ? ctx.store.set(UNCLEAN_KEY, ids) : ctx.store.delete(UNCLEAN_KEY))
+        })
+        flagWrites = step.catch(() => undefined)
+        return step
+      }
     },
     onChange: schedule
   })
@@ -430,15 +461,36 @@ export function activateDebugger(ctx: PieceContext, options: DebuggerOptions = {
     // the dw.json of every b2c call of the session, so a focus change meanwhile mixes nothing.
     const workspace = await localWorkspace()
     if ((await sandboxState(workspace.path)) !== 'ready') throw new DebuggerError('sandbox_not_ready')
+    sessionSandbox = await ctx.b2c.sandboxId({ configRoot: workspace.path })
     sessionWorkspace = workspace
     const files = await breakpoints.list(workspace.id)
-    void session.start(workspace.path, files)
+    void session.start(workspace.path, files, sessionSandbox ?? undefined)
     return 'started'
   }
 
   async function stop(): Promise<void> {
     await session.stop()
     sessionWorkspace = null
+    sessionSandbox = null
+  }
+
+  /**
+   * Another sandbox was chosen: a session (running or starting) whose workspace's sandbox role no
+   * longer has the id it began on ends, with `sandbox_changed`. The stop disconnects first.
+   */
+  async function sandboxChanged(): Promise<void> {
+    const workspace = sessionWorkspace
+    if (!workspace || disposed) return
+    const began = sessionSandbox
+    const now = await ctx.b2c.sandboxId({ configRoot: workspace.path })
+    if (began !== null && now === began) return
+    if (sessionWorkspace !== workspace || disposed) return
+    ctx.log('another sandbox was chosen: the session ends')
+    await session.stop('sandbox_changed')
+    if (sessionWorkspace === workspace) {
+      sessionWorkspace = null
+      sessionSandbox = null
+    }
   }
 
   function step(kind: StepKind, threadId?: number): void {
@@ -466,6 +518,7 @@ export function activateDebugger(ctx: PieceContext, options: DebuggerOptions = {
 
   const disposables: Disposable[] = [
     breakpoints.onChange(() => schedule()),
+    ctx.b2c.onSandboxChanged(() => void sandboxChanged().catch(() => undefined)),
     ctx.orca.panels.handle('debugger.state', () => guarded(current)),
     ctx.orca.panels.handle('debugger.start', () =>
       guarded(async () => {
