@@ -3,7 +3,7 @@
 import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { cartError, jobError, paymentError } from './fixtures/logs'
+import { cartError, importError, jobError, nullError, paymentError, templateError } from './fixtures/logs'
 import { normalize, signatureOf, topFrames, TOP_FRAMES } from './signature'
 
 const AT = '2026-11-26 10:15:02.123 GMT'
@@ -33,6 +33,51 @@ test('two occurrences that differ only in volatile parts share a signature', () 
   assert.equal(payments[0], payments[1])
 
   assert.equal(signatureOf(jobError(AT, 'export_20261126_1015.xml').message).signature, signatureOf(jobError(AT, 'export_20261201_0700.xml').message).signature)
+})
+
+test('a system logger’s context is not part of the signature: another session, request, site or compilation is the same error', () => {
+  const first = signatureOf(templateError({ at: AT }).message)
+  const second = signatureOf(templateError({ at: AT, site: 'Sites-Other-Site', session: 'Lm4No_8pRs', request: 'Hy6Tg3FrD2SwBAAB_-1-01', number: '-7788990011223344556', hash: '9e8d7c6b5a4f3e2d1c0b' }).message)
+  assert.equal(first.signature, second.signature)
+  assert.equal(first.identity.message, 'Error in template script.')
+  assert.equal(first.identity.logger, 'org.apache.jsp.isml2jsp.cartridges.app_example.default_.search.searchResults_jsp')
+  assert.equal(first.identity.pipeline, 'Search-Show', 'with no frame, the controller says where')
+
+  // A job: its thread's number and the context's ids vary; with frames, its step is not hashed.
+  const job = signatureOf(importError(AT).message)
+  assert.equal(job.signature, signatureOf(importError(AT, { thread: '9911', ids: ['0f9e8d7c6b', '5a4b3c2d1e'], step: 'ImportExample-Merge(*_other_*)' }).message).signature)
+  assert.equal(job.identity.message, '[MsgID-<hex>] Internal runtime exception: example.orm.LockingException: Locking failure.')
+  assert.equal(job.identity.pipeline, null)
+  // Without frames the job and its step are hashed, normalised: a number in them never splits it.
+  const frameless = (thread: string, job = 'Export Example 2026') => signatureOf(`CustomJobThread|${thread}|${job}|SendFile custom.Jobs [] Export failed`)
+  assert.equal(frameless('5678').identity.pipeline, 'Export Example # / SendFile')
+  assert.equal(frameless('5678').signature, frameless('9911').signature)
+  assert.notEqual(frameless('5678').signature, frameless('5678', 'Import Example').signature, 'another job is another error')
+})
+
+test('the name in the script engine’s own messages is kept: two properties are two errors, a value is still <q>', () => {
+  const price = signatureOf(nullError(AT).message)
+  assert.equal(price.identity.message, 'Cannot read property "price" from null')
+  assert.equal(price.identity.logger, 'custom')
+  assert.equal(price.signature, signatureOf(nullError('2026-11-27 18:01:44.999 GMT', { session: 'Zx1Cv_2bNm' }).message).signature)
+  assert.notEqual(price.signature, signatureOf(nullError(AT, { property: 'total' }).message).signature)
+  assert.notEqual(price.signature, signatureOf(nullError(AT, { pipeline: 'Checkout-Begin' }).message).signature, 'with no frame, another controller is another error')
+  const cases: [string, string][] = [
+    ['TypeError: Cannot call method "toFixed" of undefined', 'TypeError: Cannot call method "toFixed" of undefined'],
+    ['TypeError: Cannot set property "total" of null to "59.90"', 'TypeError: Cannot set property "total" of null to <q>'],
+    ['ReferenceError: "basket" is not defined. (app_x/cartridge/scripts/a.js#12)', 'ReferenceError: "basket" is not defined. (app_x/cartridge/scripts/a.js)'],
+    // A name with a number still loses it; anything but a plain identifier is a value.
+    ['Cannot read property "address1" from null', 'Cannot read property "address#" from null'],
+    ['Cannot read property "jane.doe@example.com" from null', 'Cannot read property <q> from null'],
+    ['Cannot read property "Jane Doe" from null', 'Cannot read property <q> from null'],
+    ['Cannot read property "00012345" from null', 'Cannot read property <q> from null'],
+    // Only the engine's own sentences: any other quoted value is a value.
+    ['Unknown property "price" for class "Basket"', 'Unknown property <q> for class <q>'],
+    ['"basket" is not defined.', '"basket" is not defined.'],
+    ['Customer "jane" is not defined in the list', 'Customer <q> is not defined in the list'],
+    ['Requested template "checkout/cart" not found', 'Requested template <q> not found']
+  ]
+  for (const [input, expected] of cases) assert.equal(normalize(input), expected, input)
 })
 
 test('one error on two storefront hosts and two locales is one signature, and no host is kept', () => {
@@ -393,6 +438,10 @@ test('normalize removes each volatile part, and keeps the words around it', () =
     ['property "price" and \'total\' missing', 'property <q> and <q> missing'],
     ["can't read 'x' here", "can't read <q> here"],
     ['in Sites-Example-Site today', 'in <site> today'],
+    ['no product is available for the locale: en_GB', 'no product is available for the locale: <locale>'],
+    ['locales fr_FR, it_IT and de_DE failed', 'locales <locale>, <locale> and <locale> failed'],
+    // Only a locale written whole: a name that holds one, or other cases, stays.
+    ['field my_ID_x and EN_gb and en_gb stay', 'field my_ID_x and EN_gb and en_gb stay'],
     ['(app_x/cartridge/scripts/a.js#118) and a.js:12:7', '(app_x/cartridge/scripts/a.js) and a.js'],
     ['object 0x7f3a9c at 9f3a6c21e4 moved', 'object <hex> at <hex> moved'],
     // A value after `session` is a secret now (see the secrets test); a shorter random id elsewhere stays <id>.

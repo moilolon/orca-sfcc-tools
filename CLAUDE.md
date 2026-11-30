@@ -87,8 +87,12 @@ Changing it needs the owner's yes.
       works on (`activeWorkspace()`) when it has a configuration file; else every project with
       one; else all); `testing.ts` holds the fakes
       its tests share.
-    - `src/pieces/errors/`: `reader.ts` parses `logs get`, `signature.ts` (its rules written
-      beside the code) and `seen.ts` (over a store it is given) are pure; `digest.ts` holds what
+    - `src/pieces/errors/`: `reader.ts` parses `logs get` (the shapes of an entry's first line
+      are listed at its top: the thread, the logger, a custom logger's `[]` and a system
+      logger's context of site, session and request, none of which is the error's text),
+      `signature.ts` (its rules written beside the code; a change of them, or of what the reader
+      takes as the text, makes the errors it touches read as new once and drops their marks)
+      and `seen.ts` (over a store it is given) are pure; `digest.ts` holds what
       one read becomes (its arguments, each entry's signature, the masked and normalised samples),
       shared by the worker and the command line; `frames.ts` finds which stack frames are files
       of a local cartridge (such a frame of a row carries its path in the workspace, for a
@@ -156,9 +160,9 @@ Changing it needs the owner's yes.
       minutes before it (an entry another server flushed late is still read) and skips what
       `counted` (signature and time of every entry at or after that start) says the last report
       already counted. It prints per role what is new since the last report and what is still unmarked:
-      short signature, count, first and last time, the masked normalised message, the logger and
-      the top frame's file and function (the pipeline without one); never a raw entry, the rest
-      of a stack, the site or a host. Exit 0 with a report, 1 when a role, the seen list or the
+      short signature, count, first and last time, the masked normalised message, the logger,
+      the pipeline, controller or job, and the top frame's file and function; never a raw entry,
+      the rest of a stack, the site, a session or a host. Exit 0 with a report, 1 when a role, the seen list or the
       last report could not be read, 2 on wrong arguments. It runs under plain Node 22.18 or
       later: **every module it reaches imports with explicit `.ts` extensions** (a test walks
       them; an `import type` needs none, since Node erases it). Orca loads nothing of `bin/`.

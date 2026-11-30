@@ -1,7 +1,7 @@
 // Parsing what `b2c logs get --json` prints: the timestamp, the order, the pipe fields, the logger,
 // the text and the frames of the trace. Over invented entries only.
 import { assert, test } from 'orca/testing'
-import { cartError, jobError, LOGS_GET, paymentError } from './fixtures/logs'
+import { cartError, importError, jobError, LOGS_GET, nullError, paymentError, templateError } from './fixtures/logs'
 import { filtersOf, parseFrame, parseLogEntries, parseMessage, parseTimestamp } from './reader'
 
 test('parseTimestamp reads the GMT form b2c prints, and nothing else', () => {
@@ -73,6 +73,77 @@ test('parseMessage takes the pipe fields, the logger and the text from the first
   assert.deepEqual(noSession.fields, ['JobThread', '2201', 'Sites-Example-Site', 'ExportOrders', 'JobExecutor', ''])
   assert.equal(noSession.logger, 'system.job')
   assert.equal(noSession.pipeline, 'ExportOrders')
+})
+
+test('parseMessage drops a system logger’s context: the site, the kind of request, the session and the request are not the text', () => {
+  const parsed = parseMessage(templateError({ at: '2026-11-26 10:15:02.123 GMT' }).message)
+  assert.equal(parsed.text, 'Error in template script.')
+  assert.equal(parsed.pipeline, 'Search-Show')
+  assert.equal(parsed.site, 'Sites-Example-Site')
+  // The compiled template's logger without its hash, its escapes read back.
+  assert.equal(parsed.logger, 'org.apache.jsp.isml2jsp.cartridges.app_example.default_.search.searchResults_jsp')
+
+  const fields = 'PipelineCallServlet|1|Sites-Example-Site|Cart-Show|PipelineCall|aB3dE_9xQz'
+  const cases: [string, string, string][] = [
+    // A code of the platform before the context stays, as the start of the text.
+    [`${fields} system.core ISH-CORE-2368 Sites-Example-Site STOREFRONT aB3dE_9xQz Zx8Kq2LmBAAB_-0-00 123 - Exception occurred during request processing`, 'system.core', 'ISH-CORE-2368 Exception occurred during request processing'],
+    // The organisation's site, in the business manager.
+    ['PipelineCallServlet|1|Sites-Site|ViewExample-Start|PipelineCall|aB3dE_9xQz example.template.TemplateMgr Sites-Site BUSINESSMGR aB3dE_9xQz Zx8Kq2LmBAAB_-0-00 123 - Requested template \'x\' not found', 'example.template.TemplateMgr', "Requested template 'x' not found"],
+    // A plain thread name, and a context with nothing but its number, or nothing at all.
+    ['http-nio-192.0.2.10-10263-exec-7 example.auth.TokenService - - - - 123456 - Error refreshing token', 'example.auth.TokenService', 'Error refreshing token'],
+    ['http-nio-192.0.2.10-10263-exec-7 example.auth.FailureHandler - BUSINESSMGR aB3dE_9xQz 1a2b3c4d5e 123456 - Unexpected error occurred', 'example.auth.FailureHandler', 'Unexpected error occurred'],
+    ['SomeFilter-Thread example.template.Compiled - - - - - - The following message was repeated', 'example.template.Compiled', 'The following message was repeated']
+  ]
+  for (const [line, logger, text] of cases) {
+    const each = parseMessage(line)
+    assert.equal(each.logger, logger, line)
+    assert.equal(each.text, text, line)
+  }
+  assert.equal(parseMessage(cases[1][0]).pipeline, 'ViewExample-Start', 'the organisation’s site is a site')
+  assert.deepEqual(parseMessage(cases[2][0]).fields, ['http-nio-192.0.2.10-10263-exec-7'], 'the thread is never the logger')
+  assert.equal(parseMessage(cases[2][0]).pipeline, null)
+  // Words that only look like a context stay in the text.
+  assert.equal(parseMessage(`${fields} custom.Cart - - - - 5 - five dashes`).text, '- - - 5 - five dashes', 'a custom logger writes no context')
+  assert.equal(parseMessage(`${fields} system.core Sites-Example-Site is not a context`).text, 'Sites-Example-Site is not a context')
+})
+
+test('parseMessage reads a custom logger with or without a category, and drops its empty brackets', () => {
+  const plain = parseMessage(nullError('2026-11-26 10:15:02.123 GMT').message)
+  assert.equal(plain.logger, 'custom')
+  assert.equal(plain.text, 'Cannot read property "price" from null')
+  assert.equal(plain.pipeline, 'Cart-Show')
+  const category = parseMessage('PipelineCallServlet|1|Sites-Example-Site|Cart-Show|PipelineCall|abc custom.isml [] TypeError: boom ([Template:cart/cart:${pdict.total}]#12)')
+  assert.equal(category.logger, 'custom.isml')
+  assert.equal(category.text, 'TypeError: boom ([Template:cart/cart:${pdict.total}]#12)')
+  // Brackets that hold something are the text's own; `custom` with none is a word.
+  assert.equal(parseMessage('Thread|1|Sites-A-Site|Home-Show|PipelineCall|abc custom.Cart [Basket] failed').text, '[Basket] failed')
+  const word = parseMessage('Thread|1|Sites-A-Site|Home-Show|PipelineCall|abc custom attribute missing')
+  assert.equal(word.logger, null)
+  assert.equal(word.text, 'custom attribute missing')
+  // A logger found after the fields is the logger: `custom [x]` later in the text is not.
+  const later = parseMessage('Thread|1|Sites-A-Site|Home-Show|PipelineCall|abc example.Service attribute custom [x] missing')
+  assert.equal(later.logger, 'example.Service')
+  assert.equal(later.text, 'attribute custom [x] missing')
+})
+
+test('parseMessage reads a job’s thread, spaces included: its name and step stand in for the pipeline', () => {
+  const job = parseMessage(importError('2026-11-26 10:15:02.123 GMT').message)
+  assert.deepEqual(job.fields, ['CustomJobThread', '5678', 'Import Example - Daily', 'ImportExample-Merge(*_main_*)', '77'])
+  assert.equal(job.logger, 'system.core')
+  assert.equal(job.pipeline, 'Import Example - Daily / ImportExample-Merge(*_main_*)')
+  assert.equal(job.site, 'Sites-Site')
+  assert.equal(job.text, '[MsgID-9f3a6c21e4] Internal runtime exception: example.orm.LockingException: Locking failure.')
+  assert.equal(job.frames.length, 2)
+  const custom = parseMessage('CustomJobThread|42|Example Index - NA|IndexProducts custom.search [] Job [ExampleIndex] - An error occurred during the job.')
+  assert.equal(custom.logger, 'custom.search')
+  assert.equal(custom.pipeline, 'Example Index - NA / IndexProducts')
+  assert.equal(custom.text, 'Job [ExampleIndex] - An error occurred during the job.')
+  assert.equal(parseMessage('SystemJobThread|42|example-cleanup example.Cleanup Sites-Site JOB 1a2b 3c4d 5 - text').pipeline, 'example-cleanup', 'a job with no step')
+  // A thread that is neither a request's nor a job's names no pipeline.
+  const filter = parseMessage('SomeFilter-Thread custom.isml [] The following message was repeated: TypeError: boom')
+  assert.deepEqual([filter.logger, filter.pipeline, filter.text], ['custom.isml', null, 'The following message was repeated: TypeError: boom'])
+  assert.equal(parseMessage('Thread|12|Name|Step example.Service Sites-Site JOB 1a2b 3c4d 5 - text').pipeline, null, 'not a job’s thread')
+  assert.equal(parseMessage('CustomJobThread|x|Name|Step example.Service Sites-Site JOB 1a2b 3c4d 5 - text').pipeline, null, 'no thread number')
 })
 
 test('parseMessage reads a first line with no fields or no logger as text', () => {

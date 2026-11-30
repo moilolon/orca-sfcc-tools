@@ -3,14 +3,17 @@
 // command line of phase 4 runs it outside Orca.
 //
 // What identifies an error, and is hashed:
-//   1. The first line of its message, after the pipe fields (thread, site, pipeline, session),
-//      normalised by the rules below. It holds the error class (`TypeError: …`) and its text.
-//   2. Its logger (`custom.Cart`, `system.core`).
+//   1. The text of its first line, as reader.ts takes it: after the thread (its pipe fields: site,
+//      pipeline, session), the logger, a custom logger's brackets and a system logger's context
+//      (site, kind of request, session, request), normalised by the rules below. It holds the
+//      error class (`TypeError: …`) and its text.
+//   2. Its logger (`custom.Cart`, `system.core`; a compiled template's without its hash).
 //   3. Its top frames (`TOP_FRAMES`), each by file and function, never by line. Script frames
 //      (`.js`, `.ds`, `.isml`) when the trace has any, since the Java frames under a script error
 //      are the engine's own and the same for every script; the Java frames otherwise.
-//   4. Only when it has no frame at all: its pipeline or controller (`Cart-Show`), then the only
-//      sign of where it came from. Never the site: one error on two sites is one error.
+//   4. Only when it has no frame at all: its pipeline or controller (`Cart-Show`), or its job and
+//      step, normalised like the text, then the only sign of where it came from. Never the site:
+//      one error on two sites is one error.
 //
 // What is removed from the first line, in this order, each replaced by a placeholder so two texts
 // that differ only there read the same:
@@ -53,8 +56,13 @@
 //     script expression stays even there
 //   - IP addresses, version 4 and 6                                  -> `<ip>`
 //   - quoted values (`"…"`, `'…'`)                                   -> `<q>`, except a quoted script
-//     path (`'app_x/cartridge/controllers/Cart.js'`), kept: it says which script failed
+//     path (`'app_x/cartridge/controllers/Cart.js'`), kept: it says which script failed; and the
+//     name in the script engine's own messages (`Cannot read property "price" from null`, `Cannot
+//     call method "toFixed" of undefined`, `"basket" is not defined`), kept when it is a plain
+//     identifier: it is a name of the code, and two properties are two errors
 //   - site ids (`Sites-Example-Site`)                                -> `<site>`
+//   - a locale written whole (`en_GB`, `fr_FR`), as a word of its own  -> `<locale>`: a job that
+//     fails for twenty locales is one error, not twenty
 //   - the line of a script location (`cart.js#118`, `cart.js:118:7`) -> removed
 //   - hexadecimal ids (`0x1f`, `9f3a6c21e4`)                          -> `<hex>`
 //   - request and session ids: words of 12 or more characters that look random (letters of both
@@ -75,8 +83,11 @@
 // What is not removed: free text. A name or a street a message writes in its own words
 // (`Address validation failed for Jane Doe, # Baker Street`) stays in the sample, which is kept
 // only in the plugin's local data folder, bounded, and shown in the panel; the morning report
-// quotes at most its first 80 characters. Signatures of messages that held a secret changed
-// when the secret rules came in: such an error reads as new once.
+// quotes at most its first 160 characters. A change of these rules, or of what reader.ts takes as
+// the text, changes the signature of the errors it touches: such an error reads as new once, and
+// a mark on its old signature no longer counts. Every signature changed that way when the secret
+// rules came in (messages that held one), and when the logger's context and brackets left the
+// text and the engine's names stayed in it (nearly every error).
 //
 // Too loose a rule hides a new error under an old one; too tight a rule repeats an old one. The
 // rules are tuned on the fixtures of signature.test.ts, near misses included.
@@ -222,6 +233,19 @@ function isScriptPath(value: string): boolean {
   return /^[\w.-]+(?:\/[\w.-]+)*\/[\w.-]+\.(?:js|ds|isml)(?:[#:]\d+)*$/.test(value) || /^[\w.-]+\/cartridge\//.test(value)
 }
 
+/**
+ * Whether a quoted value is the name the script engine could not read: the property, method or
+ * variable of its own messages (`Cannot read property "price" from null`, `Cannot call method
+ * "toFixed" of undefined`, `"basket" is not defined`). It is a name of the code, never a value of
+ * a request, and it is what says which error this is; only a plain identifier counts.
+ */
+function isEngineName(value: string, before: string, after: string): boolean {
+  if (!/^[A-Za-z_$][\w$]{0,63}$/.test(value)) return false
+  if (/\bCannot (?:(?:read|set|delete) property|call method) $/.test(before)) return true
+  // `"basket" is not defined`, as the whole message or after its class: never mid-sentence.
+  return /(?:^|:\s)$/.test(before) && /^ is not defined\b/.test(after)
+}
+
 /** Whether a word of 12 or more characters looks like a random id rather than a name. */
 function looksRandom(word: string): boolean {
   if (word.includes('_')) return false
@@ -333,10 +357,12 @@ const RULES: readonly Rule[] = [
   [/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, '<ip>'],
   // IPv6: with `::`, or with at least four colons, so a time (`10:15:02`) is never one.
   [/(?<![\w:])(?=[0-9a-f:]*::|(?:[0-9a-f]{1,4}:){4})(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])/gi, '<ip>'],
-  [/"([^"\n]*)"/g, (whole, value: string) => (isScriptPath(value) ? whole : '<q>')],
+  [/"([^"\n]*)"/g, (whole, value: string, offset: string | number, text: string) =>
+    isScriptPath(value) || isEngineName(value, text.slice(0, Number(offset)), text.slice(Number(offset) + whole.length)) ? whole : '<q>'],
   // A quote that follows a letter is an apostrophe (`can't`), not the start of a value.
   [/(^|[^\w])'([^'\n]*)'(?!\w)/g, (whole, before: string, value: string) => (isScriptPath(value) ? whole : `${before}<q>`)],
   [/\bSites-[\w-]+?-Site\b/g, '<site>'],
+  [/\b[a-z]{2}_[A-Z]{2}\b/g, '<locale>'],
   [/(\.(?:js|ds|isml|java))(?:[#:]\d+)+/g, '$1'],
   [/\b0x[0-9a-f]+\b/gi, '<hex>'],
   [/\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{8,}\b/gi, '<hex>'],
@@ -368,7 +394,7 @@ export type Identity = { message: string; logger: string | null; frames: Frame[]
 
 export function identityOf(parsed: ParsedMessage): Identity {
   const frames = topFrames(parsed.frames)
-  return { message: normalize(parsed.text), logger: parsed.logger, frames, pipeline: frames.length === 0 ? parsed.pipeline : null }
+  return { message: normalize(parsed.text), logger: parsed.logger, frames, pipeline: frames.length === 0 && parsed.pipeline ? normalize(parsed.pipeline) : null }
 }
 
 /** The signature of an identity: 20 hexadecimal characters of a SHA-256. */
