@@ -55,7 +55,7 @@ test('core.status: b2c found, the state of dw.json and of each role, every piece
       // The workspace the plugin is on, by name, and why: never its path.
       workspace: { name: 'shop', reason: 'focused' },
       // The file lists no other sandbox: its plain keys are the sandbox; the file has its token.
-      sandbox: { names: [], chosen: null, file: status.sandbox?.file ?? null }
+      sandbox: { names: [], chosen: null, file: status.sandbox?.file ?? null, plain: null }
     })
     assert.match(status.sandbox?.file ?? '', /^[0-9a-f]{64}$/)
     // The status asks b2c for its version, once. A piece may have asked for something of its
@@ -340,7 +340,7 @@ test('core.chooseSandbox chooses among the names the file lists, keeps the choic
     assert.match(file, /^[0-9a-f]{64}$/, 'the file is named by a token, never by its path')
     assert.ok(!file.includes(root))
     const chosen = await worker.request('core.chooseSandbox', { name: 'beta', file })
-    assert.deepEqual(chosen.sandbox, { names: ['alpha', 'beta'], chosen: 'beta', file })
+    assert.deepEqual(chosen.sandbox, { names: ['alpha', 'beta'], chosen: 'beta', file, plain: null })
     assert.equal(chosen.instances.sandbox, 'ready')
     // Kept in core's storage, with the salt of the ids once one is asked; never a host or a secret.
     const storage = worker.host.data().storage

@@ -52,10 +52,10 @@ function runner(root: string | null, spawn = fakeSpawner(), extra: Partial<Param
   return { b2c, calls: spawn.calls, logs }
 }
 
-/** The state without the token of its file, which is a salted hash: tested on its own. */
-function withoutFile<T extends { sandbox?: { file?: string | null } }>(state: T): T {
+/** The state without the token of its file (a salted hash) and the plain keys' name: tested on their own. */
+function withoutFile<T extends { sandbox?: { file?: string | null; plain?: string | null } }>(state: T): T {
   if (!state.sandbox) return state
-  const { file: _file, ...choice } = state.sandbox
+  const { file: _file, plain: _plain, ...choice } = state.sandbox
   return { ...state, sandbox: choice }
 }
 
@@ -327,7 +327,7 @@ test('a sandbox is ready with a user and password alone; another role with only 
 test('no dw.json is missing, one that is not a JSON object is invalid: neither is four absent roles in silence', async () => {
   const absent = { sandbox: 'absent', development: 'absent', staging: 'absent', production: 'absent' }
   const none = { names: [], chosen: null }
-  assert.deepEqual(await runner(null).b2c.instances(), { config: 'missing', instances: absent, sandbox: { ...none, file: null } })
+  assert.deepEqual(await runner(null).b2c.instances(), { config: 'missing', instances: absent, sandbox: { ...none, file: null, plain: null } })
   for (const text of [`{ "hostname": "${INVENTED_DW.hostname}", broken`, '["hostname"]', '"text"', 'null', '']) {
     await withWorkspace(async (root) => {
       const { b2c, calls } = runner(root)
@@ -2393,3 +2393,14 @@ test('review fault 1: a call that expects a sandbox runs only when the very read
   // Only the sandbox role can be expected to be a sandbox.
   assert.equal(await codeOf(b2c.run(['logs', 'get'], { role: 'development', sandboxId: first ?? '' })), 'sandbox_changed')
 })
+
+test('the plain keys’ sandbox is named by the file’s top-level name, never masked, never logged; the choice stays null', () =>
+  withWorkspace(async (root) => {
+    const { b2c, logs } = runner(root)
+    const state = await b2c.instances()
+    assert.deepEqual([state.sandbox?.plain, state.sandbox?.chosen], ['garden', null])
+    assert.equal(await b2c.mask('garden is the plain one'), 'garden is the plain one')
+    await b2c.chooseSandbox('alpha')
+    await b2c.chooseSandbox(null)
+    assert.ok(!logs.join(' ').includes('garden'))
+  }, JSON.stringify({ ...INVENTED_DW_WITH_CONFIGS, name: 'garden' })))

@@ -332,3 +332,19 @@ test('a name is listed only when it can be shown and chosen', () => {
   assert.equal(sandboxName('x'.repeat(64)), 'x'.repeat(64))
   for (const bad of ['', '   ', 'x'.repeat(65), 'a\nb', 'a\u0000', 42, null, undefined, {}]) assert.equal(sandboxName(bad), null, JSON.stringify(bad))
 })
+
+test('a top-level name names the plain keys’ sandbox, for display only, by the rules of a name of configs', () =>
+  withConfigs(async (root) => {
+    const loaded = await loadConfig({ root, configFile: '', suffixes: SUFFIXES })
+    assert.equal(loaded.plainName, 'garden')
+    // Nothing else changes with it: the plain keys are still the sandbox, chosen as null.
+    assert.equal(loaded.chosen, null)
+    assert.deepEqual(loaded.roles.sandbox, mapRole(INVENTED_DW, 'sandbox', SUFFIXES))
+    assert.deepEqual(loaded.sandboxes, ['alpha', 'beta'])
+    // Not a value to mask: it is no credential and no host.
+    assert.ok(!JSON.stringify(loaded.others).includes('garden'))
+    for (const bad of ['', '   ', 'x'.repeat(65), 'tab\there', 42, null, { name: 'garden' }]) {
+      const file = { ...INVENTED_DW_WITH_CONFIGS, name: bad }
+      await withConfigs(async (other) => assert.equal((await loadConfig({ root: other, configFile: '', suffixes: SUFFIXES })).plainName, null, JSON.stringify(bad)), file)
+    }
+  }, { ...INVENTED_DW_WITH_CONFIGS, name: 'garden' }))

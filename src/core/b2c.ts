@@ -194,6 +194,11 @@ export type SandboxChoiceState = {
    * with no file; absent from a stand-in.
    */
   file?: string | null
+  /**
+   * The name the file gives its plain keys' sandbox (a top-level `name`), shown in place of "the
+   * plain keys"; null without one. Display only: the plain keys are still the choice null.
+   */
+  plain?: string | null
 }
 
 /**
@@ -1306,7 +1311,7 @@ export function createB2c(deps: B2cDeps): B2c {
       const config = await readConfig(options)
       const instances = {} as Record<Role, RoleState>
       for (const role of ROLES) instances[role] = config.roles[role].state
-      return { config: config.state, instances, sandbox: { names: [...config.sandboxes], chosen: config.chosen, file: await fileTokenOf(config) } }
+      return { config: config.state, instances, sandbox: { names: [...config.sandboxes], chosen: config.chosen, file: await fileTokenOf(config), plain: config.plainName } }
     },
 
     async sandboxId(options = {}) {

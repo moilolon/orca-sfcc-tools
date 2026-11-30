@@ -272,6 +272,25 @@ export function sandboxNotListedLabel(locale: string, name: string): string {
   return t(CORE_MESSAGES, locale, 'sandboxNotListed', { name: `${name.slice(0, room)}…` })
 }
 
+/** `key` of the core texts with `{name}`, cut with an ellipsis so the whole fits `NOTICE_MAX_CHARS`. */
+function boundedWithName(locale: string, key: CoreMessageKey, name: string): string {
+  const whole = t(CORE_MESSAGES, locale, key, { name })
+  if (whole.length <= NOTICE_MAX_CHARS) return whole
+  const room = Math.max(1, NOTICE_MAX_CHARS - (whole.length - name.length) - 1)
+  return t(CORE_MESSAGES, locale, key, { name: `${name.slice(0, room)}…` })
+}
+
+/**
+ * How the plain keys' sandbox is offered: by the name the file gives it (a top-level `name`), or
+ * "dw.json keys" without one. When that name is also the name of an entry of `configs`, it is
+ * "<name> (dw.json keys)", so the two are told apart; the choice itself is never ambiguous, its
+ * value is the plain keys' own. Held to `NOTICE_MAX_CHARS`.
+ */
+export function sandboxPlainLabel(locale: string, plain: string | null | undefined, names: readonly string[]): string {
+  if (!plain) return t(CORE_MESSAGES, locale, 'sandboxPlainKeys')
+  return names.includes(plain) ? boundedWithName(locale, 'sandboxPlainNamed', plain) : plain
+}
+
 /** The values of the sandbox choice: the plain keys, or `name:` and an entry's name (never empty). */
 const PLAIN_KEYS_OPTION = 'keys'
 const NAME_OPTION = 'name:'
@@ -287,7 +306,7 @@ function SandboxChoice({ current, busy }: { current: CoreStatus; busy: boolean }
   const missing = sandboxMissing(current)
   const disabled = busy || read(choosing)
   const options = [
-    { value: PLAIN_KEYS_OPTION, label: text('sandboxPlainKeys') },
+    { value: PLAIN_KEYS_OPTION, label: sandboxPlainLabel(env.locale, choice.plain, choice.names) },
     ...choice.names.map((name) => ({ value: `${NAME_OPTION}${name}`, label: name })),
     ...(missing && choice.chosen !== null ? [{ value: `${NAME_OPTION}${choice.chosen}`, label: sandboxNotListedLabel(env.locale, choice.chosen), disabled: true }] : [])
   ]
@@ -309,7 +328,7 @@ function SandboxChoice({ current, busy }: { current: CoreStatus; busy: boolean }
           tone="attention"
           title={text('sandboxMissingTitle')}
           detail={text('sandboxMissingFix')}
-          action={{ label: text('sandboxUsePlain'), disabled, onPress: () => void chooseSandbox(null) }}
+          action={{ label: choice.plain ? boundedWithName(env.locale, 'sandboxUseNamed', choice.plain) : text('sandboxUsePlain'), disabled, onPress: () => void chooseSandbox(null) }}
         />
       ) : null}
     </Group>

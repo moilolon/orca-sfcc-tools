@@ -84,7 +84,10 @@ Changing it needs the owner's yes.
       `src/panel/sections.ts` that has one, the status line and the setup view (the whole panel
       while no piece has a view; when the file lists other sandboxes under `configs`, a `Select`
       of *dw.json keys* or one name, and a notice back to the plain keys for a name no longer
-      listed, its option cut to `NOTICE_MAX_CHARS` by `sandboxNotListedLabel`), knowing no piece by name; `src/panel/ui.tsx` holds the blocks
+      listed, its option cut to `NOTICE_MAX_CHARS` by `sandboxNotListedLabel`; the plain keys'
+      option shows the name the file gives them at its top level (`CoreStatus.sandbox.plain`),
+      `<name> (dw.json keys)` when an entry of `configs` has the same name, and the notice's button
+      goes back to it by that name, `sandboxPlainLabel`), knowing no piece by name; `src/panel/ui.tsx` holds the blocks
       every view is built from (see *Panel look*); `src/panel/navigation.ts` keeps the view
       open and gives a view `openSetup()`, for a notice whose fix is in the setup view;
       `src/panel/checks.ts` merges core's check
@@ -625,7 +628,11 @@ Changing it needs the owner's yes.
       `b2c` reads them; a name of 1 to 64 characters, no control character, listed once, the
       first entry of a name read), with no fallback either way: a name chosen that the file no
       longer lists leaves the role `incomplete` (`sandbox_not_found`), and the entry's `active`
-      flag is ignored. One sandbox at a time; `development`, `staging` and `production` the same
+      flag is ignored. A `name` at the file's top level names the plain keys' sandbox for display
+      only (`LoadedConfig.plainName`, by the rules of a name of `configs`, none when it breaks them):
+      the plain keys stay the choice null, their seen list `sandbox`, and nothing stored changes; like
+      the names of `configs` it is shown in the setup view and nowhere else, never logged, put in
+      an error or masked. One sandbox at a time; `development`, `staging` and `production` the same
       keys with their suffix (`-dev`, `-stg`, `-prd` by default), with no fallback to the plain
       ones. The guard is an allow list of whole commands, `ALLOWED_COMMANDS`: the sandbox runs
       `code list`, `deploy`, `watch`, `activate` and `delete`, `sandbox list`, `start` and

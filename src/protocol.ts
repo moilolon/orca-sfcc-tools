@@ -34,7 +34,7 @@ export type CoreStatus = {
    * one the sandbox role reads: null for the file's plain keys. `chosen` may be a name the file no
    * longer lists. Absent from a stand-in: the plain keys, and no other.
    */
-  sandbox?: { names: string[]; chosen: string | null; file?: string | null }
+  sandbox?: { names: string[]; chosen: string | null; file?: string | null; plain?: string | null }
 }
 
 declare module 'orca' {

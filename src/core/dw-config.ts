@@ -46,6 +46,12 @@ export type LoadedConfig = {
   /** The name the sandbox role was read from; null for the plain keys. */
   readonly chosen: string | null
   /**
+   * The name the file gives its plain keys' sandbox (a top-level `name`, as b2c writes a file
+   * with several instances), by the rules of a name of `configs`; null without a usable one. For
+   * display only: the plain keys stay the choice null, and nothing else changes with it.
+   */
+  readonly plainName: string | null
+  /**
    * The values of every other sandbox the file holds (the plain keys' when an entry is chosen,
    * and every entry of `configs`, listed or not): never handed to b2c, only masked and refused in
    * arguments like the rest of the file.
@@ -210,6 +216,7 @@ export async function loadConfig(options: DwConfigOptions, fs: FileSystem = node
     roles: everyRole(() => ({ state: 'absent', vars: {} })),
     sandboxes: [],
     chosen: null,
+    plainName: null,
     others: [],
     folder
   })
@@ -239,5 +246,5 @@ export async function loadConfig(options: DwConfigOptions, fs: FileSystem = node
     roles.sandbox = entry ? mapRole(entry, 'sandbox', options.suffixes) : { state: 'incomplete', reason: 'sandbox_not_found', vars: {} }
   }
   const others = [...(chosen !== null ? [plain.vars] : []), ...entries.map((entry) => mapRole(entry, 'sandbox', options.suffixes).vars)]
-  return { state: 'ok', roles, sandboxes, chosen, others, folder }
+  return { state: 'ok', roles, sandboxes, chosen, plainName: sandboxName(source.name), others, folder }
 }

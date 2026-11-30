@@ -61,6 +61,10 @@ const CORE_SCENARIOS: PieceScenarios = {
   selectorPlainKeys: {
     requests: { 'core.status': (): CoreStatus => ({ ...READY_STATUS, sandbox: { names: ['alpha', 'beta'], chosen: null } }) }
   },
+  /** A stubbed answer: the file names its plain keys' sandbox `garden`, which is the one used. */
+  selectorPlainNamed: {
+    requests: { 'core.status': (): CoreStatus => ({ ...READY_STATUS, sandbox: { names: ['alpha', 'beta'], chosen: null, plain: 'garden' } }) }
+  },
   /** A stubbed answer: the entry `beta` of `configs` is the sandbox. */
   selectorEntry: {
     requests: { 'core.status': (): CoreStatus => ({ ...READY_STATUS, sandbox: { names: ['alpha', 'beta'], chosen: 'beta' } }) }

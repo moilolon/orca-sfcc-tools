@@ -115,7 +115,7 @@ export function createActivate(overrides: WorkerOverrides = {}) {
       const active = await workspaces.active?.().catch(() => null)
       const workspace = active ? { name: active.workspace.name, reason: active.reason } : null
       shownWorkspace = active?.workspace.id ?? null
-      return { b2c: found, config, instances, pieces: [...PIECE_IDS], workspace, sandbox: sandbox ?? { names: [], chosen: null, file: null } }
+      return { b2c: found, config, instances, pieces: [...PIECE_IDS], workspace, sandbox: sandbox ?? { names: [], chosen: null, file: null, plain: null } }
     }
 
     for (const piece of pieces) {

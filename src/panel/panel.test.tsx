@@ -809,7 +809,7 @@ test('every check scenario of the plugin draws the view it names', async () => {
 
 test('the panel’s checks hold core’s scenarios first, then only scenarios named after a piece', () => {
   const names = Object.keys(CHECKS)
-  const core = ['found', 'wrongPath', 'configured', 'missing', 'invalidConfig', 'customConfigFile', 'keptWorkspace', 'uploadingWorkspace', 'selectorPlainKeys', 'selectorEntry', 'selectorNotListed', 'workerTimeout']
+  const core = ['found', 'wrongPath', 'configured', 'missing', 'invalidConfig', 'customConfigFile', 'keptWorkspace', 'uploadingWorkspace', 'selectorPlainKeys', 'selectorPlainNamed', 'selectorEntry', 'selectorNotListed', 'workerTimeout']
   assert.deepEqual(names.slice(0, core.length), core)
   // However many the pieces have added from their folders, each one is a piece's and is drawn
   // over a stubbed setup.
@@ -1111,4 +1111,28 @@ test('review round 3: a name the file no longer lists, refused, says so and show
   assert.deepEqual(offered, ['keys', 'name:alpha'])
   assert.ok(panel.find({ text: 'The sandbox chosen is no longer in dw.json.' }), panel.summary().join(' | '))
   assert.equal(panel.find({ type: 'Select', label: 'Sandbox to use' })?.props.value, 'keys')
+})
+
+test('the plain keys’ sandbox shows the name the file gives it; one equal to an entry’s is told apart; both languages fit', async () => {
+  // Named: the name, in place of dw.json keys; the not-listed notice goes back to it by name.
+  const named = orcaHost({ capabilities: CAPABILITIES, requests: { 'core.status': () => ({ ...FOUND, instances: { ...FOUND.instances, sandbox: 'incomplete' }, sandbox: { names: ['alpha', 'beta'], chosen: 'gamma', file: 't', plain: 'garden' } }) } })
+  panel = await mount(CORE, { host: named, locale: 'en' })
+  const offered = () => (panel?.find({ type: 'Select' })?.props.options as { value: string; label: string }[]).map((option) => `${option.value}=${option.label}`)
+  assert.deepEqual(offered().slice(0, 3), ['keys=garden', 'name:alpha=alpha', 'name:beta=beta'])
+  assert.ok(panel.find({ type: 'Button', text: 'Use garden' }))
+  panel.unmount()
+  // The same name as an entry: both offered, told apart, each its own value.
+  const same = orcaHost({ capabilities: CAPABILITIES, requests: { 'core.status': () => ({ ...FOUND, sandbox: { names: ['alpha', 'beta'], chosen: null, file: 't', plain: 'alpha' } }) } })
+  panel = await mount(CORE, { host: same, locale: 'en' })
+  assert.deepEqual(offered(), ['keys=alpha (dw.json keys)', 'name:alpha=alpha', 'name:beta=beta'])
+  panel.unmount()
+  // None: dw.json keys, as before.
+  panel = await mount(CORE, { host: orcaHost({ capabilities: CAPABILITIES, requests: { 'core.status': () => ({ ...FOUND, sandbox: { names: ['alpha'], chosen: null, file: 't', plain: null } }) } }), locale: 'es' })
+  assert.deepEqual(offered()[0], 'keys=Claves de dw.json')
+  // The longest names a file may hold fit two lines at 300 px in both languages.
+  const longest = 'n'.repeat(64)
+  for (const locale of ['en', 'es']) {
+    assert.ok(panelModule.sandboxPlainLabel(locale, longest, [longest]).length <= 76, locale)
+    assert.equal(panelModule.sandboxPlainLabel(locale, longest, []), longest)
+  }
 })
