@@ -7,10 +7,12 @@
 // - The worker's API comes only as `activate`'s argument (src/worker/worker.ts), which only
 //   `bridgedOrca` takes; every piece is given that one.
 //
-// Imports are static, so the rules on them are complete. The rules are read on each module's raw
-// text, comments and strings included: nothing can hide from them, and a word they refuse in a
-// comment is reworded. Then, at run time, every way of reaching `request` or `handle` on the
-// bridged objects (an alias, an element access, taking them apart, `.call`) still carries a refusal.
+// Imports are static, so the rules on them are complete; they are read on each module's raw text.
+// The rules on names read the code with strings, comments and regular expressions blanked
+// (`codeOnly`), which takes as code whatever it cannot tell, so a word in a string or a comment
+// passes and a name in code never hides. Then, at run time, every way of reaching `request` or
+// `handle` on the bridged objects (an alias, an element access, taking them apart, `.call`) still
+// carries a refusal.
 import { assert, test } from 'orca/testing'
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
@@ -34,6 +36,10 @@ const GLOBAL_MEMBERS: Record<string, string[]> = {
   globalThis: ['crypto'],
   window: ['addEventListener', 'removeEventListener'],
   self: [],
+  frames: [],
+  parent: [],
+  top: [],
+  opener: [],
   eval: [],
   Function: [],
   Reflect: [],
@@ -50,15 +56,173 @@ function commentLine(line: string): boolean {
 }
 
 /**
- * Whether an offset is inside a string of single quotes, on a line where that can be told for sure:
- * one with no other quote, no backslash and no slash (so no escape, regular expression or comment
- * can change what the quotes delimit). Anywhere else the answer is no.
+ * The global names the panel or the frame may not read but for a listed member: each reaches the
+ * window, whose `orca` is Orca's own API (in a frame `frames`, `self` and `window` are the window
+ * itself, and `parent`, `top` and `opener` other windows).
  */
-function inPlainString(source: string, at: number): boolean {
-  const start = source.lastIndexOf('\n', at - 1) + 1
-  const line = lineAt(source, at)
-  if (/["`\\/]/.test(line)) return false
-  return (source.slice(start, at).match(/'/g)?.length ?? 0) % 2 === 1
+const GLOBAL_WORDS = /(?<![\w$.])(globalThis|window|self|frames|parent|top|opener|eval|Function|Reflect)(?![\w$])|defaultView/g
+
+/**
+ * The names of GLOBAL_WORDS a module declares itself (`const top`, `function parent`, a typed or
+ * arrow parameter `(top: Step)`, `top =>`, `catch (self)`): its own locals, which the code reads in
+ * place of the window's. The rules read text, not scopes, so such a module may read the window's
+ * by that name too; it would have to declare a local of the name on purpose.
+ */
+function localNames(code: string): Set<string> {
+  const names = new Set<string>()
+  const words = 'globalThis|window|self|frames|parent|top|opener'
+  const declarations = [
+    new RegExp(`\\b(?:const|let|var|function|class)\\s+(${words})(?![\\w$])`, 'g'),
+    new RegExp(`[(,]\\s*(${words})\\s*\\??\\s*:(?!:)`, 'g'),
+    new RegExp(`(?<![\\w$.])(${words})\\s*=>`, 'g'),
+    new RegExp(`\\(\\s*(${words})\\s*\\)\\s*=>`, 'g'),
+    new RegExp(`\\bcatch\\s*\\(\\s*(${words})\\s*\\)`, 'g')
+  ]
+  for (const pattern of declarations) for (const match of code.matchAll(pattern)) names.add(match[1])
+  return names
+}
+
+/** Words after which a `/` starts a regular expression, not a division. */
+const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'case', 'do', 'else', 'in', 'of', 'new', 'delete', 'void', 'throw', 'yield', 'await', 'instanceof'])
+/** Words after which a quote starts a string though a name ends there (`from 'x'`, `as 'y'`). */
+const STRING_AFTER_WORD = new Set(['as', 'satisfies', 'extends', 'keyof', 'from', 'import', 'export', 'default', 'module', 'is', 'readonly', 'declare'])
+/** Characters after which a `/` starts a regular expression (`<` and `>` left out: `</Tag>`). */
+const REGEX_AFTER = new Set(['', '(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '+', '-', '*', '%', '~', '^'])
+
+/**
+ * A module's code with what cannot be code blanked, offsets and line breaks kept: the inside of
+ * strings, template texts (their `${…}` stay code), comments and regular expressions. Whatever it
+ * cannot tell for sure stays code: a quote with no end on its line, a template or a comment with no
+ * end, a `/` whose regular expression does not end on its line. So a word it hides can only be in
+ * a string, a comment or a regular expression, where it names nothing.
+ */
+function codeOnly(source: string): string {
+  const out = source.split('')
+  const blank = (from: number, to: number) => {
+    for (let k = from; k < to; k++) if (out[k] !== '\n' && out[k] !== '\r') out[k] = ' '
+  }
+  const stringEnd = (from: number, quote: string): number => {
+    for (let k = from + 1; k < source.length; k++) {
+      if (source[k] === '\\') k++
+      else if (source[k] === quote) return k
+      else if (source[k] === '\n') return -1
+    }
+    return -1
+  }
+  const regexEnd = (from: number): number => {
+    let inClass = false
+    for (let k = from + 1; k < source.length; k++) {
+      const c = source[k]
+      if (c === '\\') k++
+      else if (c === '\n') return -1
+      else if (c === '[') inClass = true
+      else if (c === ']') inClass = false
+      else if (c === '/' && !inClass) return k
+    }
+    return -1
+  }
+  const wordEndingAt = (end: number): string => {
+    let start = end
+    while (start > 0 && /[\w$]/.test(source[start - 1])) start--
+    return source.slice(start, end + 1)
+  }
+  // A template from its opening backtick: the index after its closing one, or -1 with nothing of
+  // it blanked (the caller takes it as code).
+  const template = (open: number): number => {
+    const saved = out.slice(open)
+    let segment = open + 1
+    for (let k = open + 1; k < source.length; k++) {
+      const c = source[k]
+      if (c === '\\') k++
+      else if (c === '`') {
+        blank(segment, k)
+        return k + 1
+      } else if (c === '$' && source[k + 1] === '{') {
+        blank(segment, k)
+        const close = scan(k + 2, true)
+        if (close === -1) break
+        k = close
+        segment = close + 1
+      }
+    }
+    for (let k = 0; k < saved.length; k++) out[open + k] = saved[k]
+    return -1
+  }
+  // Code from `from`: in a template's `${…}`, the index of the `}` that closes it (-1 without one);
+  // else the end of the source.
+  function scan(from: number, inTemplate: boolean): number {
+    let depth = 0
+    let last = ''
+    let lastAt = -1
+    for (let k = from; k < source.length; ) {
+      const c = source[k]
+      const next = source[k + 1]
+      if (c === '/' && next === '/') {
+        const end = source.indexOf('\n', k)
+        const stop = end === -1 ? source.length : end
+        blank(k, stop)
+        k = stop
+        continue
+      }
+      if (c === '/' && next === '*') {
+        const end = source.indexOf('*/', k + 2)
+        if (end !== -1) {
+          blank(k, end + 2)
+          k = end + 2
+          continue
+        }
+      }
+      // A quote starts a string only where a value can start: never right after a name, a `)` or a
+      // `]` (`it's` in a JSX text, which would pair with a later quote), but after a keyword.
+      const word = (c === "'" || c === '"' || c === '/') && /[\w$]$/.test(last) ? wordEndingAt(lastAt) : ''
+      const afterValue = /[\w$)\]]$/.test(last) && !STRING_AFTER_WORD.has(word) && !REGEX_AFTER_WORD.has(word)
+      if ((c === "'" || c === '"') && !afterValue) {
+        const end = stringEnd(k, c)
+        if (end !== -1) {
+          blank(k + 1, end)
+          last = c
+          lastAt = end
+          k = end + 1
+          continue
+        }
+      }
+      if (c === '`') {
+        const end = template(k)
+        if (end !== -1) {
+          last = c
+          lastAt = end - 1
+          k = end
+          continue
+        }
+      }
+      if (c === '/') {
+        const arrow = last === '>' && source[lastAt - 1] === '='
+        if (REGEX_AFTER.has(last) || REGEX_AFTER_WORD.has(word) || arrow) {
+          const end = regexEnd(k)
+          if (end !== -1) {
+            blank(k + 1, end)
+            last = '/'
+            lastAt = end
+            k = end + 1
+            continue
+          }
+        }
+      }
+      if (inTemplate && c === '{') depth++
+      if (inTemplate && c === '}') {
+        if (depth === 0) return k
+        depth--
+      }
+      if (!/\s/.test(c)) {
+        last = c
+        lastAt = k
+      }
+      k++
+    }
+    return inTemplate ? -1 : source.length
+  }
+  scan(0, false)
+  return out.join('')
 }
 
 /**
@@ -131,35 +295,30 @@ function bridgeViolations(modules: Map<string, string>): string[] {
     }
   }
 
-  // The panel's and the frame's modules: Orca's global never read but by the frame's app, through
-  // its bridge, and the word `orca` never written as a name (`window.orca`, `self.orca`, a bare
-  // `orca`) on any line that can hold code: in a string too.
+  // The panel's and the frame's modules, read as code (strings, comments and regular expressions
+  // blanked by `codeOnly`, which takes as code whatever it cannot tell): Orca's global never read
+  // but by the frame's app, through its bridge, and the word `orca` never written as a name
+  // (`window.orca`, `self.orca`, a bare `orca`, `${orca…}` in a template).
   for (const path of reachable(modules)) {
     const source = modules.get(path) ?? ''
-    for (const match of source.matchAll(/(?<![\w$])orca(?![\w$])/g)) {
+    const code = codeOnly(source)
+    for (const match of code.matchAll(/(?<![\w$])orca(?![\w$])/g)) {
       const at = match.index ?? 0
-      if (commentLine(lineAt(source, at))) continue
-      // The module's name in an import ORCA_IMPORT took, or `declare module` of a protocol.
-      const quoted = /'$/.test(source.slice(at - 1, at)) && /^orca(?:\/[\w-]+)?'/.test(source.slice(at))
-      if (quoted && /(?:\bfrom|^declare module)\s*'$/m.test(source.slice(Math.max(0, at - 16), at))) continue
-      // Orca's theme variables in the frame's stylesheet (`var(--orca-…)`).
-      if (source.slice(at - 2, at) === '--' && source[at + 4] === '-') continue
-      if (inPlainString(source, at) || memberName(source, at, 4)) continue
-      if (path === FRAME_APP && source.slice(at - FRAME_GLOBAL.length + 5, at + 5) === FRAME_GLOBAL) continue
+      if (memberName(code, at, 4)) continue
+      if (path === FRAME_APP && code.slice(at - FRAME_GLOBAL.length + 5, at + 5) === FRAME_GLOBAL) continue
       refuse(path, source, at, 'Orca reached by name, not through its bridge')
     }
-    const frameGlobals = [...source.matchAll(/globalThis\.orca\b/g)]
+    const locals = localNames(code)
+    const frameGlobals = [...code.matchAll(/globalThis\.orca\b/g)]
     if (path === FRAME_APP && frameGlobals.length !== 1) refuse(path, source, 0, `Orca's global read ${frameGlobals.length} times, not once`)
-    for (const match of source.matchAll(/(?<![\w$.])(globalThis|window|self|eval|Function|Reflect)(?![\w$])|defaultView/g)) {
+    for (const match of code.matchAll(GLOBAL_WORDS)) {
       const at = match.index ?? 0
       const word = match[1] ?? 'defaultView'
-      const rest = source.slice(at + word.length)
-      const member = rest.match(/^\.([\w$]+)/)?.[1]
+      const member = code.slice(at + word.length).match(/^\.([\w$]+)/)?.[1]
       if (member && GLOBAL_MEMBERS[word]?.includes(member)) continue
       if (path === FRAME_APP && word === 'globalThis' && member === 'orca') continue
-      if (commentLine(lineAt(source, at))) continue
-      // A word in a string or an object's key (`text('window')`, `window: 'Lines…'`), not a name.
-      if (inPlainString(source, at) || memberName(source, at, word.length)) continue
+      // An object's key or a type's member (`window: 'Lines…'`), not a name; or the module's own local.
+      if (memberName(code, at, word.length) || locals.has(word)) continue
       refuse(path, source, at, `the global ${word} read, which could reach Orca's own API`)
     }
   }
@@ -251,6 +410,19 @@ test('review round 7: each of the reviewer’s ten ways round the bridge, writte
     ['window.orca', { [frame]: `export const probe = () => (window as never as { orca: { plugin: { request: (n: string) => void } } }).orca.plugin.request('probe.a')` }],
     ['a computed global', { [frame]: `const key = ['or', 'ca'].join('')\nexport const probe = () => globalThis[key].plugin.request('probe.a', {})` }],
     ['Reflect on a global', { [frame]: `export const probe = () => Reflect.get(self, 'o' + 'rca').plugin.request('probe.a', {})` }],
+    // Review round 7, R2: the window by its other names, with a computed key.
+    ['frames[computed]', { [frame]: `const k = ['or', 'ca'].join('')\nexport const probe = () => (frames as never as Record<string, { plugin: { request: (n: string) => void } }>)[k].plugin.request('probe.a')` }],
+    ['parent[computed]', { [frame]: `const k = ['or', 'ca'].join('')\nexport const probe = () => (parent as never)[k]` }],
+    ['top[computed]', { [frame]: `const k = ['or', 'ca'].join('')\nexport const probe = () => (top as never)[k]` }],
+    ['opener[computed]', { [frame]: `const k = ['or', 'ca'].join('')\nexport const probe = () => (opener as never)[k]` }],
+    ['frames aliased', { [frame]: `const w = frames\nexport const probe = () => w` }],
+    // R3: code inside a template's substitution, or after a closed comment, is still code.
+    ['orca in a template’s substitution', { [frame]: 'export const probe = () => `a ${orca.plugin.request(\'probe.a\')} b`' }],
+    ['orca after a comment that ends', { [frame]: `export const probe = () => /* note */ orca.plugin.request('probe.a')` }],
+    ['orca after a string on the same line', { [frame]: `export const probe = () => "Open in" + orca.plugin.request('probe.a')` }],
+    ['orca after an unclosed quote', { [frame]: `export const probe = () => [it's, orca.plugin.request('probe.a')]` }],
+    ['orca after an apostrophe in a JSX text', { [view]: `export const probe = () => <Text>it's {orca.plugin.request('probe.a')}</Text>` }],
+    ['orca after a regular expression with a quote', { [frame]: `export const probe = () => /"/.test(orca.plugin.request('probe.a'))` }],
     ['the frame’s global read twice', { [FRAME_APP]: `${readFileSync(join(import.meta.dirname, '..', FRAME_APP), 'utf8')}\nconst raw = globalThis.orca` }]
   ]
   for (const [name, scratch] of cases) {
@@ -260,6 +432,32 @@ test('review round 7: each of the reviewer’s ten ways round the bridge, writte
     if (scratch[frame]) modules.set('pieces/editor/main.ts', `${modules.get('pieces/editor/main.ts')}\nimport './scratch'`)
     assert.ok(bridgeViolations(modules).length > 0, `${name} passed`)
   }
+})
+
+test('review round 8: the word orca in a string, a template’s text, a comment or a regular expression is no name, and passes', () => {
+  const frame = 'pieces/editor/scratch.ts'
+  const honest = [
+    `export const a = "Open in orca"`,
+    'export const b = `orca ${1} and orca`',
+    'export const c = `${"orca"} ${`nested orca ${2}`}`',
+    `export const d = 1 // read by orca`,
+    `export const e = 2 /* orca */ + 3`,
+    `export const f = /orca/.test('x')`,
+    `export const g = (x: string) => /'orca'/.test(x)`,
+    `export const h = 'it\\'s orca'`,
+    `export const i = 'a window, its parent and top'`,
+    `/** frames, parent, top, opener, self and window, in words. */\nexport const j = 1`
+  ]
+  for (const line of honest) {
+    const modules = withScratch({ [frame]: line })
+    modules.set('pieces/editor/main.ts', `${modules.get('pieces/editor/main.ts')}\nimport './scratch'`)
+    assert.deepEqual(bridgeViolations(modules), [], line)
+  }
+  // codeOnly keeps offsets and line breaks, and leaves code whole.
+  const source = 'const a = "x\\"y" // z\nconst b = `t ${a} u` + /re/g.source'
+  const code = codeOnly(source)
+  assert.equal(code.length, source.length)
+  assert.equal(code, 'const a = "    "     \nconst b = `  ${a}  ` + /  /g.source')
 })
 
 /** Orca's own bridges, made up: frozen as Orca's are, each answering a refusal as a value. */
