@@ -30,8 +30,10 @@ Use only the tools of the MCP server `sfcc-tools`, and only these, in this order
 4. For each of those sandboxes, `list_sandbox_logs` with its `env`, `archive: true`,
    `levels: ["error", "customerror"]` and `days: 7`.
 5. For each file listed, `read_sandbox_log` with the same `env`, the `file`, `archived` as the
-   listing says, `tail: 4194304`, `grep: "^\\[[^\\]]+\\] (ERROR|FATAL) "` and `maxLines: 2000`.
-   That is the first line of each error, with no stack.
+   listing says, `tail: 4194304`, `grep: "^\\[[^\\]]+\\] (ERROR|FATAL) "` and `maxLines: 300`.
+   That is the first line of each error, with no stack. `matchedLines` is how many entries the
+   file holds, even when only the last 300 came back (`truncated`). Ask for no more lines than
+   that: a larger answer is refused whole.
 
 Rules of the reading:
 
@@ -53,9 +55,12 @@ by its `env`.
 - **Title line:** the environment, its records these days against the span before with the change
   in percent, and the same for the serious ones: `Production: 14.1 M records (−9 %), 117 k
   serious (−7 %)`. Then `N new, M spiked`.
-- **Most logged:** the first five of `topWindow`: the short signature (the first eight characters
-  of its `id`), its level (`label`), `windowCount` against `previousCount`, the `headline`, the
-  `location` when it has one, `new` when it is, and its `ticket` when it has one.
+- **Most logged:** of `topWindow`, the errors and fatals first (a `label` that is not `warn` or
+  `customwarn`), at most five: the short signature (the first eight characters of its `id`), its
+  level (`label`), `windowCount` against `previousCount`, the `headline`, the `location` when it
+  has one, `new` when it is, and its `ticket` when it has one. Then one line for the warnings
+  among them: how many, and their records together. A `headline` that is only the name of a
+  level says nothing: write the level once and leave the headline out.
 - **New this week:** of `spiking_now`, the rows with `new` true, errors and fatals before
   warnings, at most five: short signature, `windowCount`, headline, location. Then `and N more`.
 - **Spiking:** the rows with `new` false, at most five, the same way, with the day it spiked.
@@ -66,12 +71,13 @@ by its `env`.
 
 **A sandbox:**
 
-- **Title line:** the sandbox, how many error entries these seven days and in how many files, and
-  the days read, first to last. When the listing ends before seven days back, say which days are
-  missing.
+- **Title line:** the sandbox, how many error entries these seven days (the sum of every file's
+  `matchedLines`) and in how many files, and the days read, first to last. When the listing ends
+  before seven days back, say which days are missing.
 - Group the lines that are the same error once numbers, ids and quoted values are set aside, and
   list at most eight groups, most frequent first: how many, the message, and the pipeline or
-  controller its line names. When a read came back `truncated`, the count is `at least N`.
+  controller its line names. A group with lines of a `truncated` read is counted from the lines
+  that came back: write it as `at least N`.
 - A sandbox with no entry is one line: `no errors`.
 
 **In every section:**
