@@ -72,12 +72,23 @@ Changing it needs the owner's yes.
       error every caller already catches; a host error, or an error with no such code (`ENOENT`),
       is thrown as before. The worker side is `bridgedOrca()` of `src/core/bridge.ts`, which core
       builds once: it is the only `orca` a piece is given (`PieceContext.orca`) and the one core's
-      own handlers use, so no handler is left out. Every `plugin.request` of a panel or a frame is
-      written `answered(plugin.request(…))`, and every handler `orca.panels.handle(…)` on the
-      bridged `orca`: a test walks the sources (comments aside) and refuses any other form, an
-      alias of either (`const r = plugin.request`, `.bind`, `{ request } = plugin`,
-      `{ panels } = orca`) or the host's own panels; `src/core/bridge.ts` is the one module that
-      takes Orca's panels apart. The tests stand in for
+      own handlers use, so no handler is left out. The callers are bridged **by construction**,
+      each in one module: the panel's `plugin` is imported from `orca` only by
+      `src/panel/bridge.ts` (`bridgedPlugin` of `refusal.ts`, whose `request` answers through
+      `answered()`), and every view imports it from there; the frame's API is read from Orca's
+      global only by `src/pieces/editor/app.ts`, once, through `bridgedFrameApi`, and every frame
+      module is handed that one; the worker's API, `activate`'s argument in
+      `src/worker/worker.ts`, goes only to `bridgedOrca`. A bridged object inherits from Orca's
+      (frozen, so neither changed nor proxied), holds its methods bound to Orca's, and changes only
+      `request` (or `panels.handle`), so an alias, an element access, `.call` or taking it apart
+      still answers through the bridge. `src/core/bridge.test.ts` holds it on the raw text of every
+      module, comments and strings included: an import from `orca` or its subpaths only of names
+      (never `plugin` but in the panel's bridge, only types of `orca/worker` and `orca/frame`), no
+      `export … from` of them, no dynamic `import()`, `require` or `createRequire`; in what the
+      panel and the frame load (followed from their entries, type-only imports aside), the word
+      `orca` never written as a name and `globalThis`, `window`, `self`, `eval`, `Function`,
+      `Reflect` and `defaultView` never read but for a listed member; Orca's worker API used only
+      in `bridgedOrca(host)`. The tests stand in for
       Orca's bridge as Orca does: `throughOrca()` and `orcaHost()` of `src/core/test-support.ts` turn
       a thrown code that is not the host's into `action_failed`, so a test that expects a refusal's
       code passes only through the bridge.
@@ -118,9 +129,13 @@ Changing it needs the owner's yes.
       pass and a deploy of one version on one sandbox never overlap: the pass looks again at the
       queue as it is (and at the owner's version and sandbox) right before each `code delete` and
       marks the copy unsettled at once (`unsettledCopies`, stored before the delete starts, so it
-      holds across a restart); it stays so until the delete ends cleanly or a fresh `code list` of
+      holds across a restart; the writes of the marks are made one after the other, each the marks
+      as they are then); once that write is stored, with no other wait before the delete is
+      issued, it looks again (still unsettled, still queued for that sandbox, not the owner's) and
+      gives the delete up otherwise, leaving no mark of its own on a copy it did not delete. A
+      mark stays until the delete ends cleanly or a fresh `code list` of
       that sandbox shows it gone or renamed `.deleted_…` (Salesforce can answer a timeout and go on
-      deleting). A pick or redeploy never deploys over an unsettled copy and never waits for a
+      deleting), or a person forgets the version (`dropStuck` drops its marks with it). A pick or redeploy never deploys over an unsettled copy and never waits for a
       delete: it looks at that sandbox's list once (with its id expected) and, while the copy is
       still there, takes a new name as for a taken one (`renameOn`; the unsettled copy stays queued
       on its own sandbox), then takes the copy off the queue with no wait after its last look; the
