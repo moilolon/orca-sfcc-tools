@@ -47,8 +47,24 @@ Rules of the reading:
 
 ## 2. Write the report
 
-One section per environment, in this order: Production, Staging, Development, then each sandbox
-by its `env`.
+Start with a summary, then one section per environment, in this order: Production, Staging,
+Development, then each sandbox by its `env`.
+
+**The summary,** under the title `📋 Summary`, is what a reader who stops there must know: one
+line per environment and per sandbox, led by its state, then at most three lines on what to look
+at first across all of them (a serious error that is new or growing, a spike, an environment
+that could not be read).
+
+- The state of a shared environment: 🔴 when its serious records grew by more than a quarter, or
+  an error or fatal that is new this week is among the most logged; 🟡 when its records grew, or
+  something spiked; 🟢 otherwise. Of a sandbox: 🟡 with errors, 🟢 with none. ⚪ when it could
+  not be read.
+- Each line: the state, the environment, and its numbers in a few words (`🟡 Development: 570 k
+  records (+269 %), 146 new`).
+
+**Marks.** Each section's title starts with its state, the same one as in the summary. Its groups
+start with a mark of their own: 🔥 Most logged, 🆕 New this week, 📈 Spiking, 🚨 Serious. No
+other emoji, and none inside a line.
 
 **A shared environment:**
 
