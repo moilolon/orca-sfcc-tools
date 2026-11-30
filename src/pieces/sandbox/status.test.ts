@@ -273,7 +273,8 @@ test('review fault 3: a start fires only on the sandbox its list was read on, an
   const before = b2c.runs.length
   await timers.advance(FOLLOW_INTERVAL_MS)
   assert.deepEqual(b2c.runs.slice(before).filter((run) => run.args.join(' ') === 'sandbox list'), [])
-  assert.equal(sandbox.snapshot().reason, 'sandbox_changed')
+  // Said in the status's own words, not the upload's.
+  assert.equal(sandbox.snapshot().reason, 'sandbox_switched')
   // On its own sandbox again, the follow reads it.
   b2c.sandboxHost = other.hostName
   await timers.advance(FOLLOW_INTERVAL_MS)

@@ -85,6 +85,16 @@ function choiceOf(root: string | null | undefined): ConfigChoice {
   return root === undefined ? {} : { configRoot: root }
 }
 
+/**
+ * The code of a failure as the status says it: the runner's `sandbox_changed` (another sandbox
+ * than the one this read or operation began on) becomes `sandbox_switched`, worded for the
+ * sandbox's state rather than for an upload.
+ */
+function statusCodeOf(error: unknown): string {
+  const code = codeOf(error)
+  return code === 'sandbox_changed' ? 'sandbox_switched' : code
+}
+
 /** An id b2c can be given as it is: what the ODS API uses (a UUID) or `realm-instance`. */
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 
@@ -235,7 +245,7 @@ export class SandboxWatch {
     } catch (error) {
       if (!counts()) return
       this.state = 'unknown'
-      this.reason = codeOf(error)
+      this.reason = statusCodeOf(error)
       this.deps.onProblem('status', this.reason)
     }
     if (!this.disposed) this.deps.onChange()
@@ -285,7 +295,7 @@ export class SandboxWatch {
    * busy or is already in that state. When the last list was made with another dw.json, or on
    * another sandbox, the list is read again with this one first, so the id fired is the one this
    * dw.json names. The start or stop, and every list of its follow, carry the id of the sandbox it
-   * began on: the runner refuses them on any other (`sandbox_changed`).
+   * began on: the runner refuses them on any other (`sandbox_changed`, said `sandbox_switched`).
    */
   async fire(verb: 'start' | 'stop'): Promise<void> {
     if (this.following) throw new SandboxError('sandbox_busy')
@@ -302,7 +312,7 @@ export class SandboxWatch {
       try {
         found = await this.list(root, undefined, sandboxId)
       } catch (error) {
-        throw new SandboxError(codeOf(error))
+        throw new SandboxError(statusCodeOf(error))
       }
       if (this.following) throw new SandboxError('sandbox_busy')
       this.checkedAt = this.deps.timers.now()
@@ -312,7 +322,7 @@ export class SandboxWatch {
       state = found ? stateOf(found.state) : 'unknown'
     }
     // Another sandbox was chosen while the list was read: the id found is not that one's.
-    if (sandbox !== this.sandbox) throw new SandboxError('sandbox_changed')
+    if (sandbox !== this.sandbox) throw new SandboxError('sandbox_switched')
     if (state === 'busy') throw new SandboxError('sandbox_busy')
     if (!id || state === 'unknown') throw new SandboxError('sandbox_not_listed')
     if (verb === 'start' && state === 'started') throw new SandboxError('sandbox_already_started')
@@ -328,7 +338,7 @@ export class SandboxWatch {
       (error) => {
         if (this.following !== following) return
         this.stopFollowing()
-        this.deps.onProblem(verb, codeOf(error))
+        this.deps.onProblem(verb, statusCodeOf(error))
         void this.refresh()
       }
     )
