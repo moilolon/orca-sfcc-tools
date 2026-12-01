@@ -544,6 +544,21 @@ test('a project switch: a code version is named with the prefix of the picked wo
   sandbox.dispose()
 })
 
+test('ticket keys are the picked workspace’s project’s: one project names versions after tickets, the other does not', async () => {
+  // Both branches hold a ticket of ABC (as Orca's workspace list gives each branch); only the
+  // shop's project has the key.
+  const shop: Listed = { ...SHOP, branch: 'feature/abc-1234-fix-cart' }
+  const fix: Listed = { ...FIX, branch: 'bugfix/ABC-77' }
+  const projects = storedSettings(coreStorage({ 'core.settings': { 'project:shop': { ticketKeys: ['ABC'] }, 'project:fix': { codeVersionPrefix: 'fix_' } } }), (target) =>
+    target.workspaceId === FIX.id ? 'project:fix' : 'project:shop'
+  )
+  const { fake, host, sandbox } = await start({ projects, listed: [shop, fix] })
+  host.state.focused = FIX.id
+  assert.equal((await fake.request('sandbox.pick', { workspaceId: SHOP.id })).upload.codeVersion, 'ABC-1234')
+  assert.equal((await fake.request('sandbox.pick', { workspaceId: FIX.id })).upload.codeVersion, 'fix_checkout-fix')
+  sandbox.dispose()
+})
+
 test('review fault 1: a workspace whose project cannot be told gets no code version, never one with a guessed prefix', async () => {
   const projects = storedSettings(coreStorage(), (target) => (target.workspaceId === FIX.id ? undefined : 'project:shop'))
   const { b2c, fake, sandbox } = await start({ projects })

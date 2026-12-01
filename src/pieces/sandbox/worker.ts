@@ -5,7 +5,7 @@
 // nothing.
 import type { Disposable, PieceContext, WorkerPiece } from '../../core/piece'
 import { activeWorkspace, hiddenProjects, isLocal, listWorkspaces } from '../../core/workspaces'
-import { prefixOf } from './code-version'
+import { prefixOf, ticketKeysOf } from './code-version'
 import { messages } from './i18n'
 import { checkable, HOST_TIMEOUT_MS, Ownership, type Listing, type Notice } from './ownership'
 import type { SandboxAction, SandboxStatus } from './protocol'
@@ -93,10 +93,12 @@ export function startSandbox(ctx: PieceContext, timers: Timers = REAL_TIMERS, li
     workspaces,
     listing: list,
     timers,
-    // The prefix of the project the workspace named belongs to, never of the one worked on now. A
-    // project that cannot be told names nothing (`settings_unavailable`): never a guessed prefix.
-    async prefix(workspace) {
-      return prefixOf((await ctx.settings.read({ workspaceId: workspace.id })).codeVersionPrefix)
+    // The prefix and ticket keys of the project the workspace named belongs to, never of the one
+    // worked on now. A project that cannot be told names nothing (`settings_unavailable`): never a
+    // guessed prefix. The branch a ticket is looked for in is the one Orca's workspace list gives.
+    async naming(workspace) {
+      const values = await ctx.settings.read({ workspaceId: workspace.id })
+      return { prefix: prefixOf(values.codeVersionPrefix), ticketKeys: ticketKeysOf(values.ticketKeys) }
     },
     onChange: () => changed(),
     onProblem,
