@@ -1339,8 +1339,8 @@ test('the scenarios draw no example path: b2c not found draws its field empty, a
 
 test('the ticket keys: a field beside the prefix, typed as text, shown as the list kept; a refusal leaves the keys kept, in both languages', async () => {
   for (const [locale, label, words] of [
-    ['en', 'Ticket keys', 'Up to 10 keys such as ABC: a letter, then letters or digits.'],
-    ['es', 'Claves de ticket', 'Hasta 10 claves como ABC: una letra y luego letras o dígitos.']
+    ['en', 'Ticket keys', 'Up to 10 keys like ABC, each 1 to 10 letters or digits, a letter first.'],
+    ['es', 'Claves de ticket', 'Hasta 10 claves como ABC, de 1 a 10 letras o dígitos, la primera una letra.']
   ] as const) {
     const kept = { ...SETTINGS, values: { ...DEFAULT_VALUES, ticketKeys: ['ABC', 'SHOP'] } }
     const { host, sent } = hostSetting({ ...ALL_READY, settings: kept }, (key, value) => (key === 'ticketKeys' && String(value).includes('-') ? 'ticket_keys_invalid' : null))
