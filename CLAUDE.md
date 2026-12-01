@@ -242,9 +242,16 @@ Changing it needs the owner's yes.
       copy already its own), whose copy is known to be there: the deploy ended well, or it failed
       and a `code list` of that sandbox taken after it (its id expected, bounded, `uploadedBy`) shows
       the name, which was free when it began, so the upload made it. A failed deploy whose list
-      shows no such name uploaded nothing and leaves no proof; one no list can tell about is not
-      taken as its own either (`landed`): the error is then a copy of its own left on the sandbox,
-      never a person's deleted. The sandboxes a workspace's name is its own on are kept
+      shows no such name uploaded nothing and leaves no proof. Each deploy is marked begun before it
+      starts (`begunDeploys`: per workspace, the name per sandbox id, stored so it holds across a
+      restart), and the mark goes when the deploy lands, or when a list of that sandbox shows the
+      name absent; one cut by a restart, or whose list after a failure could not answer, keeps it,
+      and the next list of that sandbox tells by the same rule: `nameOn` finding the name there
+      keeps it and deploys over it, and a removal or rename queues the marked copy, deleted only if
+      the deletion pass's list shows it. A mark is for its own sandbox: elsewhere a listed name is
+      a person's. The window left is the one any list after our own deploy has: a name made by
+      hand while that deploy runs, or after it was cut and before the next list, is read as ours.
+      The sandboxes a workspace's name is its own on are kept
       (`ownedCopies`, per workspace, emptied when it takes a new name); a deploy still running in
       this worker counts on its sandbox until it ends (`flights`, in memory), and a copy it left on a
       sandbox it moved from counts while queued (a queued name is never given to another
@@ -260,7 +267,9 @@ Changing it needs the owner's yes.
       (taken names, a listed copy, the active one, the `.deleted_` renames, the queue,
       `unsettledCopies`, `deletesInFlight`, the owner's) is `sameVersion` of `code-version.ts`, and
       a command about a copy a list shows (a deploy, the watcher, a delete) names it as the list
-      spells it (`listedEntry`), the workspace's own name otherwise; a deletion pass drops its lists
+      spells it (`listedEntry`), and the reload and a watcher restored after a restart or a change
+      of sandbox as the list spelled it at the last whole deploy (the record's `version`), the
+      workspace's own name otherwise; a deletion pass drops its lists
       when a change comes),
       `code-version.ts` (the ticket the workspace's name holds, else the one its branch holds, as
       Orca's workspace list gives it, with no prefix, when its project has ticket keys
