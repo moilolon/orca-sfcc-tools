@@ -7,14 +7,13 @@ import { bridgedOrca } from '../../core/bridge'
 import { translator } from '../../core/i18n'
 import { acrossOrca, answered } from '../../core/refusal'
 import type { PieceContext } from '../../core/piece'
-import { checkSetting, DEFAULT_SETTINGS, MAX_PREFIX as SETTINGS_MAX_PREFIX, memorySettings, type Settings, type SettingsValues } from '../../core/settings'
+import { memorySettings, type Settings, type SettingsValues } from '../../core/settings'
 import { memoryStorage as coreStorage, plainSettings, storedSettings } from '../../core/test-support'
 import type { SandboxStatus } from './protocol'
 import { STATUS_ITEM, UPLOAD_ITEM } from './status-bar'
 import { coded, FakeB2c, FakeTimers, FIX, fakeWorkspaces, memoryStorage, pieceStore, REMOTE, SANDBOX_HOST, settle, SHOP, type Listed } from './testing'
 import { FOLLOW_INTERVAL_MS } from './status'
 import { HOST_TIMEOUT_MS } from './ownership'
-import { DEFAULT_PREFIX, MAX_PREFIX, prefixOf } from './code-version'
 import { ANSWER_WITHIN_MS, COMMANDS, startSandbox } from './worker'
 
 type Handler = (input: unknown) => Promise<unknown>
@@ -210,29 +209,15 @@ test('the project in use: the owner’s; else that of the workspace the plugin i
   sandbox.dispose()
 })
 
-test('the prefix setting names new code versions', async () => {
-  const { fake, sandbox } = await start({ settings: { codeVersionPrefix: 'dev_' } })
-  const picked = await fake.request('sandbox.pick', { workspaceId: FIX.id })
-  assert.equal(picked.upload.codeVersion, 'dev_checkout-fix')
+test('a code version is named by its workspace’s branch or name, and nothing else: no setting is read', async () => {
+  // As an earlier version left a prefix and ticket keys in storage, for the project of both.
+  const projects = storedSettings(coreStorage({ 'core.settings': { 'project:shop': { codeVersionPrefix: 'shop_', ticketKeys: ['ABC'] } } }), () => 'project:shop')
+  const ticketed: Listed = { ...SHOP, branch: 'feature/SHOP-77-cart' }
+  const lower: Listed = { ...FIX, branch: 'feature/abc-1234-fix' }
+  const { fake, sandbox } = await start({ projects, listed: [ticketed, lower] })
+  assert.equal((await fake.request('sandbox.pick', { workspaceId: SHOP.id })).upload.codeVersion, 'SHOP-77', 'the ticket of its branch, with no prefix')
+  assert.equal((await fake.request('sandbox.pick', { workspaceId: FIX.id })).upload.codeVersion, 'ws-checkout-fix', 'lower case is no ticket: ws- and its slug')
   sandbox.dispose()
-})
-
-test('a prefix changed in the setup view names the next code version, never one already named', async () => {
-  const { fake, sandbox, settings } = await start()
-  await settings.set('codeVersionPrefix', 'next_')
-  const picked = await fake.request('sandbox.pick', { workspaceId: FIX.id })
-  assert.equal(picked.upload.codeVersion, 'next_checkout-fix')
-  sandbox.dispose()
-})
-
-test('every prefix the setup view takes is the prefix a code version gets', () => {
-  for (const prefix of ['ws-', 'dev_', 'A1', 'x'.repeat(MAX_PREFIX)]) {
-    assert.ok(checkSetting('codeVersionPrefix', prefix).ok, prefix)
-    assert.equal(prefixOf(prefix), prefix)
-  }
-  assert.equal(MAX_PREFIX, SETTINGS_MAX_PREFIX)
-  assert.equal(DEFAULT_PREFIX, DEFAULT_SETTINGS.codeVersionPrefix)
-  for (const refused of ['', 'ws.', 'a b', 'x'.repeat(MAX_PREFIX + 1)]) assert.equal(checkSetting('codeVersionPrefix', refused).ok, false, refused)
 })
 
 test('"Upload from this workspace" picks the workspace it is run in, by hand', async () => {
@@ -532,52 +517,22 @@ test('review round 5: a pick answers within its own bound with the state as it i
   sandbox.dispose()
 })
 
-test('a project switch: a code version is named with the prefix of the picked workspace’s project, not of the one worked on', async () => {
-  // The shop, worked on, names its versions `shop_`; the fix, of another project, `fix_`.
-  const projects = storedSettings(coreStorage({ 'core.settings': { 'project:shop': { codeVersionPrefix: 'shop_' }, 'project:fix': { codeVersionPrefix: 'fix_' } } }), (target) =>
-    target.workspaceId === FIX.id ? 'project:fix' : 'project:shop'
-  )
-  const { fake, host, sandbox } = await start({ projects })
-  host.state.focused = SHOP.id
-  const picked = await fake.request('sandbox.pick', { workspaceId: FIX.id })
-  assert.equal(picked.upload.codeVersion, 'fix_checkout-fix')
-  sandbox.dispose()
-})
-
-test('ticket keys are the picked workspace’s project’s: one project names versions after tickets, the other does not', async () => {
-  // Both branches hold a ticket of ABC (as Orca's workspace list gives each branch); only the
-  // shop's project has the key.
-  const shop: Listed = { ...SHOP, branch: 'feature/abc-1234-fix-cart' }
-  const fix: Listed = { ...FIX, branch: 'bugfix/ABC-77' }
-  const projects = storedSettings(coreStorage({ 'core.settings': { 'project:shop': { ticketKeys: ['ABC'] }, 'project:fix': { codeVersionPrefix: 'fix_' } } }), (target) =>
-    target.workspaceId === FIX.id ? 'project:fix' : 'project:shop'
-  )
-  const { fake, host, sandbox } = await start({ projects, listed: [shop, fix] })
-  host.state.focused = FIX.id
-  assert.equal((await fake.request('sandbox.pick', { workspaceId: SHOP.id })).upload.codeVersion, 'ABC-1234')
-  assert.equal((await fake.request('sandbox.pick', { workspaceId: FIX.id })).upload.codeVersion, 'fix_checkout-fix')
-  sandbox.dispose()
-})
-
-test('review fault 1: a workspace whose project cannot be told gets no code version, never one with a guessed prefix', async () => {
+test('a workspace whose project cannot be told is named all the same: naming reads no setting', async () => {
   const projects = storedSettings(coreStorage(), (target) => (target.workspaceId === FIX.id ? undefined : 'project:shop'))
-  const { b2c, fake, sandbox } = await start({ projects })
-  await assert.rejects(fake.request('sandbox.pick', { workspaceId: FIX.id }), (error: unknown) => (error as { code?: string }).code === 'settings_unavailable')
-  assert.ok(!b2c.commands().some((command) => command === 'code deploy'), 'nothing deployed')
+  const { fake, sandbox } = await start({ projects })
+  assert.equal((await fake.request('sandbox.pick', { workspaceId: FIX.id })).upload.codeVersion, 'ws-checkout-fix')
   sandbox.dispose()
 })
 
-test('review round 2: started while the project could not be told, the view hears once it is, and a pick takes its prefix', async () => {
+test('review round 2: started while the project could not be told, the view hears once it is', async () => {
   let known = false
-  const projects = storedSettings(coreStorage({ 'core.settings': { 'project:shop': { codeVersionPrefix: 'shop_' } } }), () => (known ? 'project:shop' : undefined))
+  const projects = storedSettings(coreStorage({ 'core.settings': { 'project:shop': { stagingSuffix: '_qa' } } }), () => (known ? 'project:shop' : undefined))
   const { fake, sandbox } = await start({ projects })
-  await assert.rejects(fake.request('sandbox.pick', { workspaceId: FIX.id }), (error: unknown) => (error as { code?: string }).code === 'settings_unavailable')
   const before = fake.posts.length
   known = true
   await (projects as ReturnType<typeof memorySettings>).refresh()
   await sandbox.flush()
   assert.ok(fake.posts.slice(before).some((post) => post.event === 'sandbox.changed'), 'the view is told the state again')
-  const picked = await fake.request('sandbox.pick', { workspaceId: FIX.id })
-  assert.equal(picked.upload.codeVersion, 'shop_checkout-fix')
+  assert.equal((await fake.request('sandbox.pick', { workspaceId: FIX.id })).upload.codeVersion, 'ws-checkout-fix')
   sandbox.dispose()
 })

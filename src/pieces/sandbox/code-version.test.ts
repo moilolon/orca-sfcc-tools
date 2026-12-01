@@ -1,27 +1,9 @@
-// Code version names: how they are derived from a workspace's name, its ticket or its branch, and
-// kept per workspace id; and that a ticket name passes everywhere a name goes.
+// Code version names: how they are derived from a workspace's branch or name, with no setting,
+// and kept per workspace id; and that a ticket name passes everywhere a name goes.
 import { assert, test } from 'orca/testing'
 import { argumentWithValue, commandFor, escapeShimArgument, unsafeShimArgument } from '../../core/b2c'
 import { guard, refusedFlag } from '../../core/instances'
-import { checkSetting, MAX_TICKET_KEY as SETTINGS_MAX_TICKET_KEY, MAX_TICKET_KEYS as SETTINGS_MAX_TICKET_KEYS } from '../../core/settings'
-import {
-  baseNameOf,
-  DEFAULT_PREFIX,
-  deriveName,
-  MAX_SLUG,
-  MAX_TICKET_DIGITS,
-  MAX_TICKET_KEY,
-  MAX_TICKET_KEYS,
-  prefixOf,
-  slugOf,
-  ticketKeysOf,
-  ticketOf,
-  versionFor,
-  type Naming
-} from './code-version'
-
-const WS: Naming = { prefix: 'ws-', ticketKeys: [] }
-const TICKETS: Naming = { prefix: 'ws-', ticketKeys: ['ABC', 'SHOP'] }
+import { baseNameOf, DEFAULT_PREFIX, deriveName, MAX_SLUG, MAX_TICKET_DIGITS, MAX_TICKET_KEY, slugOf, ticketOf, versionFor } from './code-version'
 
 test('a slug is lower case letters, digits and single hyphens, bounded in length', () => {
   assert.equal(slugOf('Checkout Fix'), 'checkout-fix')
@@ -37,138 +19,108 @@ test('a slug is lower case letters, digits and single hyphens, bounded in length
   assert.match(slugOf('Ünïcödé Wörkspace'), /^[a-z0-9-]+$/)
 })
 
-test('the prefix keeps only safe characters, and falls back to the default when not a text', () => {
-  assert.equal(prefixOf('ws-'), 'ws-')
-  assert.equal(prefixOf('dev_'), 'dev_')
-  assert.equal(prefixOf('a b/c%'), 'abc')
-  assert.equal(prefixOf(''), DEFAULT_PREFIX, 'never empty')
-  assert.equal(prefixOf('%%%'), DEFAULT_PREFIX)
-  assert.equal(prefixOf(undefined), DEFAULT_PREFIX)
-  assert.equal(prefixOf(7), DEFAULT_PREFIX)
-  assert.equal(prefixOf('p'.repeat(40)).length, 16)
-})
-
-test('a ticket is a key in any letter case, a hyphen and digits, never part of a longer word or number', () => {
-  const keys = ['ABC']
+test('a ticket is an upper-case key, a hyphen and digits, as it stands, never part of a longer run of letters or digits', () => {
   const found: [string, string][] = [
     ['ABC-1234', 'ABC-1234'],
-    ['abc-1234', 'ABC-1234'],
-    ['Abc-7', 'ABC-7'],
-    ['feature/abc-1234-fix-cart', 'ABC-1234'],
-    ['refs/heads/feature/ABC-1234', 'ABC-1234'],
+    ['feature/ABC-1234-fix-cart', 'ABC-1234'],
+    ['refs/heads/bugfix/SHOP-77', 'SHOP-77'],
     ['ABC-1234 checkout fix', 'ABC-1234'],
-    ['fix (abc-1234)', 'ABC-1234'],
-    ['fix_abc-1234_cart', 'ABC-1234'],
-    ['xyz-abc-12', 'ABC-12'],
-    ['abc-12-34', 'ABC-12'],
-    ['abc-007', 'ABC-007'],
-    ['abc-x abc-12', 'ABC-12'],
-    [`abc-${'9'.repeat(MAX_TICKET_DIGITS)}`, `ABC-${'9'.repeat(MAX_TICKET_DIGITS)}`]
+    ['fix (ABC-1234)', 'ABC-1234'],
+    ['fix_ABC-1234_cart', 'ABC-1234'],
+    ['xyz-ABC-12', 'ABC-12'],
+    ['ABC-12-34', 'ABC-12'],
+    ['ABC-007', 'ABC-007'],
+    ['AB-1', 'AB-1'],
+    ['A1-5', 'A1-5'],
+    ['SHOP2-9', 'SHOP2-9'],
+    ['XABC-12', 'XABC-12'],
+    ['Cart ABC-x then SHOP-9', 'SHOP-9'],
+    ['shop-9 then ABC-1', 'ABC-1'],
+    [`${'K'.repeat(MAX_TICKET_KEY)}-${'9'.repeat(MAX_TICKET_DIGITS)}`, `${'K'.repeat(MAX_TICKET_KEY)}-${'9'.repeat(MAX_TICKET_DIGITS)}`]
   ]
-  for (const [text, ticket] of found) assert.equal(ticketOf(text, keys), ticket, text)
+  for (const [text, ticket] of found) assert.equal(ticketOf(text), ticket, text)
   const none = [
-    'xabc-12',
-    'abc-12x',
-    '1abc-12',
-    'abc12',
-    'abc 12',
-    'abc--12',
-    'abc_12',
-    'abc-',
+    // Lower case, or mixed, never counts.
+    'feature/abc-1234-fix',
+    'abc-1234',
+    'Abc-12',
+    'aBC-12',
+    // The key: two characters at least, a capital first.
+    'A-1',
+    '1ABC-12',
+    // Part of a longer run of letters or digits on either side.
+    'xABC-12',
+    'ABC-12x',
+    'ÑABC-12',
+    'ABCÉ-12',
+    'ABC-12ñ',
+    'ABC-١٢',
+    // One hyphen, then digits.
+    'ABC--12',
+    'ABC 12',
+    'ABC_12',
+    'ABC12',
+    'ABC-',
     '-12',
-    'abcd-12',
-    'ñabc-12',
-    'abcé-12',
-    'abc-12ñ',
-    'abc-١٢',
-    `abc-${'9'.repeat(MAX_TICKET_DIGITS + 1)}`,
+    // Past the bounds.
+    `${'K'.repeat(MAX_TICKET_KEY + 1)}-1`,
+    `ABC-${'9'.repeat(MAX_TICKET_DIGITS + 1)}`,
     'checkout fix',
     ''
   ]
-  for (const text of none) assert.equal(ticketOf(text, keys), null, text)
-  assert.equal(ticketOf('ABC-1234', []), null, 'no keys, no ticket')
+  for (const text of none) assert.equal(ticketOf(text), null, text)
 })
 
-test('with several keys, the first ticket of any of them in the text counts', () => {
-  assert.equal(ticketOf('shop-9 then abc-1', ['ABC', 'SHOP']), 'SHOP-9')
-  assert.equal(ticketOf('abc-1 then shop-9', ['ABC', 'SHOP']), 'ABC-1')
-  assert.equal(ticketOf('cab-5', ['AB', 'CAB']), 'CAB-5', 'a key is never matched inside a longer word')
-  assert.equal(ticketOf('ab-5', ['AB', 'CAB']), 'AB-5')
-  assert.equal(ticketOf('ab1-5', ['AB']), null)
-  assert.equal(ticketOf('ab1-5', ['AB1']), 'AB1-5')
-})
-
-test('the name holds the ticket first, then the branch; with neither, or no keys, the name is <prefix><slug>', () => {
-  const cases: [{ name: string; branch: string | null }, Naming, string][] = [
-    [{ name: 'ABC-1234 checkout', branch: 'feature/shop-9' }, TICKETS, 'ABC-1234'],
-    [{ name: 'Checkout', branch: 'feature/abc-1234-fix-cart' }, TICKETS, 'ABC-1234'],
-    [{ name: 'Checkout', branch: 'SHOP-77' }, TICKETS, 'SHOP-77'],
-    [{ name: 'Checkout', branch: null }, TICKETS, 'ws-checkout'],
-    [{ name: 'Checkout', branch: 'main' }, TICKETS, 'ws-checkout'],
-    [{ name: 'xabc-1234', branch: 'abc-12x' }, TICKETS, 'ws-xabc-1234'],
-    [{ name: 'abc-1234', branch: 'shop-1' }, WS, 'ws-abc-1234'],
-    [{ name: 'abc-1234', branch: null }, { prefix: 'dev_', ticketKeys: ['OTHER'] }, 'dev_abc-1234']
+test('the branch is looked at first, then the name; with neither, the name is ws- and the slug', () => {
+  const cases: [{ name: string; branch: string | null }, string][] = [
+    [{ name: 'Checkout fix', branch: 'feature/ABC-1234-fix-cart' }, 'ABC-1234'],
+    [{ name: 'SHOP-77 checkout', branch: 'main' }, 'SHOP-77'],
+    [{ name: 'SHOP-77 checkout', branch: null }, 'SHOP-77'],
+    [{ name: 'SHOP-77 checkout', branch: 'feature/ABC-1234' }, 'ABC-1234'],
+    [{ name: 'Cart', branch: 'feature/abc-1234-fix' }, 'ws-cart'],
+    [{ name: 'feature/abc-1234-fix', branch: 'feature/abc-1234-fix' }, 'ws-feature-abc-1234-fix'],
+    [{ name: 'Checkout', branch: null }, 'ws-checkout'],
+    [{ name: 'Tienda Señor', branch: 'main' }, 'ws-tienda-senor']
   ]
-  for (const [workspace, naming, name] of cases) assert.equal(baseNameOf(workspace, naming), name, JSON.stringify(workspace))
+  for (const [workspace, name] of cases) assert.equal(baseNameOf(workspace), name, JSON.stringify(workspace))
+  assert.equal(DEFAULT_PREFIX, 'ws-')
 })
 
 test('a name another workspace holds gets a number, in any letter case', () => {
-  assert.equal(deriveName({ name: 'Shop' }, WS, []), 'ws-shop')
-  assert.equal(deriveName({ name: 'Shop' }, WS, ['ws-shop']), 'ws-shop-2')
-  assert.equal(deriveName({ name: 'shop' }, WS, ['WS-SHOP', 'ws-shop-2']), 'ws-shop-3')
-  assert.equal(deriveName({ name: 'Shop' }, { prefix: '', ticketKeys: [] }, []), 'shop')
-  assert.equal(deriveName({ name: 'abc-1234' }, TICKETS, []), 'ABC-1234')
-  assert.equal(deriveName({ name: 'abc-1234' }, TICKETS, ['ABC-1234']), 'ABC-1234-2')
-  assert.equal(deriveName({ name: 'abc-1234' }, TICKETS, ['abc-1234']), 'ABC-1234-2', 'a listed abc-1234 is the same version')
-  assert.equal(deriveName({ name: 'abc-1234' }, TICKETS, ['abc-1234', 'Abc-1234-2']), 'ABC-1234-3')
+  assert.equal(deriveName({ name: 'Shop' }, []), 'ws-shop')
+  assert.equal(deriveName({ name: 'Shop' }, ['ws-shop']), 'ws-shop-2')
+  assert.equal(deriveName({ name: 'shop' }, ['WS-SHOP', 'ws-shop-2']), 'ws-shop-3')
+  assert.equal(deriveName({ name: 'ABC-1234' }, []), 'ABC-1234')
+  assert.equal(deriveName({ name: 'ABC-1234' }, ['ABC-1234']), 'ABC-1234-2')
+  assert.equal(deriveName({ name: 'ABC-1234' }, ['abc-1234']), 'ABC-1234-2', 'a listed abc-1234 is the same version')
+  assert.equal(deriveName({ name: 'ABC-1234' }, ['abc-1234', 'Abc-1234-2']), 'ABC-1234-3')
 })
 
-test('the name is stored per workspace id, so a rename, a new prefix or new ticket keys keep the version', () => {
-  const first = versionFor({}, { id: 'w1', name: 'Checkout' }, WS)
+test('the name is stored per workspace id, so a rename or a new branch keeps the version', () => {
+  const first = versionFor({}, { id: 'w1', name: 'Checkout' })
   assert.equal(first.name, 'ws-checkout')
   assert.deepEqual(first.names, { w1: 'ws-checkout' })
 
-  const renamed = versionFor(first.names, { id: 'w1', name: 'Checkout, renamed' }, WS)
+  const renamed = versionFor(first.names, { id: 'w1', name: 'Checkout, renamed' })
   assert.equal(renamed.name, 'ws-checkout', 'the stored name wins over the new one')
   assert.equal(renamed.names, first.names, 'nothing new to store')
 
-  const prefixChanged = versionFor(first.names, { id: 'w1', name: 'Checkout' }, { prefix: 'other-', ticketKeys: [] })
-  assert.equal(prefixChanged.name, 'ws-checkout', 'a new prefix applies to new workspaces only')
+  const branched = versionFor(first.names, { id: 'w1', name: 'Checkout', branch: 'feature/ABC-1234' })
+  assert.equal(branched.name, 'ws-checkout', 'a ticket in a branch taken later never renames a workspace that has a version')
 
-  const keysSet = versionFor(first.names, { id: 'w1', name: 'Checkout', branch: 'feature/abc-1234' }, TICKETS)
-  assert.equal(keysSet.name, 'ws-checkout', 'ticket keys set later never rename a workspace that has a version')
-
-  const ticketed = versionFor(first.names, { id: 'w4', name: 'ABC-1234 cart' }, TICKETS)
-  const keysGone = versionFor(ticketed.names, { id: 'w4', name: 'ABC-1234 cart' }, WS)
-  assert.equal(keysGone.name, 'ABC-1234', 'nor keys taken away')
-
-  const twin = versionFor(first.names, { id: 'w2', name: 'Checkout' }, WS)
+  const twin = versionFor(first.names, { id: 'w2', name: 'Checkout' })
   assert.equal(twin.name, 'ws-checkout-2', 'two workspaces with one name never share a version')
 
-  const afterPending = versionFor({}, { id: 'w3', name: 'Checkout' }, WS, ['ws-checkout'])
+  const afterPending = versionFor({}, { id: 'w3', name: 'Checkout' }, ['ws-checkout'])
   assert.equal(afterPending.name, 'ws-checkout-2', 'a version waiting to be deleted is not reused')
 })
 
 test('two workspaces of one ticket get ABC-1234 and ABC-1234-2; a pending one is never reused', () => {
-  const one = versionFor({}, { id: 'w1', name: 'ABC-1234 cart' }, TICKETS)
-  const two = versionFor(one.names, { id: 'w2', name: 'cart again', branch: 'bugfix/abc-1234' }, TICKETS)
+  const one = versionFor({}, { id: 'w1', name: 'ABC-1234 cart' })
+  const two = versionFor(one.names, { id: 'w2', name: 'cart again', branch: 'bugfix/ABC-1234' })
   assert.deepEqual(two.names, { w1: 'ABC-1234', w2: 'ABC-1234-2' })
-  const pending = versionFor({}, { id: 'w3', name: 'ABC-1234' }, TICKETS, ['abc-1234'])
+  const pending = versionFor({}, { id: 'w3', name: 'ABC-1234' }, ['abc-1234'])
   assert.equal(pending.name, 'ABC-1234-2')
-})
-
-test('every ticket key the setup view takes is a key a name is made with', () => {
-  assert.equal(MAX_TICKET_KEY, SETTINGS_MAX_TICKET_KEY)
-  assert.equal(MAX_TICKET_KEYS, SETTINGS_MAX_TICKET_KEYS)
-  for (const typed of ['ABC', 'abc shop', 'X1, Y2', 'K'.repeat(MAX_TICKET_KEY), Array.from({ length: MAX_TICKET_KEYS }, (_, i) => `K${i}`).join(' ')]) {
-    const check = checkSetting('ticketKeys', typed)
-    assert.ok(check.ok, typed)
-    assert.deepEqual(ticketKeysOf(check.value), check.value, typed)
-  }
-  // A value the setting would refuse brings no key: never a ticket from a guess.
-  assert.deepEqual(ticketKeysOf(['abc', 'A-B', 7, 'ABC', 'ABC']), ['ABC'])
-  assert.deepEqual(ticketKeysOf('ABC'), [])
-  assert.deepEqual(ticketKeysOf(undefined), [])
 })
 
 test('a ticket name is a valid code version wherever a name goes', () => {

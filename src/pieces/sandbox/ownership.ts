@@ -84,7 +84,7 @@ import { neverStarted, type B2c, type ConfigChoice, type Running, type RunOption
 import type { Logger, Workspace, Workspaces } from '../../core/piece'
 import type { Store } from '../../core/store'
 import { isLocal, type ListedWorkspace } from '../../core/workspaces'
-import { listedEntry, sameVersion, versionFor, versionKey, type Naming, type VersionNames } from './code-version'
+import { listedEntry, sameVersion, versionFor, versionKey, type VersionNames } from './code-version'
 import type { SandboxAction, SandboxStatus, UploadState } from './protocol'
 import { codeOf, SandboxError, type Timers } from './status'
 import { readWatchEvent } from './uploader'
@@ -194,11 +194,6 @@ export type OwnershipDeps = {
   /** The list; `signal` is aborted when the step stops waiting for it. */
   listing(signal?: AbortSignal): Promise<Listing>
   timers: Timers
-  /**
-   * How new code versions are named (the prefix and the ticket keys): the settings of the project
-   * `workspace` belongs to.
-   */
-  naming(workspace: Workspace): Promise<Naming>
   onChange(): void
   onProblem(action: SandboxAction, code: string | null): void
   onNotice?(notice: Notice): void
@@ -758,14 +753,14 @@ export class Ownership {
   }
 
   /**
-   * A new name for `workspace` on `sandbox`, derived as for a new workspace by its project's settings
-   * now, never one of `existing` (that sandbox's list), queued or kept. The old name's copies shown
+   * A new name for `workspace` on `sandbox`, derived as for a new workspace from its branch and
+   * name now, never one of `existing` (that sandbox's list), queued or kept. The old name's copies shown
    * its own are queued for deletion, each on its sandbox.
    */
   private async renameOn(live: Live, workspace: Workspace, sandbox: string, existing: string[]): Promise<string> {
     const kept = this.versions[workspace.id]
     const { [workspace.id]: _old, ...others } = this.versions
-    const derived = versionFor(others, workspace, await live(this.deps.naming(workspace)), [...this.pending, ...existing, ...(kept ? [kept] : [])])
+    const derived = versionFor(others, workspace, [...this.pending, ...existing, ...(kept ? [kept] : [])])
     if (kept) {
       this.deps.log(`the code version ${kept} cannot be used on this sandbox: ${derived.name} instead`)
       await this.queueOwnCopies(live, workspace.id, kept)

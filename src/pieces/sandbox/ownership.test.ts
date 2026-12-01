@@ -8,7 +8,7 @@ import { HOST_TIMEOUT_MS, isActiveRefusal, LIST_TIMEOUT_MS, Ownership, type Noti
 import type { SandboxAction } from './protocol'
 import { activeRefusal, coded, FakeB2c, FakeTimers, FIX, fakeWorkspaces, memoryStorage, pieceStore, REMOTE, SANDBOX_HOST, settle, SHOP, type Listed } from './testing'
 
-function setup(options: { listed?: Listed[]; storage?: ReturnType<typeof memoryStorage>; b2c?: FakeB2c; ticketKeys?: string[] } = {}) {
+function setup(options: { listed?: Listed[]; storage?: ReturnType<typeof memoryStorage>; b2c?: FakeB2c } = {}) {
   const b2c = options.b2c ?? new FakeB2c()
   const storage = options.storage ?? memoryStorage()
   const host = fakeWorkspaces(options.listed, storage)
@@ -21,7 +21,6 @@ function setup(options: { listed?: Listed[]; storage?: ReturnType<typeof memoryS
     workspaces: host.workspaces,
     listing: host.listing,
     timers,
-    naming: async () => ({ prefix: 'ws-', ticketKeys: options.ticketKeys ?? [] }),
     onChange: () => {},
     onProblem: (action, code) => void problems.push({ action, code }),
     onNotice: (notice) => void notices.push(notice),
@@ -1511,11 +1510,13 @@ test('review round 8: a Reload that fails and leaves another version active stop
 // Code versions named after a workspace's ticket
 
 /** A workspace whose name holds no ticket and whose branch holds `ABC-1234`; and one whose name holds it. */
-const CART: Listed = { id: 'w-cart', kind: 'worktree', name: 'Cart', path: 'C:/work/cart', branch: 'feature/abc-1234-fix-cart', hostId: 'local' }
-const CART_AGAIN: Listed = { id: 'w-cart-again', kind: 'worktree', name: 'abc-1234 again', path: 'C:/work/cart-again', branch: 'main', hostId: 'local' }
+const CART: Listed = { id: 'w-cart', kind: 'worktree', name: 'Cart', path: 'C:/work/cart', branch: 'feature/ABC-1234-fix-cart', hostId: 'local' }
+const CART_AGAIN: Listed = { id: 'w-cart-again', kind: 'worktree', name: 'ABC-1234 again', path: 'C:/work/cart-again', branch: 'main', hostId: 'local' }
+/** Cart before its branch named a ticket: its version was `ws-cart`. */
+const CART_UNTICKETED: Listed = { ...CART, branch: 'main' }
 
 test('a ticket names the version: picked, it is deployed and watched as ABC-1234, with no prefix', async () => {
-  const { b2c, ownership } = setup({ listed: [CART, SHOP], ticketKeys: ['ABC'] })
+  const { b2c, ownership } = setup({ listed: [CART, SHOP] })
   await ownership.pick(CART.id)
   await settle()
   assert.deepEqual(b2c.commands(), ['code list', 'code list', 'code deploy --code-version ABC-1234 --activate', 'code watch --code-version ABC-1234'])
@@ -1528,7 +1529,7 @@ test('a ticket names the version: picked, it is deployed and watched as ABC-1234
 })
 
 test('two workspaces of one ticket get ABC-1234 and ABC-1234-2', async () => {
-  const { ownership } = setup({ listed: [CART, CART_AGAIN], ticketKeys: ['ABC'] })
+  const { ownership } = setup({ listed: [CART, CART_AGAIN] })
   await ownership.pick(CART.id)
   await settle()
   await ownership.pick(CART_AGAIN.id)
@@ -1541,7 +1542,7 @@ test('a ticket version listed on the sandbox in another letter case is the same 
   const b2c = new FakeB2c()
   // Someone else's version of that ticket, in lower case: Salesforce compares names in any case.
   b2c.codeVersions = [{ id: 'abc-1234', active: true }]
-  const { ownership } = setup({ b2c, listed: [CART], ticketKeys: ['ABC'] })
+  const { ownership } = setup({ b2c, listed: [CART] })
   await ownership.pick(CART.id)
   await settle()
   assert.equal(ownership.versionOf(CART.id), 'ABC-1234-2')
@@ -1554,7 +1555,7 @@ test('a ticket version listed on the sandbox in another letter case is the same 
 })
 
 test('a ticket version moved to a sandbox that holds that name takes ABC-1234-2; the first copy waits on its own sandbox', async () => {
-  const { b2c, ownership } = setup({ listed: [CART], ticketKeys: ['ABC'] })
+  const { b2c, ownership } = setup({ listed: [CART] })
   await ownership.pick(CART.id)
   await settle()
   assert.equal(ownership.current()?.codeVersion, 'ABC-1234')
@@ -1569,15 +1570,15 @@ test('a ticket version moved to a sandbox that holds that name takes ABC-1234-2;
   assert.deepEqual(ownership.stuckVersions(), ['ABC-1234'], 'ours is queued on its own sandbox, not deletable from here')
 })
 
-test('a workspace that has a version keeps it once ticket keys are set', async () => {
+test('a workspace that has a version keeps it once its branch names a ticket', async () => {
   const storage = memoryStorage()
-  const first = setup({ storage, listed: [CART] })
+  const first = setup({ storage, listed: [CART_UNTICKETED] })
   await first.ownership.pick(CART.id)
   await settle()
   assert.equal(first.ownership.versionOf(CART.id), 'ws-cart')
   first.ownership.dispose()
 
-  const second = setup({ storage, listed: [CART], ticketKeys: ['ABC'] })
+  const second = setup({ storage, listed: [CART] })
   await second.ownership.restore()
   await second.ownership.redeploy()
   await settle()
@@ -1593,7 +1594,7 @@ test('a workspace that has a version keeps it once ticket keys are set', async (
 
 /** Cart picked with the key ABC, its deploy failing before it uploaded anything; then a person makes ABC-1234 by hand. */
 async function failedThenMadeByHand() {
-  const context = setup({ listed: [CART, SHOP], ticketKeys: ['ABC'] })
+  const context = setup({ listed: [CART, SHOP] })
   context.b2c.fail.set('code deploy', 'b2c_failed')
   await context.ownership.pick(CART.id)
   await settle()
@@ -1626,7 +1627,7 @@ test('review fault 1b: removed after a deploy that failed before uploading, a ve
 })
 
 test('a deploy that failed after it began uploading is ours: kept on its sandbox, and deleted when its workspace is removed', async () => {
-  const { b2c, ownership } = setup({ listed: [CART, SHOP], ticketKeys: ['ABC'] })
+  const { b2c, ownership } = setup({ listed: [CART, SHOP] })
   b2c.fail.set('code deploy', 'b2c_failed')
   // The cartridges went up into ABC-1234, then b2c failed.
   b2c.sideEffects.set('code deploy', () => void b2c.codeVersions.push({ id: 'ABC-1234', active: false }))
@@ -1649,7 +1650,7 @@ test('a deploy that failed after it began uploading is ours: kept on its sandbox
 
 test('a deploy whose end cannot be told (the list after it fails too) is told by the next list of its sandbox: on removal, deleted if listed, nothing if not', async () => {
   for (const uploaded of [true, false]) {
-    const { b2c, ownership, timers } = setup({ listed: [CART, SHOP], ticketKeys: ['ABC'] })
+    const { b2c, ownership, timers } = setup({ listed: [CART, SHOP] })
     b2c.fail.set('code deploy', 'b2c_failed')
     b2c.sideEffects.set('code deploy', () => {
       if (uploaded) b2c.codeVersions.push(versionAt('ABC-1234', timers.now()))
@@ -1668,7 +1669,7 @@ test('a deploy whose end cannot be told (the list after it fails too) is told by
 
 test('round 1’s safety, kept: when a deploy’s end cannot be told, a version a person makes after it is neither deployed over nor deleted', async () => {
   for (const then of ['pick', 'removal'] as const) {
-    const { b2c, ownership, timers } = setup({ listed: [CART, SHOP], ticketKeys: ['ABC'] })
+    const { b2c, ownership, timers } = setup({ listed: [CART, SHOP] })
     // The deploy ran and failed, uploading nothing; the list after it cannot answer.
     b2c.fail.set('code deploy', 'b2c_failed')
     b2c.sideEffects.set('code deploy', () => void b2c.fail.set('code list', 'b2c_timeout'))
@@ -1695,7 +1696,7 @@ test('round 1’s safety, kept: when a deploy’s end cannot be told, a version 
 })
 
 test('a workspace removed while its deploy runs: the copy it began is deleted once a list shows it there', async () => {
-  const { b2c, ownership, timers } = setup({ listed: [CART, SHOP], ticketKeys: ['ABC'] })
+  const { b2c, ownership, timers } = setup({ listed: [CART, SHOP] })
   b2c.hold.add('code deploy')
   await ownership.pick(CART.id)
   await settle()
@@ -1709,7 +1710,7 @@ test('a workspace removed while its deploy runs: the copy it began is deleted on
 })
 
 test('review fault 2: a queued copy the sandbox lists in another letter case is deleted, named as the sandbox spells it; while active it waits', async () => {
-  const { b2c, ownership } = setup({ listed: [CART, SHOP], ticketKeys: ['ABC'] })
+  const { b2c, ownership } = setup({ listed: [CART, SHOP] })
   await ownership.pick(CART.id)
   await settle()
   // The sandbox lists the version in lower case.
@@ -1726,7 +1727,7 @@ test('review fault 2: a queued copy the sandbox lists in another letter case is 
 })
 
 test('review fault 2: a failed delete of a copy listed in another letter case keeps it queued', async () => {
-  const { b2c, ownership, problems } = setup({ listed: [CART, SHOP], ticketKeys: ['ABC'] })
+  const { b2c, ownership, problems } = setup({ listed: [CART, SHOP] })
   await ownership.pick(CART.id)
   await settle()
   await ownership.pick(SHOP.id)
@@ -1740,7 +1741,7 @@ test('review fault 2: a failed delete of a copy listed in another letter case ke
 })
 
 test('the deletion pass deletes a queued ticket version under its own name', async () => {
-  const { b2c, ownership } = setup({ listed: [CART, SHOP], ticketKeys: ['ABC'] })
+  const { b2c, ownership } = setup({ listed: [CART, SHOP] })
   await ownership.pick(CART.id)
   await settle()
   await ownership.pick(SHOP.id)
@@ -1751,16 +1752,16 @@ test('the deletion pass deletes a queued ticket version under its own name', asy
   assert.equal(ownership.pendingCount(), 0)
 })
 
-test('a workspace kept as ws-… whose name is taken on another sandbox takes a name by its project’s settings now: its ticket', async () => {
+test('a workspace kept as ws-… whose name is taken on another sandbox takes a name by its branch now: its ticket', async () => {
   const storage = memoryStorage()
-  const first = setup({ storage, listed: [CART] })
+  const first = setup({ storage, listed: [CART_UNTICKETED] })
   await first.ownership.pick(CART.id)
   await settle()
   first.ownership.dispose()
   const b2c = new FakeB2c()
   b2c.sandboxHost = OTHER_SANDBOX
   b2c.versionsOn(OTHER_SANDBOX).push({ id: 'ws-cart', active: false })
-  const second = setup({ storage, b2c, listed: [CART], ticketKeys: ['ABC'] })
+  const second = setup({ storage, b2c, listed: [CART] })
   await second.ownership.restore()
   await second.ownership.redeploy()
   await settle()
@@ -1796,7 +1797,7 @@ test('one rule for names: the active refusal, the deploy and the watcher name a 
   assert.ok(isActiveRefusal(refused(activeRefusal('abc-1234')), 'ABC-1234'), 'the same version in another letter case')
   assert.ok(!isActiveRefusal(refused(activeRefusal('abc-12345')), 'ABC-1234'))
 
-  const { b2c, ownership } = setup({ listed: [CART, SHOP], ticketKeys: ['ABC'] })
+  const { b2c, ownership } = setup({ listed: [CART, SHOP] })
   await ownership.pick(CART.id)
   await settle()
   await ownership.pick(SHOP.id)
@@ -1810,7 +1811,7 @@ test('one rule for names: the active refusal, the deploy and the watcher name a 
 })
 
 test('a deploy cut short by dispose starts no list after it', async () => {
-  const { b2c, ownership } = setup({ listed: [CART], ticketKeys: ['ABC'] })
+  const { b2c, ownership } = setup({ listed: [CART] })
   b2c.hold.add('code deploy')
   await ownership.pick(CART.id)
   await settle()
@@ -1827,7 +1828,7 @@ test('a deploy cut short by dispose starts no list after it', async () => {
 
 test('review round 2, P1: a first deploy that uploaded and was cut by a restart keeps its name: the next deploy goes over its own copy', async () => {
   const storage = memoryStorage()
-  const first = setup({ storage, listed: [CART], ticketKeys: ['ABC'] })
+  const first = setup({ storage, listed: [CART] })
   first.b2c.hold.add('code deploy')
   await first.ownership.pick(CART.id)
   await settle()
@@ -1837,7 +1838,7 @@ test('review round 2, P1: a first deploy that uploaded and was cut by a restart 
   await settle()
   const b2c = first.b2c
   b2c.hold.clear()
-  const second = setup({ storage, b2c, listed: [CART], ticketKeys: ['ABC'] })
+  const second = setup({ storage, b2c, listed: [CART] })
   await second.ownership.restore()
   await second.ownership.redeploy()
   await settle()
@@ -1851,7 +1852,7 @@ test('review round 2, P1: a first deploy that uploaded and was cut by a restart 
 })
 
 test('review round 2, P2: deploys that upload and fail with no list to tell after them never rename the workspace', async () => {
-  const { b2c, ownership, timers } = setup({ listed: [CART], ticketKeys: ['ABC'] })
+  const { b2c, ownership, timers } = setup({ listed: [CART] })
   b2c.fail.set('code deploy', 'b2c_failed')
   b2c.sideEffects.set('code deploy', (args) => {
     const name = args[args.indexOf('--code-version') + 1]
@@ -1877,7 +1878,7 @@ test('review round 2, P2: deploys that upload and fail with no list to tell afte
 
 test('review round 2: removed after a deploy cut by a restart, its copy is deleted when its sandbox lists it', async () => {
   const storage = memoryStorage()
-  const first = setup({ storage, listed: [CART, SHOP], ticketKeys: ['ABC'] })
+  const first = setup({ storage, listed: [CART, SHOP] })
   first.b2c.hold.add('code deploy')
   await first.ownership.pick(CART.id)
   await settle()
@@ -1886,7 +1887,7 @@ test('review round 2: removed after a deploy cut by a restart, its copy is delet
   await settle()
   const b2c = first.b2c
   b2c.hold.clear()
-  const second = setup({ storage, b2c, listed: [CART, SHOP], ticketKeys: ['ABC'] })
+  const second = setup({ storage, b2c, listed: [CART, SHOP] })
   await second.ownership.restore()
   await second.ownership.removed(CART.id)
   await settle()
@@ -1897,7 +1898,7 @@ test('review round 2: removed after a deploy cut by a restart, its copy is delet
 
 test('review round 2: a deploy cut on one sandbox proves nothing on another: there a listed name is a person’s', async () => {
   const storage = memoryStorage()
-  const first = setup({ storage, listed: [CART], ticketKeys: ['ABC'] })
+  const first = setup({ storage, listed: [CART] })
   first.b2c.hold.add('code deploy')
   await first.ownership.pick(CART.id)
   await settle()
@@ -1907,7 +1908,7 @@ test('review round 2: a deploy cut on one sandbox proves nothing on another: the
   b2c.hold.clear()
   b2c.versionsOn(OTHER_SANDBOX).push({ id: 'ABC-1234', active: false })
   b2c.changeSandbox(OTHER_SANDBOX)
-  const second = setup({ storage, b2c, listed: [CART], ticketKeys: ['ABC'] })
+  const second = setup({ storage, b2c, listed: [CART] })
   await second.ownership.restore()
   await second.ownership.redeploy()
   await settle()
@@ -1917,7 +1918,7 @@ test('review round 2: a deploy cut on one sandbox proves nothing on another: the
 })
 
 test('review round 2: the mark of a deploy is cleared once it lands', async () => {
-  const { storage, ownership } = setup({ listed: [CART], ticketKeys: ['ABC'] })
+  const { storage, ownership } = setup({ listed: [CART] })
   await ownership.pick(CART.id)
   await settle()
   assert.deepEqual(storage.data.get('sandbox.begunDeploys') ?? {}, {})
@@ -1925,7 +1926,7 @@ test('review round 2: the mark of a deploy is cleared once it lands', async () =
 
 test('review round 2 nit: the reload and a watcher restored after a restart name the copy as the sandbox spells it', async () => {
   const storage = memoryStorage()
-  const { b2c, ownership } = setup({ storage, listed: [CART], ticketKeys: ['ABC'] })
+  const { b2c, ownership } = setup({ storage, listed: [CART] })
   await ownership.pick(CART.id)
   await settle()
   b2c.onSandbox.set(SANDBOX_HOST.toLowerCase(), b2c.codeVersions.map((v) => (v.id === 'ABC-1234' ? { ...v, id: 'abc-1234' } : v)))
@@ -1937,7 +1938,7 @@ test('review round 2 nit: the reload and a watcher restored after a restart name
   ownership.dispose()
   const again = new FakeB2c()
   again.codeVersions = [{ id: 'abc-1234', active: true }]
-  const second = setup({ storage, b2c: again, listed: [CART], ticketKeys: ['ABC'] })
+  const second = setup({ storage, b2c: again, listed: [CART] })
   await second.ownership.restore()
   await settle()
   assert.deepEqual(again.commands(), ['code watch --code-version abc-1234'])
@@ -1957,7 +1958,7 @@ const WEEKS = 21 * 24 * 60 * 60_000
 
 test('review round 3, R-C: a deploy the runner refused before starting b2c leaves no mark: a version a person makes later is never claimed', async () => {
   for (const refusal of ['b2c_not_found', 'cwd_not_found', 'sandbox_changed']) {
-    const { b2c, ownership, timers } = setup({ listed: [CART, SHOP], ticketKeys: ['ABC'] })
+    const { b2c, ownership, timers } = setup({ listed: [CART, SHOP] })
     // Right after the name's list shows it free, everything is refused before a process starts:
     // the list of the deploy, the deploy, and the list after it.
     b2c.after.set('code list', () => {
@@ -1990,7 +1991,7 @@ test('review round 3, R-C: a deploy the runner refused before starting b2c leave
 
 /** Cart deploying on the first sandbox when the person chooses the other one: the list after it cannot answer there. */
 async function cutBySwitch() {
-  const context = setup({ listed: [CART, SHOP], ticketKeys: ['ABC'] })
+  const context = setup({ listed: [CART, SHOP] })
   const { b2c, ownership, timers } = context
   b2c.hold.add('code deploy')
   await ownership.pick(CART.id)
@@ -2030,7 +2031,7 @@ test('review round 3, R-E: removed on another sandbox, the marked copy is not de
 })
 
 test('review round 3: a copy the cut deploy made while it could run is still its own, on its sandbox chosen again', async () => {
-  const { b2c, ownership, timers } = setup({ listed: [CART], ticketKeys: ['ABC'] })
+  const { b2c, ownership, timers } = setup({ listed: [CART] })
   b2c.hold.add('code deploy')
   await ownership.pick(CART.id)
   await settle()
@@ -2068,7 +2069,7 @@ test('review round 3: the writes of the marks are chained: a mark cleared soon a
       keys: async () => [...data.keys()]
     }
   }
-  const { ownership, timers } = setup({ storage: storage as ReturnType<typeof memoryStorage>, listed: [CART], ticketKeys: ['ABC'] })
+  const { ownership, timers } = setup({ storage: storage as ReturnType<typeof memoryStorage>, listed: [CART] })
   await ownership.pick(CART.id)
   await settle()
   // The mark's write takes longer than its bound: the deploy fails before anything goes up, and its
