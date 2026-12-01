@@ -30,7 +30,8 @@ Changing it needs the owner's yes.
       the engine reads the metadata ref (`readMetadataRef`) and which (`metadataRef`), how often
       the sandbox's errors are read (`errorsInterval`, one of `ERRORS_INTERVALS`: off, 5, 15, 30 or
       60 minutes) and which log files (`errorsFilter`, some of `LOG_FILES`), the code version
-      prefix (`codeVersionPrefix`), and the b2c to run (`b2cPath`). The manifest declares none and
+      prefix (`codeVersionPrefix`), the ticket keys whose tickets name a code version
+      (`ticketKeys`, upper case, none by default), and the b2c to run (`b2cPath`). The manifest declares none and
       Orca's settings are never read, nor anything carried over from them (spike S10: a value
       stored there cannot be removed); `settings:own` stays in the access list. Each value but the
       b2c path is kept per project in core's storage, `settings` (scope to values): under
@@ -62,13 +63,17 @@ Changing it needs the owner's yes.
       engine configures its index with its project's ref, the sandbox posts its state again and the
       panel reads the setup, whichever came first, the worker's start or the first good list. A project with nothing kept, or removed from Orca and added
       again (a new id), reads the defaults, today's: `-dev`, `-stg`, `-prd`, the ref read and
-      `origin/data/metadata`, off, `error` and `customerror`, `ws-`. The b2c path is the machine's,
+      `origin/data/metadata`, off, `error` and `customerror`, `ws-`, no ticket keys. The b2c path is the machine's,
       `b2cPath` in core's storage: empty is `b2c`, looked for on PATH. `checkSetting` decides
       whether a value is one its setting takes, and the code of a refusal: `suffix_invalid` (up to
       16 letters, digits, `.`, `-` or `_`; empty turns the environment off as before),
       `ref_invalid` (`validRef` of `src/core/git-ref.ts`, the one rule, which the engine's
       `git.ts` takes too, never a copy; the empty one too, the switch being what turns the ref off), `prefix_invalid` (1 to 16 letters,
-      digits, `-` or `_`, what the sandbox piece's `prefixOf` keeps whole), `interval_invalid`,
+      digits, `-` or `_`, what the sandbox piece's `prefixOf` keeps whole), `ticket_keys_invalid`
+      (a text of keys separated by commas or white space, or a list of them, each an ASCII letter
+      and then ASCII letters or digits, up to `MAX_TICKET_KEY` (10), at most `MAX_TICKET_KEYS`
+      (10), kept upper case and once, in the order typed; empty is none; never compiled as a
+      pattern; what the sandbox piece's `ticketKeysOf` keeps whole), `interval_invalid`,
       `log_files_invalid` (none, or one not offered), `b2c_path_invalid` (a control character, or
       past 1,024 characters), `setting_invalid`, `setting_unknown`. A write carries the token of the
       scope the view showed (`core.status`, a salted hash of the scope, never the scope) and is
@@ -171,7 +176,8 @@ Changing it needs the owner's yes.
       `<name> (dw.json keys)` when an entry of `configs` has the same name, and the notice's button
       goes back to it by that name, `sandboxPlainLabel`; and the plugin's settings: the key
       suffixes as three text fields in a `Collapsible` of the environments, folded away, its state
-      a persisted atom (`SUFFIXES_OPEN_KEY`); the code version prefix as a text field; the errors'
+      a persisted atom (`SUFFIXES_OPEN_KEY`); the code version prefix as a text field, and beside
+      it the ticket keys as one, typed separated by commas or spaces, shown as `ABC, SHOP`; the errors'
       interval as a `Select` and their log files as `Checkbox`es; the metadata ref as a `Switch`
       and a text field that keeps the ref while it is off; under b2c, while it is not found or a
       path is set, a text field for its path: empty with no example path until one is saved, then
@@ -235,9 +241,18 @@ Changing it needs the owner's yes.
       was checked on are kept (`checkedSandboxes`); a name taken there is replaced by a new one, and
       the old one queued for deletion on its record's sandbox (not deletable without an id),
       `nameOn()`; a deletion pass drops its lists when a change comes),
-      `code-version.ts` (`<prefix><slug>`, the prefix the settings' `codeVersionPrefix` of the
-      named workspace's project, read when a name is made, kept per workspace id; a project that
-      cannot be told names nothing, `settings_unavailable`), `uploader.ts` (reads
+      `code-version.ts` (the ticket the workspace's name holds, else the one its branch holds, as
+      Orca's workspace list gives it, with no prefix, when its project has ticket keys
+      (`ticketKeys`): a key in any letter case, one hyphen and up to `MAX_TICKET_DIGITS` digits,
+      neither part of a longer word or number (a letter or digit of any script on either side
+      breaks it), the first found, the key upper case (`ABC-1234`), found by cutting the text into
+      words with one fixed pattern and comparing each with the keys, `ticketOf`; else
+      `<prefix><slug>`, the prefix the settings' `codeVersionPrefix`; both of the named
+      workspace's project, read when a name is made, kept per workspace id, so neither a later
+      prefix nor later keys rename a workspace that has one; a name another workspace holds, or
+      one queued, gets `-2`, `-3`, …, compared in lower case as Salesforce compares names, so
+      `ABC-1234` and a listed `abc-1234` are one version; a project that cannot be told names
+      nothing, `settings_unavailable`), `uploader.ts` (reads
       `code watch --jsonl` lines), `status.ts` (the sandbox state from `sandbox list`, start and
       stop followed on it: each takes the configuration in force when it is asked, the folder
       whose `dw.json` is read and the id the list gives under it, and every call of its follow
@@ -1034,7 +1049,7 @@ control, ASCII boxes).
   to the commands, needs the owner's approval in Orca again; a phase that needs more stops.
 - **Captures:** `orca plugin shot . --scenario <name> --json` draws a scenario of
   `src/panel/checks.ts` (core's `found`, `configured`, `missing`, `invalidConfig`,
-  `settings`, `settingsSuffixes`, `b2cNotFound`, `b2cPathSaved` (an invented path, plainly a
+  `settings`, `settingsSuffixes`, `settingsTicketKeys`, `b2cNotFound`, `b2cPathSaved` (an invented path, plainly a
   fixture), `settingsNotKept`, `keptWorkspace`,
   `uploadingWorkspace`, the `selector…` ones and `workerTimeout`, plus each piece's, drawn over a ready setup, each on
   the view it names) with the worker on a stand-in host, without loading the plugin, into

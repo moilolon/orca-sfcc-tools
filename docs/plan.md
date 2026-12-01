@@ -311,9 +311,10 @@ More than one SFCC project at a time.
 
 **Contract.** `sandbox.status`, `sandbox.pick { workspaceId }`, `sandbox.release`,
 `sandbox.deploy`, `sandbox.reload`; event `sandbox.changed`. `core/workspaces.ts` exposes the
-uploading workspace and its code version to other pieces. Code version names are
-`<prefix><workspace slug>`, the prefix a setting; the name is stored per workspace so a rename
-does not orphan it.
+uploading workspace and its code version to other pieces. Code version names are the ticket the
+workspace's name, or else its branch, holds (`ABC-1234`, with no prefix) when its project has
+ticket keys, a setting, else `<prefix><workspace slug>`, the prefix a setting; the name is stored
+per workspace so a rename does not orphan it.
 
 **Accepted when.**
 - Unit tests cover the ownership state machine (none, deploying, watching, uploading, failed),

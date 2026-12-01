@@ -93,6 +93,7 @@ above.
 |---|---|---|
 | Key suffixes | `-dev`, `-stg`, `-prd` | Suffix of the keys of the development, staging and production instances in `dw.json` (folded away) |
 | Code version prefix | `ws-` | Put before the workspace name to make the code version it uploads to |
+| Ticket keys | none | Keys such as `ABC`: a workspace whose name, or else branch, holds a ticket of one (`ABC-1234`) uploads to a code version named after it, with no prefix |
 | Error reads | only when asked | How often the sandbox's log is read on its own: every 5, 15, 30 or 60 minutes |
 | Log files read | `error`, `customerror` | Which log files are read for errors: also `fatal`, `customfatal` and the named loggers' `custom-` |
 | Metadata git ref | on, `origin/data/metadata` | A git ref whose site archives and metadata the analysis reads when the checkout has none; the default is read only when it exists |
