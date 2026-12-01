@@ -1047,19 +1047,23 @@ control, ASCII boxes).
   the copies as one development plugin: load one copy at a time. Before loading another,
   `orca plugin dev unload <the other folder>`; `orca plugin list --json` shows which folder is
   loaded.
-- **Loading the plugin for a live check:** never from the repository's checkout. Orca watches
-  the whole development folder, `.claude/worktrees/` included, so a plugin loaded from the
-  checkout reloads, and its worker restarts (dropping a debugger session, cutting a log read
-  short and restarting `code watch`), every time an agent saves a file in any worktree. Load
-  it from a clean copy of the branch outside the repository instead:
+- **Where the plugin runs from.** Day to day, from the repository's checkout: Orca reloads it
+  on every file change, so the owner sees what the checkout has. Not while workers build a
+  phase (`docs/plan.md`): Orca watches the whole development folder, `.claude/worktrees/`
+  included, so a plugin loaded from the checkout reloads, and its worker restarts (dropping a
+  debugger session, cutting a log read short and restarting `code watch`), every time an agent
+  saves a file in any worktree, and several worktrees push the folder past the entries Orca
+  loads (`plugin_invalid`). For that time, and for a live check of a branch, it runs from a
+  clean copy outside the repository:
     1. `git archive <ref> | tar -x -C <dir>`, with `<dir>` a new, empty folder outside the
-       repository (no `.claude/`, no worktrees, no `.git`);
+       repository (no worktrees, no `.git`);
     2. `npm install` in `<dir>`;
-    3. `orca plugin dev unload` the copy loaded before, if any, then the owner loads `<dir>`
-       (`orca plugin dev load <dir>`). It is a folder Orca has not seen, so it needs the owner's
-       approval once; never pass `--approve`.
+    3. `orca plugin dev unload` the folder loaded before, then the owner loads `<dir>`
+       (`orca plugin dev load <dir>`). A folder Orca has not approved needs the owner's
+       approval; never pass `--approve`.
   For the next round, extract the new ref into the same `<dir>` (empty it first, keep
-  `node_modules` or run `npm install` again): Orca reloads it once.
+  `node_modules` or run `npm install` again): Orca reloads it once. When the work ends and its
+  worktrees are removed, unload the copy, delete it, and the owner loads the checkout again.
 - `orca plugin inspect .` is refused in a checkout whose worktrees push the folder over its
   size limit; run it on such a clean copy (`orca plugin inspect <dir> --json`).
 
