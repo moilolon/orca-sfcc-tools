@@ -9,7 +9,7 @@ import { translator } from '../core/i18n'
 import { PIECE_IDS, type Disposable, type PieceContext, type PieceId, type WorkerPiece } from '../core/piece'
 import { bridgedOrca } from '../core/bridge'
 import { createSandboxChoices } from '../core/sandbox-choice'
-import { createSettings, createSettingsScope, fromHome, SETTINGS_RETRY_MS, toHome } from '../core/settings'
+import { createSettings, createSettingsScope, fromHome, SETTINGS_RETRY_MAX_MS, SETTINGS_RETRY_MS, toHome } from '../core/settings'
 import { createStore } from '../core/store'
 import { createWorkspaces, isLocal } from '../core/workspaces'
 import type { CoreStatus } from '../protocol'
@@ -65,8 +65,9 @@ export function createActivate(overrides: WorkerOverrides = {}) {
       store: coreStore,
       scope: createSettingsScope({ locate: (target) => workspaces.locate(target), configFolder: (root) => b2c.configFolder(root), platform }),
       token: async (scope) => createHash('sha256').update(`${await choices.salt()}\nsettings\n${scope}`).digest('hex'),
-      // Started while Orca could not say which project is worked on: asked again until it can.
-      retry: { ms: SETTINGS_RETRY_MS, setTimer: (run, ms) => setTimeout(run, ms), clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>) }
+      // Started while Orca could not say which project is worked on: asked again until it can, 5 s
+      // after, then twice as long each time, up to every 5 minutes (a focus change asks at once).
+      retry: { ms: SETTINGS_RETRY_MS, maxMs: SETTINGS_RETRY_MAX_MS, setTimer: (run, ms) => setTimeout(run, ms), clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>) }
     })
     let locale = await coreStore.get<string>('locale', 'en')
     const log = (message: string) => orca.log(message)
