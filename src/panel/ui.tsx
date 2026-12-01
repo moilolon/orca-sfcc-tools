@@ -2,7 +2,7 @@
 // look like one panel. Each block is built only from Orca's own components and holds no text of
 // its own: the caller words everything in Orca's language. CLAUDE.md, "Panel look", says which
 // block goes where.
-import { Badge, Box, Button, Callout, Code, EmptyState, Link, Row, Spinner, Stack, Text, type IconName, type OrcaNode, type Tone } from 'orca'
+import { Badge, Box, Button, Callout, Code, EmptyState, Field, Input, Link, Row, Spinner, Stack, Text, type IconName, type OrcaNode, type Tone } from 'orca'
 
 /**
  * The plugin's tones, by what they mean rather than by colour: `ok` done or ready, `busy` working
@@ -154,6 +154,46 @@ export function NoticeLine({ tone, text, action }: { tone: StateTone; text: stri
         </Button>
       ) : null}
     </Row>
+  )
+}
+
+/**
+ * A value typed in a field and kept only when asked: on Enter, or with the small button beside it
+ * (enabled once what is typed differs from the value kept). Orca's field reports every key and has
+ * no blur, so nothing is kept while typing. `error` is said under the field, in the failed colour.
+ */
+export function TextField({
+  label,
+  value,
+  error,
+  maxLength,
+  disabled = false,
+  dirty,
+  saveLabel,
+  onChange,
+  onSave
+}: {
+  label: string
+  value: string
+  error?: string
+  maxLength?: number
+  disabled?: boolean
+  dirty: boolean
+  saveLabel: string
+  onChange: (value: string) => void
+  onSave: (value: string) => void
+}) {
+  return (
+    <Field label={label} error={error}>
+      <Row align="center" gap="xs">
+        <Box grow>
+          <Input label={label} labelHidden value={value} maxLength={maxLength} invalid={!!error} disabled={disabled} onChange={onChange} onSubmit={onSave} />
+        </Box>
+        <Button size="xs" variant="outline" disabled={disabled || !dirty} onPress={() => onSave(value)}>
+          {saveLabel}
+        </Button>
+      </Row>
+    </Field>
   )
 }
 

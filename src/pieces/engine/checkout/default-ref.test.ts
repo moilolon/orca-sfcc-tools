@@ -2,10 +2,11 @@
 // cannot resolve it nothing is read or said, each check is one `rev-parse`, and it is read once it
 // appears; a ref the person typed that does not exist keeps reporting `ref_not_found`.
 import { assert, test } from 'orca/testing'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { checkSetting, DEFAULT_SETTINGS, validRef } from '../../../core/settings'
 import { CheckoutIndex, DEFAULT_METADATA_REF, GitError, type CheckoutOptions } from './checkout'
 import type { CheckoutFiles } from './files'
+import { validRef as coreValidRef } from '../../../core/git-ref'
+import { validRef as gitValidRef } from './git'
 import { FakeRef, fixtureFiles } from './testing'
 
 async function built(files: CheckoutFiles, options: CheckoutOptions = {}): Promise<CheckoutIndex> {
@@ -61,10 +62,15 @@ test('a metadata ref the person typed that does not exist is reported as before'
   assert.equal(failing.status().gitError, 'git_failed')
 })
 
-test('the manifest’s default of metadataRef is the one the code falls back to', () => {
-  const manifest = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'manifest.json'), 'utf8')) as { contributes: { settings: { key: string; default?: unknown }[] } }
-  const setting = manifest.contributes.settings.find((entry) => entry.key === 'metadataRef')
-  assert.equal(setting?.default, DEFAULT_METADATA_REF)
+test('the default of metadataRef the setup view offers is the one the code falls back to', () => {
+  assert.equal(DEFAULT_SETTINGS.metadataRef, DEFAULT_METADATA_REF)
+})
+
+test('review fault 6: the setup view refuses a ref by git.ts’s own rule, not a copy of it', () => {
+  // One function, core's (src/core/git-ref.ts): git.ts and the settings take it as it is.
+  assert.equal(gitValidRef, coreValidRef)
+  assert.equal(validRef, coreValidRef)
+  for (const ref of ['origin/data/metadata', 'origin/main', '', '-x', 'a..b', 'a@{1}', 'a b', 'x'.repeat(201)]) assert.equal(checkSetting('metadataRef', ref).ok, gitValidRef(ref), ref)
 })
 
 test('review round 10: one failed check of the default ref keeps its last good paths and metadata, quietly, as a typed ref keeps its own', async () => {

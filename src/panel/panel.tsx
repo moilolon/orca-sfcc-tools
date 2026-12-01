@@ -1,9 +1,11 @@
 // The SFCC sidebar panel: a bar with one view per delivered piece that has something to show,
 // a compact line with the state of the four environments (and of b2c, only when it is missing),
-// the active view under it, and a setup view that says that state and how to fix it. While no
-// piece has a view, the setup view is the whole panel and there is no bar. Every text comes from
-// src/core/i18n.ts or the piece's own table, in Orca's language. It never shows a host, a path or
-// a credential; of dw.json, only the names of the sandboxes its `configs` lists, to choose one.
+// the active view under it, and a setup view that says that state and how to fix it, and holds the
+// plugin's own settings (src/core/settings.ts), kept per project by the worker. While no piece has
+// a view, the setup view is the whole panel and there is no bar. Every text comes from
+// src/core/i18n.ts or the piece's own table, in Orca's language. It never shows a host or a
+// credential, and no path but the b2c path the person typed (the home folder as `~`), in its own
+// field and with no example path; of dw.json, only the names of the sandboxes its `configs` lists.
 //
 // What the panel knows of a piece is its section (src/panel/sections.ts): the name, whether it is
 // delivered and has a view, what it listens to and what it draws. Nothing here names a piece.
@@ -11,18 +13,20 @@ import {
   atom,
   Box,
   Button,
+  Checkbox,
+  Collapsible,
   env,
+  Field,
   Heading,
   IconButton,
   read,
   Row,
   Select,
   set,
-  settings,
   Skeleton,
   Separator,
   Stack,
-  Text,
+  Switch,
   type IconName,
   type OrcaNode,
   type PanelContext
@@ -30,12 +34,13 @@ import {
 import { CORE_MESSAGES, t, wordError, type CoreMessageKey } from '../core/i18n'
 import { ROLES, type ConfigState, type Role, type RoleState } from '../core/instances'
 import type { PanelSection, PieceId } from '../core/piece'
+import { ERRORS_INTERVALS, LOG_FILES, MAX_B2C_PATH, MAX_PREFIX, MAX_REF, MAX_SUFFIX, type ProjectValues } from '../core/settings'
 import type { CoreStatus } from '../protocol'
 import { plugin } from './bridge'
 import { lastView } from './navigation'
 import { SECTIONS } from './sections'
-import { ErrorState, Group, LabelledRow, ListRow, Notice, NOTICE_MAX_CHARS, StateBadge, TONES, type StateTone } from './ui'
-import { BAR_KEY, FAILED_VIEW_KEY, SETUP_VIEW, viewBoxKey } from './views'
+import { ErrorState, Group, LabelledRow, ListRow, Notice, NoticeLine, NOTICE_MAX_CHARS, StateBadge, TextField, TONES, type StateTone } from './ui'
+import { BAR_KEY, FAILED_VIEW_KEY, SETUP_VIEW, SUFFIXES_OPEN_KEY, viewBoxKey } from './views'
 
 const status = atom<CoreStatus | null>(null)
 const loading = atom(false)
@@ -46,8 +51,14 @@ const problem = atom<string | null>(null)
  * section that did not start listens to nothing, so what it would draw is not to be trusted.
  */
 const broken = atom<readonly PieceId[]>([])
-/** Whether a setting names the configuration file; null when the setting could not be read. */
-const customFile = atom<boolean | null>(null)
+/** What is typed in a text field of the settings and not kept yet, by setting. */
+const drafts = atom<Readonly<Record<string, string>>>({})
+/** The code of the last refusal of each setting, by setting, until it is set again. */
+const settingErrors = atom<Readonly<Record<string, string>>>({})
+/** The setting on its way to the worker, if any. */
+const saving = atom<string | null>(null)
+/** Whether the key suffixes are unfolded; kept, so a scenario can open them. */
+const suffixesOpen = atom<boolean>(SUFFIXES_OPEN_KEY, false, { persist: 'plugin' })
 /**
  * The view whose `render` threw last, kept across runs: opening the panel on it again would only
  * show the same failure, so the next open goes to the setup view instead. A good render clears it.
@@ -97,27 +108,61 @@ function codeOf(error: unknown): string {
   return error && typeof error === 'object' && 'code' in error ? String((error as { code: unknown }).code) : 'action_failed'
 }
 
-/** Whether the person named another configuration file in Settings; only that, never the path. */
-async function readCustomFile(): Promise<boolean | null> {
-  try {
-    const value = await settings.get('configFile')
-    return typeof value === 'string' && value.trim() !== ''
-  } catch {
-    return null
+/** A record without one key. */
+function without(record: Readonly<Record<string, string>>, key: string): Readonly<Record<string, string>> {
+  if (!(key in record)) return record
+  const { [key]: _gone, ...rest } = record
+  return rest
+}
+
+/**
+ * Takes a new setup in: what was typed for another project's settings (another scope's token,
+ * whatever the workspace is called) is dropped with them.
+ */
+function adopt(next: CoreStatus): void {
+  if ((read(status)?.settings?.token ?? null) !== (next.settings?.token ?? null)) {
+    set(drafts, {})
+    set(settingErrors, {})
   }
+  set(status, next)
 }
 
 async function load(): Promise<void> {
   set(loading, true)
-  const file = readCustomFile()
   try {
-    set(status, await plugin.request('core.status', { locale: env.locale }, { timeoutMs: 60_000 }))
+    adopt(await plugin.request('core.status', { locale: env.locale }, { timeoutMs: 60_000 }))
     set(problem, null)
   } catch (error) {
     set(problem, codeOf(error))
   } finally {
-    set(customFile, await file)
     set(loading, false)
+  }
+}
+
+/**
+ * Sets one setting. Kept: the setup comes back with it. Refused: the control goes back to the value
+ * kept, and the refusal is said beside it until the setting is set again.
+ */
+async function setSetting(key: string, value: string | number | boolean | string[]): Promise<void> {
+  set(saving, key)
+  // The project whose values the view showed: the worker refuses the write for any other.
+  const token = read(status)?.settings?.token ?? ''
+  try {
+    adopt(await plugin.request('core.setSetting', key === 'b2cPath' ? { key, value } : { key, value, token }, { timeoutMs: 60_000 }))
+    set(settingErrors, without(read(settingErrors), key))
+  } catch (error) {
+    const code = codeOf(error)
+    if (code === 'settings_scope_changed') {
+      // Another project is worked on now: the view shows its own settings, and nothing was kept.
+      set(drafts, {})
+      set(settingErrors, {})
+      await load()
+    } else {
+      set(settingErrors, { ...read(settingErrors), [key]: code })
+    }
+  } finally {
+    set(drafts, without(read(drafts), key))
+    set(saving, null)
   }
 }
 
@@ -256,6 +301,129 @@ function Environments({ current, busy }: { current: CoreStatus; busy: boolean })
         const reason = state.reason && current.config === 'ok' ? text(missing ? 'sandboxNotFoundReason' : state.reason) : undefined
         return <ListRow key={role} tone={state.tone} title={text(ROLE_KEYS[role])} detail={reason} note={text(state.key)} noteTone={state.tone} />
       })}
+      <Suffixes current={current} busy={busy} />
+    </Group>
+  )
+}
+
+/** The settings typed in a text field. */
+type TextSettingKey = 'developmentSuffix' | 'stagingSuffix' | 'productionSuffix' | 'metadataRef' | 'codeVersionPrefix' | 'b2cPath'
+
+/**
+ * A setting typed in a field: what is typed is kept only on Enter or *Save*, never on each key; the
+ * value kept shows again once it is saved or refused, and a refusal is said under the field.
+ */
+function SettingText({ name, label, kept, maxLength, disabled }: { name: TextSettingKey; label: string; kept: string; maxLength: number; disabled: boolean }) {
+  const draft = read(drafts)[name]
+  const error = read(settingErrors)[name]
+  const save = (typed: string) => {
+    if (typed.trim() === kept) set(drafts, without(read(drafts), name))
+    else void setSetting(name, typed)
+  }
+  return (
+    <TextField
+      label={label}
+      value={draft ?? kept}
+      error={error ? wordError(env.locale, error) : undefined}
+      maxLength={maxLength}
+      disabled={disabled}
+      dirty={draft !== undefined && draft.trim() !== kept}
+      saveLabel={text('save')}
+      onChange={(typed) => set(drafts, { ...read(drafts), [name]: typed })}
+      onSave={save}
+    />
+  )
+}
+
+/** A refusal of a setting that is not typed (a switch, a choice), said under its control. */
+function SettingError({ name }: { name: string }) {
+  const error = read(settingErrors)[name]
+  return error ? <NoticeLine tone="failed" text={wordError(env.locale, error)} /> : null
+}
+
+/** Whether the settings of the project cannot be changed now: kept nowhere, or something on its way. */
+function settingsDisabled(current: CoreStatus, busy: boolean): boolean {
+  return busy || read(saving) !== null || !current.settings?.kept || current.settings.token === null
+}
+
+/** The suffix of each environment's keys of dw.json, folded away: rarely changed. */
+function Suffixes({ current, busy }: { current: CoreStatus; busy: boolean }) {
+  const own = current.settings
+  if (!own) return null
+  const disabled = settingsDisabled(current, busy)
+  const suffixes: [TextSettingKey & keyof ProjectValues, CoreMessageKey][] = [
+    ['developmentSuffix', 'roleDevelopment'],
+    ['stagingSuffix', 'roleStaging'],
+    ['productionSuffix', 'roleProduction']
+  ]
+  return (
+    <Collapsible title={text('suffixesTitle')} open={read(suffixesOpen)} onChange={(open) => set(suffixesOpen, open)}>
+      <Stack gap="xs">
+        {suffixes.map(([name, label]) => (
+          <SettingText key={name} name={name} label={text(label)} kept={String(own.values[name])} maxLength={MAX_SUFFIX} disabled={disabled} />
+        ))}
+      </Stack>
+    </Collapsible>
+  )
+}
+
+/** The prefix of the code version each workspace uploads to. */
+function CodeVersions({ current, busy }: { current: CoreStatus; busy: boolean }) {
+  const own = current.settings
+  if (!own) return null
+  return (
+    <Group title={text('codeVersionGroup')}>
+      <SettingText name="codeVersionPrefix" label={text('codeVersionPrefix')} kept={own.values.codeVersionPrefix} maxLength={MAX_PREFIX} disabled={settingsDisabled(current, busy)} />
+    </Group>
+  )
+}
+
+/** How often the sandbox's log is read on its own, and which of its files. */
+function ErrorReads({ current, busy }: { current: CoreStatus; busy: boolean }) {
+  const own = current.settings
+  if (!own) return null
+  const disabled = settingsDisabled(current, busy)
+  const files = own.values.errorsFilter
+  const filesError = read(settingErrors).errorsFilter
+  const options = ERRORS_INTERVALS.map((minutes) => ({ value: String(minutes), label: minutes === 0 ? text('errorsIntervalOff') : text('errorsIntervalEvery', { minutes }) }))
+  return (
+    <Group title={text('errorsGroup')}>
+      <Select
+        label={text('errorsInterval')}
+        value={String(own.values.errorsInterval)}
+        options={options}
+        disabled={disabled}
+        onChange={(value) => {
+          if (Number(value) !== own.values.errorsInterval) void setSetting('errorsInterval', Number(value))
+        }}
+      />
+      <SettingError name="errorsInterval" />
+      <Field label={text('errorsFiles')} error={filesError ? wordError(env.locale, filesError) : undefined}>
+        {LOG_FILES.map((file) => (
+          <Checkbox
+            key={file}
+            label={text(`logFile.${file}` as CoreMessageKey)}
+            description={file}
+            checked={files.includes(file)}
+            disabled={disabled}
+            onChange={(checked) => void setSetting('errorsFilter', checked ? [...files, file] : files.filter((other) => other !== file))}
+          />
+        ))}
+      </Field>
+    </Group>
+  )
+}
+
+/** Whether the engine reads the metadata ref, and which ref: the field keeps it while it is off. */
+function Metadata({ current, busy }: { current: CoreStatus; busy: boolean }) {
+  const own = current.settings
+  if (!own) return null
+  const disabled = settingsDisabled(current, busy)
+  return (
+    <Group title={text('metadataGroup')}>
+      <Switch label={text('readMetadataRef')} checked={own.values.readMetadataRef} disabled={disabled} onChange={(checked) => void setSetting('readMetadataRef', checked)} />
+      <SettingError name="readMetadataRef" />
+      <SettingText name="metadataRef" label={text('metadataRef')} kept={own.values.metadataRef} maxLength={MAX_REF} disabled={disabled} />
     </Group>
   )
 }
@@ -354,24 +522,32 @@ const ACTIVE_REASONS = { uploading: 'activeUploading', focused: 'activeFocused',
  * that does not say leaves both out), and the source, in a word; its state; when it cannot be
  * used, how to fix it.
  */
-function ConfigFile({ config, custom, busy, workspace }: { config: ConfigState; custom: boolean | null; busy: boolean; workspace: CoreStatus['workspace'] }) {
+function ConfigFile({ config, busy, workspace, kept, unknown, stale }: { config: ConfigState; busy: boolean; workspace: CoreStatus['workspace']; kept: boolean; unknown: boolean; stale: boolean }) {
   const recheck = { label: text('recheck'), icon: 'refresh' as const, disabled: busy, onPress: () => void load() }
   return (
-    <Group title={text('configFile')}>
+    <Group title={text('configGroup')}>
       {workspace === undefined ? null : <LabelledRow label={text('activeWorkspace')}>{workspace ? workspace.name : text('activeNone')}</LabelledRow>}
       {workspace ? <LabelledRow label={text('activeReason')}>{text(ACTIVE_REASONS[workspace.reason])}</LabelledRow> : null}
-      {custom === null ? null : <LabelledRow label={text('configReadFrom')}>{text(custom ? 'configFromSetting' : 'configFromWorkspace')}</LabelledRow>}
       <LabelledRow label={text('configState')}>
         <StateBadge tone={CONFIG_STATES[config].tone}>{text(CONFIG_STATES[config].key)}</StateBadge>
       </LabelledRow>
       {config === 'invalid' ? <Notice tone="failed" title={text('configInvalidTitle')} detail={text('configInvalidFix')} action={recheck} /> : null}
       {config === 'missing' ? <Notice tone="attention" title={text('configMissingTitle')} detail={text('configMissingFix')} action={recheck} /> : null}
+      {unknown || stale ? (
+        // Why the settings cannot be changed now, and a way to ask Orca again.
+        <NoticeLine tone="attention" text={text(unknown ? 'settingsUnknown' : 'settingsStale')} action={{ label: text('recheck'), icon: 'refresh', disabled: busy, onPress: () => void load() }} />
+      ) : kept ? null : (
+        <NoticeLine tone="off" text={text('settingsNotKept')} />
+      )}
     </Group>
   )
 }
 
-/** b2c found, with its version; or not found, why, and how to fix it. */
-function B2cState({ value, busy }: { value: CoreStatus['b2c']; busy: boolean }) {
+/**
+ * b2c found, with its version; or not found, why, and how to fix it: a field for its path, kept for
+ * this machine. The field shows while b2c is not found, or while a path is set, so it can be cleared.
+ */
+function B2cState({ value, busy, path }: { value: CoreStatus['b2c']; busy: boolean; path: string | null }) {
   const state = value.found ? (value.version ? text('b2cFound', { version: value.version }) : text('b2cFoundNoVersion')) : text('b2cMissing')
   return (
     <Group title={text('b2c')}>
@@ -386,6 +562,7 @@ function B2cState({ value, busy }: { value: CoreStatus['b2c']; busy: boolean }) 
           action={{ label: text('recheck'), icon: 'refresh', disabled: busy, onPress: () => void load() }}
         />
       )}
+      {path !== null && (!value.found || path !== '') ? <SettingText name="b2cPath" label={text('b2cPath')} kept={path} maxLength={MAX_B2C_PATH} disabled={busy || read(saving) !== null} /> : null}
     </Group>
   )
 }
@@ -410,7 +587,6 @@ function Pieces({ sections, failed, locale }: { sections: readonly PanelSection[
 function SetupView({ sections, failed, locale, busy }: { sections: readonly PanelSection[]; failed: readonly PieceId[]; locale: string; busy: boolean }) {
   const current = read(status)
   const failure = read(problem)
-  const custom = read(customFile)
   return (
     <Stack gap="md">
       {failure ? <ErrorState title={text('errorTitle')} message={wordError(locale, failure)} retryLabel={text('tryAgain')} busy={busy} onRetry={() => void load()} /> : null}
@@ -423,12 +599,12 @@ function SetupView({ sections, failed, locale, busy }: { sections: readonly Pane
         <Stack gap="md">
           <Environments current={current} busy={busy} />
           <SandboxChoice current={current} busy={busy} />
-          <ConfigFile config={current.config} custom={custom} busy={busy} workspace={current.workspace} />
-          <B2cState value={current.b2c} busy={busy} />
+          <ConfigFile config={current.config} busy={busy} workspace={current.workspace} kept={current.settings?.kept ?? true} unknown={current.settings?.unknown === true} stale={current.settings?.stale === true} />
+          <B2cState value={current.b2c} busy={busy} path={current.settings?.b2cPath ?? null} />
+          <CodeVersions current={current} busy={busy} />
+          <ErrorReads current={current} busy={busy} />
+          <Metadata current={current} busy={busy} />
           <Pieces sections={sections} failed={failed} locale={locale} />
-          <Text size="sm" muted>
-            {text('settingsHint')}
-          </Text>
         </Stack>
       ) : failure ? null : (
         <Skeleton lines={4} label={text('loading')} />

@@ -8,6 +8,9 @@ export const SETUP_VIEW = 'setup'
 /** The persisted atom (`persist: 'plugin'`) holding the view last picked in the bar. */
 export const VIEW_KEY = 'view'
 
+/** The persisted atom holding whether the setup view's key suffixes are unfolded. */
+export const SUFFIXES_OPEN_KEY = 'setupSuffixesOpen'
+
 /** The persisted atom holding the view whose `render` threw last, so the next open avoids it. */
 export const FAILED_VIEW_KEY = 'viewFailed'
 

@@ -72,7 +72,7 @@ export const MIGRATED_KEY = 'seenMoved'
 /** The status bar item, declared in this piece's manifest. */
 export const STATUS_ITEM = 'errors-new'
 
-/** The piece's settings, declared in its manifest. */
+/** The piece's settings (src/core/settings.ts). */
 export const SETTING_INTERVAL = 'errorsInterval'
 export const SETTING_FILTER = 'errorsFilter'
 
@@ -245,12 +245,19 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
   const versions = new Map<Role, number>()
   const bump = (role: Role) => void versions.set(role, (versions.get(role) ?? 0) + 1)
 
-  async function rawSettings(): Promise<Record<string, unknown>> {
+  /** The interval last read for the sandbox's timer: kept while the project cannot be told. */
+  let lastInterval = 0
+  /**
+   * The interval of the project the plugin works on (the sandbox's timer and the view), the one
+   * read last while its project cannot be told.
+   */
+  async function readInterval(): Promise<number> {
     try {
-      return await ctx.orca.settings.get()
+      lastInterval = intervalOf((await ctx.settings.read()).errorsInterval)
     } catch {
-      return {}
+      // A list that failed or was cut short tells nothing: the timer goes on as it was.
     }
+    return lastInterval
   }
 
   /**
@@ -357,12 +364,18 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
       ctx.log(`the ${role} read was dropped: another sandbox was chosen`)
       return
     }
+    // The log files of the project whose folder this read names, never of the one worked on now:
+    // the whole read reads one project's files. A project that cannot be told reads nothing.
+    let filters: string[]
+    try {
+      filters = filtersOf((await ctx.settings.read({ configRoot })).errorsFilter)
+    } catch {
+      return refused(target, 'settings_unavailable')
+    }
     // Kept until the read ends: a worker restarted meanwhile runs it again.
     await ctx.store.set(askedKey(list), askedAt ?? now())
-    const settings = await rawSettings()
     const cursor = cursorOf(await ctx.store.get<SeenJson>(cursorKey(list), null))
     const since = cursor?.at != null ? cursor.at - OVERLAP_MS : now() - FIRST_READ_MS
-    const filters = filtersOf(settings[SETTING_FILTER])
     // The files' sizes first: growth during the read then counts at the next one, never lost.
     let sizes: Map<string, { size: number; modified: number | null }> | null = null
     try {
@@ -465,7 +478,7 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
     // last read, and nothing older than its version.
     const reading = reads.has(shown)
     const version = { worker, seq: versions.get(role) ?? 0 }
-    const [rows, status, settings] = await Promise.all([seen.list(shown), readStatus(shown), rawSettings()])
+    const [rows, status, settings] = await Promise.all([seen.list(shown), readStatus(shown), readInterval()])
     const out: ErrorRow[] = []
     for (const row of rows) {
       const rowFrames = await Promise.all(
@@ -496,7 +509,7 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
       lastRead: status.lastRead,
       error: status.error,
       missedSince: status.missedSince,
-      intervalMinutes: role === 'sandbox' ? intervalOf(settings[SETTING_INTERVAL]) : 0,
+      intervalMinutes: role === 'sandbox' ? settings : 0,
       rows: out,
       version
     }
@@ -527,7 +540,7 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
       clearTimer(timer)
       timer = null
     }
-    const minutes = intervalOf((await rawSettings())[SETTING_INTERVAL])
+    const minutes = await readInterval()
     if (stopped || mine !== generation || minutes === 0) return
     timer = setTimer(() => void tick(mine), delayMs ?? minutes * 60_000)
   }

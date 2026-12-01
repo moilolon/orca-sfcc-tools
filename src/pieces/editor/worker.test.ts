@@ -10,14 +10,13 @@ import type { B2c } from '../../core/b2c'
 import { translator } from '../../core/i18n'
 import { EditorOpens, type OpenFileRequest } from '../../core/open-file'
 import type { PieceContext } from '../../core/piece'
-import { createSettings } from '../../core/settings'
 import { createStore } from '../../core/store'
 import { createWorkspaces } from '../../core/workspaces'
 import { hashText, Locator, MAX_CANDIDATES, OPEN_WINDOW_MS } from './locate'
 import type { EditorLocated } from './protocol'
 import { createEditorPiece, hashOf, OPEN_COMMAND, workspaceOfSave } from './worker'
 import { bridgedOrca } from '../../core/bridge'
-import { throughOrca } from '../../core/test-support'
+import { storedSettings, throughOrca } from '../../core/test-support'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 const TILE = '<isinclude template="product/components/price"/>\n<div class="tile">${product.name}</div>\n'
@@ -73,7 +72,7 @@ async function mount(root: string, extra: { opens?: EditorOpens; opened?: OpenFi
         const ctx: PieceContext = {
           orca: bridgedOrca(orca),
           b2c: {} as B2c,
-          settings: createSettings(orca.settings),
+          settings: storedSettings(orca.storage),
           store,
           workspaces: createWorkspaces(orca.host, createStore(orca.storage, 'core')),
           t: translator(() => 'en'),

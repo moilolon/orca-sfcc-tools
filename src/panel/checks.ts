@@ -9,17 +9,20 @@ import { scenarios as engine } from '../pieces/engine/scenarios'
 import { scenarios as errors } from '../pieces/errors/scenarios'
 import { scenarios as isml } from '../pieces/isml/scenarios'
 import { scenarios as sandbox } from '../pieces/sandbox/scenarios'
+import { DEFAULT_SETTINGS } from '../core/settings'
 import type { CoreStatus } from '../protocol'
 import { mergeScenarios, opensOwnView, READY_STATUS, type PieceScenarios } from './scenarios'
 import { SECTIONS } from './sections'
+import { SUFFIXES_OPEN_KEY } from './views'
 
 const NO_INSTANCES: CoreStatus['instances'] = { sandbox: 'absent', development: 'absent', staging: 'absent', production: 'absent' }
+const { b2cPath: _machine, ...DEFAULT_VALUES } = DEFAULT_SETTINGS
+/** The settings as the worker gives them for a project with nothing kept. */
+const DEFAULT_SETTINGS_STATUS: NonNullable<CoreStatus['settings']> = { values: DEFAULT_VALUES, kept: true, token: 'scenario-token', b2cPath: '' }
 
 const CORE_SCENARIOS: PieceScenarios = {
   /** The real worker running the b2c installed on this machine. */
   found: {},
-  /** The real worker with a b2c path that does not exist. */
-  wrongPath: { settings: { b2cPath: 'C:\\does-not-exist\\b2c.cmd' } },
   /** A stubbed answer: b2c found; two environments ready, one incomplete, one absent. */
   configured: {
     requests: {
@@ -39,10 +42,41 @@ const CORE_SCENARIOS: PieceScenarios = {
   invalidConfig: {
     requests: { 'core.status': (): CoreStatus => ({ ...READY_STATUS, config: 'invalid', instances: NO_INSTANCES }) }
   },
-  /** A stubbed answer, everything ready, with the configuration file named in Settings. */
-  customConfigFile: {
-    settings: { configFile: 'config/other-dw.json' },
-    requests: { 'core.status': (): CoreStatus => READY_STATUS }
+  /** A stubbed answer, everything ready: the settings as they come, the key suffixes folded away. */
+  settings: {
+    requests: { 'core.status': (): CoreStatus => ({ ...READY_STATUS, settings: DEFAULT_SETTINGS_STATUS }) }
+  },
+  /** A stubbed answer: settings changed from their defaults, and the key suffixes unfolded. */
+  settingsSuffixes: {
+    persisted: { plugin: { [SUFFIXES_OPEN_KEY]: true } },
+    requests: {
+      'core.status': (): CoreStatus => ({
+        ...READY_STATUS,
+        settings: {
+          ...DEFAULT_SETTINGS_STATUS,
+          values: { ...DEFAULT_SETTINGS_STATUS.values, developmentSuffix: '.dev', errorsInterval: 15, errorsFilter: ['error', 'customerror', 'custom-'], codeVersionPrefix: 'dev_' }
+        }
+      })
+    }
+  },
+  /**
+   * A stubbed answer: b2c is not on PATH and no path is set, so the setup view offers its field,
+   * empty, as a person who set nothing sees it.
+   */
+  b2cNotFound: {
+    requests: {
+      'core.status': (): CoreStatus => ({ ...READY_STATUS, b2c: { found: false, version: null, reason: 'b2c_not_found' }, settings: DEFAULT_SETTINGS_STATUS })
+    }
+  },
+  /** A stubbed answer: b2c found through a path the person saved, an invented one, shown in its field. */
+  b2cPathSaved: {
+    requests: { 'core.status': (): CoreStatus => ({ ...READY_STATUS, settings: { ...DEFAULT_SETTINGS_STATUS, b2cPath: '~/invented-fixture/b2c' } }) }
+  },
+  /** A stubbed answer: the workspace worked on has neither a project nor a dw.json: nothing is kept. */
+  settingsNotKept: {
+    requests: {
+      'core.status': (): CoreStatus => ({ ...READY_STATUS, config: 'missing', instances: NO_INSTANCES, settings: { ...DEFAULT_SETTINGS_STATUS, kept: false } })
+    }
   },
   /**
    * A stubbed answer: the focus is on a workspace with no dw.json, so the plugin stays on the last

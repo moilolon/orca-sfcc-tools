@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "sfcc-tools",
   "name": "SFCC Tools",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "description": "Salesforce Commerce Cloud work in Orca: ISML, cartridge upload, sandbox status and the new errors of its log, over the official b2c CLI.",
   "repository": "https://github.com/moilolon/orca-sfcc-tools",
@@ -36,79 +36,6 @@
         "icon": "cloud",
         "entry": "src/panel/panel.tsx",
         "ui": "components"
-      }
-    ],
-    "settings": [
-      {
-        "key": "b2cPath",
-        "title": "b2c path",
-        "description": "The b2c CLI to run: a name found on PATH, or the full path to it.",
-        "type": "string",
-        "default": "b2c",
-        "placeholder": "b2c"
-      },
-      {
-        "key": "configFile",
-        "title": "Configuration file",
-        "description": "A dw.json to read instead of the workspace's own. Empty: dw.json at the root of the workspace, or of the project's main checkout when a worktree has none. A relative path starts at the workspace.",
-        "type": "string",
-        "default": "",
-        "placeholder": "dw.json"
-      },
-      {
-        "key": "developmentSuffix",
-        "title": "Development key suffix",
-        "description": "Appended to each key of dw.json (hostname, client-id, ...) to find the development instance.",
-        "type": "string",
-        "default": "-dev"
-      },
-      {
-        "key": "stagingSuffix",
-        "title": "Staging key suffix",
-        "description": "Appended to each key of dw.json (hostname, client-id, ...) to find the staging instance.",
-        "type": "string",
-        "default": "-stg"
-      },
-      {
-        "key": "productionSuffix",
-        "title": "Production key suffix",
-        "description": "Appended to each key of dw.json (hostname, client-id, ...) to find the production instance.",
-        "type": "string",
-        "default": "-prd"
-      },
-      {
-        "key": "metadataRef",
-        "title": "Analysis: metadata git ref",
-        "description": "A git ref (a branch or tag) whose site archives and metadata the analysis reads, without checking it out, when the checkout has none. Default: origin/data/metadata, read only when it exists; nothing is said while it does not.",
-        "type": "string",
-        "default": "origin/data/metadata",
-        "placeholder": "origin/data/metadata"
-      },
-      {
-        "key": "errorsInterval",
-        "title": "Errors: read interval",
-        "description": "Minutes between reads of the sandbox's log for new errors. 0 turns the timer off; the other environments are read only when asked.",
-        "type": "number",
-        "default": 0,
-        "minimum": 0,
-        "maximum": 1440
-      },
-      {
-        "key": "errorsFilter",
-        "title": "Errors: log files",
-        "description": "The log file prefixes read for errors, separated by commas.",
-        "type": "string",
-        "default": "error,customerror",
-        "placeholder": "error,customerror"
-      },
-      {
-        "key": "codeVersionPrefix",
-        "title": "Code version prefix",
-        "description": "Put before the workspace name to make the code version each workspace uploads to (ws-checkout-fix). Letters, digits, - and _; empty means ws-. A workspace keeps the name it got first, and a new name never takes a version already on the sandbox.",
-        "type": "string",
-        "default": "ws-",
-        "maxLength": 16,
-        "placeholder": "ws-"
       }
     ],
     "commands": [

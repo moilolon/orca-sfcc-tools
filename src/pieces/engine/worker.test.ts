@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { translator } from '../../core/i18n'
 import type { PieceContext } from '../../core/piece'
-import { createSettings } from '../../core/settings'
+import type { CoreSettings, ProjectValues, ScopeTarget } from '../../core/settings'
 import { createStore } from '../../core/store'
 import { createWorkspaces } from '../../core/workspaces'
 import type { B2c } from '../../core/b2c'
@@ -23,18 +23,19 @@ import { MAX_COMPLETION_ITEMS } from './query/complete'
 import { committedDw } from './query/testing'
 import { createEnginePiece, DEBOUNCE_MS, DESCRIBE_WAIT_MS, FOLDER_RETRIES, FOLDER_RETRY_MS, loadDw, MAX_WAIT_MS, REF_CHECK_MS, settingsOf, START_DELAY_MS, type EngineDeps } from './worker'
 import { bridgedOrca } from '../../core/bridge'
-import { throughOrca } from '../../core/test-support'
+import { seededSettings, storedSettings, throughOrca } from '../../core/test-support'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 const SHOP = { id: 'w-shop', kind: 'worktree', name: 'Shop', path: 'C:/work/shop', branch: 'main', hostId: 'local' }
 const FIX = { id: 'w-fix', kind: 'worktree', name: 'Fix', path: 'C:/work/fix', branch: 'fix', hostId: 'local' }
 const REMOTE = { id: 'w-remote', kind: 'folder', name: 'Remote', path: '/srv/shop', branch: null, hostId: 'ssh:build-01' }
 
-function hostFor(focused: string | null, settings: Record<string, string> = {}, storage: Record<string, string> = {}) {
+/** `values`: the settings of the project worked on; `orcaSettings`: what Orca's own settings hold, never read. */
+function hostFor(focused: string | null, values: Partial<ProjectValues> = {}, storage: Record<string, string> = {}, orcaSettings: Record<string, string> = {}) {
   return mockHost({
     capabilities: CAPABILITIES,
-    settings,
-    storage,
+    settings: orcaSettings,
+    storage: { ...seededSettings(values), ...storage },
     results: {
       'workspace.list': { workspaces: [SHOP, FIX, REMOTE], truncated: false },
       'workspace.readContext': focused ? { workspaceId: focused, branch: 'main', displayName: focused, terminals: [] } : null
@@ -48,7 +49,8 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 30; i++) await new Promise((resolve) => setImmediate(resolve))
 }
 
-async function mount(host: MockHost, roots: Record<string, CheckoutFiles>, extra: Partial<EngineDeps> = {}) {
+/** `scope`: where each target's settings are kept (a project switch); by default, all in the test's project. */
+async function mount(host: MockHost, roots: Record<string, CheckoutFiles>, extra: Partial<EngineDeps> = {}, scope?: (target: ScopeTarget) => string | null | undefined) {
   const timers: Timer[] = []
   const watched: { root: string; onChange: (path: string) => void; onError: () => void; disposed: boolean }[] = []
   const piece = createEnginePiece({
@@ -70,12 +72,14 @@ async function mount(host: MockHost, roots: Record<string, CheckoutFiles>, extra
     ...extra
   })
   let api: OrcaWorkerApi | null = null
+  let settingsOf: CoreSettings | null = null
   let disposable: { dispose(): void | Promise<void> } | void = undefined
   const worker = throughOrca(await mountWorker(
     {
       default: async (orca: OrcaWorkerApi) => {
         api = orca
-        const settings = createSettings(orca.settings)
+        const settings = scope ? storedSettings(orca.storage, scope) : storedSettings(orca.storage)
+        settingsOf = settings
         const workspaces = createWorkspaces(orca.host, createStore(orca.storage, 'core'))
         const ctx: PieceContext = { orca: bridgedOrca(orca), b2c: { mask: async (text: string) => text } as unknown as B2c, settings, store: createStore(orca.storage, 'engine'), workspaces, t: translator(() => 'en'), log: (message) => orca.log(message) }
         disposable = await piece.activate(ctx)
@@ -100,7 +104,7 @@ async function mount(host: MockHost, roots: Record<string, CheckoutFiles>, extra
       timer.run()
     }
   }
-  return { worker, status, ready, watched, timers, fire, orca: () => api as unknown as OrcaWorkerApi, dispose: () => disposable?.dispose() }
+  return { worker, status, ready, watched, timers, fire, orca: () => api as unknown as OrcaWorkerApi, settings: () => settingsOf as CoreSettings, dispose: () => disposable?.dispose() }
 }
 
 test('engine.index.status answers at once while the first build runs, then with the index of the focused workspace', async () => {
@@ -179,15 +183,17 @@ test('a changed file reported by the watcher is taken in after the debounce; a r
   assert.equal((await ready()).state, 'ready')
 })
 
-test('a cartridgePath value stored by an earlier version is never read: the site archives give the paths, and changing it rebuilds nothing', async () => {
+test('Orca’s own settings are never read: a value an earlier version stored there changes nothing, and changing it rebuilds nothing', async () => {
   // A rebuild of the paths asks git about the ref: no call to it means no rebuild.
   const ref = new FakeRef({}, {})
-  const { ready, orca } = await mount(hostFor('w-shop', { cartridgePath: 'app_garden_core:app_garden_base' }), { 'C:/work/shop': fixtureFiles() }, { git: () => ref })
+  const stored = { cartridgePath: 'app_garden_core:app_garden_base', metadataRef: 'origin/stale' }
+  const { ready, orca } = await mount(hostFor('w-shop', {}, {}, stored), { 'C:/work/shop': fixtureFiles() }, { git: () => ref })
   const first = await ready()
   assert.equal(first.index?.pathSource, 'site-archive')
   assert.deepEqual(first.index?.storefronts.map((s) => s.id), ['GardenOutlet', 'GardenShop'])
   const before = ref.calls.length
   await orca().settings.set('cartridgePath', 'app_garden_outlet')
+  await orca().settings.set('metadataRef', 'origin/other')
   await settle()
   const answer = await ready()
   assert.deepEqual(ref.calls.slice(before), [], 'nothing was rebuilt')
@@ -304,7 +310,7 @@ test('while the folder is gone, git is never asked about the ref; a setting chan
       [other]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_core:app_garden_base</custom-cartridges></site>' }
     }
   )
-  const { ready, status, watched, fire, orca, dispose } = await mount(hostFor('w-shop', { metadataRef: 'origin/main' }), { 'C:/work/shop': files }, { git: () => ref, exists: async () => there })
+  const { ready, status, watched, fire, settings, dispose } = await mount(hostFor('w-shop', { metadataRef: 'origin/main' }), { 'C:/work/shop': files }, { git: () => ref, exists: async () => there })
   assert.equal((await ready()).index?.pathSource, 'git-ref')
   there = false
   watched[0].onError()
@@ -312,7 +318,7 @@ test('while the folder is gone, git is never asked about the ref; a setting chan
   assert.equal((await status()).error, 'folder_missing')
   const before = ref.calls.length
   fire(REF_CHECK_MS)
-  await orca().settings.set('metadataRef', 'origin/other')
+  await settings().set('metadataRef', 'origin/other')
   await settle()
   assert.deepEqual(ref.calls.slice(before), [], 'neither the ref timer nor the setting asked git')
   assert.equal((await status()).error, 'folder_missing')
@@ -658,12 +664,112 @@ test('on the real disk: a folder removed and made again at once, before the watc
   }
 })
 
-test('metadataRef: the default when the setting is absent or not a string; a value set wins, the empty one included', () => {
-  assert.equal(settingsOf({}).metadataRef, 'origin/data/metadata', 'absent: the default')
-  assert.equal(settingsOf({ metadataRef: null }).metadataRef, 'origin/data/metadata', 'not a string: the default')
-  assert.equal(settingsOf({ metadataRef: 7 }).metadataRef, 'origin/data/metadata')
-  assert.equal(settingsOf({ metadataRef: 'origin/main' }).metadataRef, 'origin/main', 'a value set wins')
-  assert.equal(settingsOf({ metadataRef: '' }).metadataRef, '', 'the empty one turns it off')
-  // A cartridgePath stored by an earlier version is not taken.
-  assert.deepEqual(settingsOf({ cartridgePath: 'app_a:app_b' }), { metadataRef: 'origin/data/metadata' })
+test('metadataRef: the ref set while it is read, none while the switch is off', () => {
+  assert.equal(settingsOf({ readMetadataRef: true, metadataRef: 'origin/data/metadata' }).metadataRef, 'origin/data/metadata', 'the default')
+  assert.equal(settingsOf({ readMetadataRef: true, metadataRef: 'origin/main' }).metadataRef, 'origin/main', 'a value set wins')
+  assert.equal(settingsOf({ readMetadataRef: false, metadataRef: 'origin/main' }).metadataRef, '', 'off: none, the ref kept for when it is on again')
+})
+
+test('the metadata ref switched off empties the storefronts the ref gave; on again, they come back', async () => {
+  const files = fixtureFiles()
+  files.delete('sites')
+  const commit = 'c'.repeat(40)
+  const ref = new FakeRef(
+    { 'origin/data/metadata': commit },
+    { [commit]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_base</custom-cartridges></site>' } }
+  )
+  const { ready, settings, dispose } = await mount(hostFor('w-shop'), { 'C:/work/shop': files }, { git: () => ref })
+  assert.deepEqual((await ready()).index?.storefronts.map((s) => s.id), ['Shop'])
+  await settings().set('readMetadataRef', false)
+  await settle()
+  const off = await ready()
+  assert.deepEqual([off.index?.pathSource, off.index?.storefronts.length], ['none', 0])
+  await settings().set('readMetadataRef', true)
+  await settle()
+  assert.deepEqual((await ready()).index?.storefronts.map((s) => s.id), ['Shop'])
+  await dispose()
+})
+
+test('review fault 4: moving to a project with another ref leaves the outgoing index as it is; each index keeps its own project’s ref', async () => {
+  const commit = 'a'.repeat(40)
+  const other = 'b'.repeat(40)
+  const ref = new FakeRef(
+    { 'origin/main': commit, 'origin/other': other },
+    {
+      [commit]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_base</custom-cartridges></site>' },
+      [other]: { 'sites/x/sites/Fix/site.xml': '<site site-id="Fix"><custom-cartridges>app_garden_core:app_garden_base</custom-cartridges></site>' }
+    }
+  )
+  const shopFiles = fixtureFiles()
+  shopFiles.delete('sites')
+  const fixFiles = fixtureFiles()
+  fixFiles.delete('sites')
+  // The shop's project reads `origin/main`, the fix's `origin/other`.
+  const projectOf: Record<string, string> = { 'w-shop': 'project:shop', 'w-fix': 'project:fix' }
+  let worked = 'w-shop'
+  const scope = (target: ScopeTarget) => projectOf[target.workspaceId ?? worked] ?? null
+  const host = hostFor('w-shop', {}, { 'core.settings': { 'project:shop': { metadataRef: 'origin/main' }, 'project:fix': { metadataRef: 'origin/other' } } as never })
+  const { ready, settings, dispose } = await mount(host, { 'C:/work/shop': shopFiles, 'C:/work/fix': fixFiles }, { git: () => ref }, scope)
+  assert.deepEqual((await ready()).index?.storefronts.map((s) => s.id), ['Shop'])
+  await settings().refresh()
+  // The plugin moves to the fix's project: its values are told before the engine changes its target.
+  const before = ref.calls.length
+  worked = 'w-fix'
+  host.respond('workspace.readContext', { workspaceId: 'w-fix', branch: 'fix', displayName: 'w-fix', terminals: [] })
+  await settings().refresh()
+  await settle()
+  assert.deepEqual(ref.calls.slice(before), [], 'the outgoing index was not built again with the fix’s ref')
+  const fix = await ready()
+  assert.deepEqual([fix.workspaceId, fix.index?.storefronts.map((s) => s.id)], ['w-fix', ['Fix']], 'the fix’s index, with its own ref')
+  // Back to the shop: its kept index, with its own ref, configured with nothing new.
+  worked = 'w-shop'
+  host.respond('workspace.readContext', { workspaceId: 'w-shop', branch: 'main', displayName: 'w-shop', terminals: [] })
+  await settings().refresh()
+  const back = await ready()
+  assert.deepEqual([back.workspaceId, back.index?.storefronts.map((s) => s.id)], ['w-shop', ['Shop']])
+  assert.ok(!ref.calls.slice(before).some((call) => call.includes('origin/other') && call.startsWith('commit') && ref.calls.indexOf(call) < before), 'nothing of the fix’s ref asked for the shop')
+  await dispose()
+})
+
+test('a project switch: the engine reads the ref of the project it indexes, switched off in one and on in the other', async () => {
+  const commit = 'a'.repeat(40)
+  const ref = new FakeRef({ 'origin/data/metadata': commit }, { [commit]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_base</custom-cartridges></site>' } })
+  const files = () => {
+    const checkout = fixtureFiles()
+    checkout.delete('sites')
+    return checkout
+  }
+  const projectOf: Record<string, string> = { 'w-shop': 'project:shop', 'w-fix': 'project:fix' }
+  let worked = 'w-shop'
+  const host = hostFor('w-shop', {}, { 'core.settings': { 'project:fix': { readMetadataRef: false } } as never })
+  const { ready, settings, dispose } = await mount(host, { 'C:/work/shop': files(), 'C:/work/fix': files() }, { git: () => ref }, (target) => projectOf[target.workspaceId ?? worked] ?? null)
+  assert.deepEqual((await ready()).index?.storefronts.map((s) => s.id), ['Shop'], 'the shop reads the ref')
+  worked = 'w-fix'
+  host.respond('workspace.readContext', { workspaceId: 'w-fix', branch: 'fix', displayName: 'w-fix', terminals: [] })
+  await settings().refresh()
+  const fix = await ready()
+  assert.deepEqual([fix.workspaceId, fix.index?.pathSource, fix.index?.storefronts.length], ['w-fix', 'none', 0], 'the fix has it switched off')
+  // The fix switches it on: only the fix's index is configured again.
+  await settings().set('readMetadataRef', true)
+  await settle()
+  assert.deepEqual((await ready()).index?.storefronts.map((s) => s.id), ['Shop'])
+  await dispose()
+})
+
+test('review round 2: an index built while the project could not be told takes its project’s ref once it is told', async () => {
+  const commit = 'a'.repeat(40)
+  const ref = new FakeRef({ 'origin/data/metadata': commit }, { [commit]: { 'sites/x/sites/Shop/site.xml': '<site site-id="Shop"><custom-cartridges>app_garden_base</custom-cartridges></site>' } })
+  const files = fixtureFiles()
+  files.delete('sites')
+  // The shop's project has the ref switched off; the worker starts before Orca can say so.
+  let known = false
+  const host = hostFor('w-shop', {}, { 'core.settings': { 'project:shop': { readMetadataRef: false } } as never })
+  const { ready, settings, dispose } = await mount(host, { 'C:/work/shop': files }, { git: () => ref }, () => (known ? 'project:shop' : undefined))
+  assert.deepEqual((await ready()).index?.storefronts.map((s) => s.id), ['Shop'], 'built with the default ref meanwhile')
+  known = true
+  await settings().refresh()
+  await settle()
+  const told = await ready()
+  assert.deepEqual([told.index?.pathSource, told.index?.storefronts.length], ['none', 0], 'its project’s: switched off')
+  await dispose()
 })

@@ -9,13 +9,14 @@ import { atom, Button, plugin, read, Row, set, Stack, Text, Tree, type OrcaNode 
 import { afterEach, assert, hostError, mount, test, type TestPanel } from 'orca/testing'
 import { PIECE_IDS, type PanelSection } from '../core/piece'
 import { refusedAnswer } from '../core/refusal'
+import { DEFAULT_SETTINGS } from '../core/settings'
 import type { CoreStatus } from '../protocol'
 import * as panelModule from './panel'
-import { createPanel, ORCA_LIMITS, SLOW_VIEW_MS, treeCost, VIEW_BUDGET } from './panel'
+import { createPanel, LABEL_MAX_CHARS, ORCA_LIMITS, SLOW_VIEW_MS, treeCost, VIEW_BUDGET } from './panel'
 import { CHECKS } from './checks'
 import { mergeScenarios, opensOwnView, READY_STATUS, viewOf as namedView } from './scenarios'
 import { SECTIONS } from './sections'
-import { Actions, Group, ListRow, StateBadge } from './ui'
+import { Actions, Group, ListRow, NOTICE_MAX_CHARS, StateBadge } from './ui'
 import { BAR_KEY, SETUP_VIEW, viewBoxKey } from './views'
 import { orcaHost } from '../core/test-support'
 
@@ -116,22 +117,16 @@ test('asks the worker in the panel’s language', async () => {
   assert.deepEqual(host.calls.filter((call) => call.method === 'plugin.request').map((call) => call.params), [{ name: 'core.status', input: { locale: 'es-ES' }, timeoutMs: 60_000 }])
 })
 
-test('says where the configuration file is read from in a word, and never its path', async () => {
-  panel = await mount(CORE, { host: hostAnswering(FOUND), locale: 'en' })
-  assert.ok(panel.find({ text: 'Source' }))
-  assert.ok(panel.find({ text: 'Workspace' }))
+test('says the state of dw.json, the one file read, and points nowhere else for the settings', async () => {
+  // A value an earlier version stored in Orca's settings is never read.
+  panel = await mount(CORE, { host: hostAnswering(FOUND, { configFile: 'C:\\work\\shop\\config\\other-dw.json' }), locale: 'en' })
   assert.ok(panel.find({ text: 'Read' }))
-  // Where the paths are changed, in one line: no paragraph.
-  assert.ok(panel.find({ text: 'Paths and key suffixes: Settings, SFCC Tools.' }))
+  for (const gone of ['Source', 'Settings file', /Settings, SFCC Tools/, /other-dw|work\\shop/]) assert.equal(panel.find({ text: gone }), null, String(gone))
+  assert.equal(panel.host.calls.filter((call) => call.method.startsWith('settings.')).length, 0, 'Orca’s settings are not read')
   panel.unmount()
-  const path = 'C:\\work\\shop\\config\\other-dw.json'
-  panel = await mount(CORE, { host: hostAnswering(FOUND, { configFile: path }), locale: 'en' })
-  assert.ok(panel.find({ text: 'Settings file' }))
-  assert.equal(panel.find({ text: /other-dw|work\\shop/ }), null)
-  panel.unmount()
-  panel = await mount(CORE, { host: hostAnswering(FOUND, { configFile: path }), locale: 'es' })
-  assert.ok(panel.find({ text: 'Fichero de Ajustes' }))
+  panel = await mount(CORE, { host: hostAnswering(FOUND), locale: 'es' })
   assert.ok(panel.find({ text: 'Leído' }))
+  assert.equal(panel.find({ text: /Ajustes, SFCC Tools|Fichero de Ajustes/ }), null)
 })
 
 test('says which workspace the plugin is on and why, in a few words, in both languages', async () => {
@@ -164,12 +159,12 @@ test('says which workspace the plugin is on and why, in a few words, in both lan
   assert.equal(panel.find({ text: 'Why' }), null)
 })
 
-test('says when b2c is missing, and why, pointing at the setting; and that there is no dw.json', async () => {
+test('says when b2c is missing, and why, pointing at its path; and that there is no dw.json', async () => {
   panel = await mount(CORE, { host: hostAnswering(MISSING), locale: 'en' })
   // b2c and the file are both not found.
   assert.equal(panel.findAll({ text: 'Not found' }).length, 2)
   assert.match(panel.summary().join('\n'), /b2c not found/)
-  assert.ok(panel.find({ text: 'The b2c CLI was not found. Install it, or set b2c path in Settings.' }))
+  assert.ok(panel.find({ text: 'The b2c CLI was not found. Install it, or set its path below.' }))
   assert.match(panel.summary().join('\n'), /No dw\.json/)
   assert.ok(panel.find({ text: 'Add one at the workspace root.' }))
   assert.equal(panel.findAll({ text: 'Not configured' }).length, 4)
@@ -208,7 +203,6 @@ test('in Spanish', async () => {
   assert.equal(panel.findAll({ text: 'Sin configurar' }).length, 1)
   assert.ok(panel.find({ text: 'Sin credenciales válidas' }))
   assert.ok(panel.find({ text: 'Sin host en dw.json' }))
-  assert.ok(panel.find({ text: 'Origen' }))
   assert.ok(panel.find({ type: 'Button', text: 'Comprobar' }))
 })
 
@@ -809,7 +803,7 @@ test('every check scenario of the plugin draws the view it names', async () => {
 
 test('the panel’s checks hold core’s scenarios first, then only scenarios named after a piece', () => {
   const names = Object.keys(CHECKS)
-  const core = ['found', 'wrongPath', 'configured', 'missing', 'invalidConfig', 'customConfigFile', 'keptWorkspace', 'uploadingWorkspace', 'selectorPlainKeys', 'selectorPlainNamed', 'selectorEntry', 'selectorNotListed', 'workerTimeout']
+  const core = ['found', 'configured', 'missing', 'invalidConfig', 'settings', 'settingsSuffixes', 'b2cNotFound', 'b2cPathSaved', 'settingsNotKept', 'keptWorkspace', 'uploadingWorkspace', 'selectorPlainKeys', 'selectorPlainNamed', 'selectorEntry', 'selectorNotListed', 'workerTimeout']
   assert.deepEqual(names.slice(0, core.length), core)
   // However many the pieces have added from their folders, each one is a piece's and is drawn
   // over a stubbed setup.
@@ -1149,4 +1143,310 @@ test('review round 5: the button back to the plain keys is a label of 24 charact
   // A short name keeps its words.
   assert.equal(panelModule.sandboxUseLabel('en', 'garden'), 'Use garden')
   assert.equal(panelModule.sandboxUseLabel('es', 'garden'), 'Usar garden')
+})
+
+// ---------------------------------------------------------------------------------------------
+// The plugin's own settings, in the setup view
+
+const { b2cPath: _machinePath, ...DEFAULT_VALUES } = DEFAULT_SETTINGS
+const SETTINGS: NonNullable<CoreStatus['settings']> = { values: DEFAULT_VALUES, kept: true, token: 'token-shop', b2cPath: '' }
+
+/**
+ * A worker that keeps each setting set, or refuses it with `refuse(key, value)`'s code, as the
+ * bridge carries a refusal (src/core/refusal.ts). `status` is the setup it starts from.
+ */
+function hostSetting(status: CoreStatus, refuse: (key: string, value: unknown) => string | null = () => null) {
+  const sent: { key: string; value: unknown }[] = []
+  const tokens: (string | undefined)[] = []
+  let current = status
+  const host = orcaHost({
+    capabilities: CAPABILITIES,
+    requests: {
+      'core.status': () => current,
+      'core.setSetting': (input: { key: string; value: unknown; token?: string }) => {
+        sent.push({ key: input.key, value: input.value })
+        tokens.push(input.token)
+        const code = refuse(input.key, input.value)
+        if (code) return refusedAnswer(code) as never
+        const own = current.settings ?? SETTINGS
+        current =
+          input.key === 'b2cPath'
+            ? { ...current, b2c: { found: input.value !== '', version: input.value !== '' ? '9.8.7' : null }, settings: { ...own, b2cPath: String(input.value) } }
+            : { ...current, settings: { ...own, values: { ...own.values, [input.key]: input.value } } }
+        return current
+      }
+    }
+  })
+  return { host, sent, tokens }
+}
+
+const sentOf = (target: TestPanel) => target.host.calls.filter((call) => call.method === 'plugin.request' && (call.params as { name?: string }).name === 'core.setSetting')
+
+test('the settings as they come: a control that fits each, with today’s defaults, the suffixes folded away', async () => {
+  panel = await mount(CORE, { host: hostSetting({ ...ALL_READY, settings: SETTINGS }).host, locale: 'en' })
+  assert.equal(panel.find({ type: 'Input', label: 'Code version prefix' })?.props.value, 'ws-')
+  assert.equal(panel.find({ type: 'Select', label: 'Read errors' })?.props.value, '0')
+  const options = panel.find({ type: 'Select', label: 'Read errors' })?.props.options as { value: string; label: string }[]
+  assert.deepEqual(options.map((option) => [option.value, option.label]), [
+    ['0', 'Only when asked'],
+    ['5', 'Every 5 minutes'],
+    ['15', 'Every 15 minutes'],
+    ['30', 'Every 30 minutes'],
+    ['60', 'Every 60 minutes']
+  ])
+  const checked = (label: string) => panel?.find({ type: 'Checkbox', label })?.props.checked
+  assert.deepEqual(
+    ['Errors', 'Custom errors', 'Fatal', 'Custom fatal', 'Named loggers'].map(checked),
+    [true, true, false, false, false]
+  )
+  assert.equal(panel.find({ type: 'Switch', label: 'Read metadata ref' })?.props.checked, true)
+  assert.equal(panel.find({ type: 'Input', label: 'Metadata git ref' })?.props.value, 'origin/data/metadata')
+  // Folded: the suffixes are under a title, not drawn.
+  assert.equal(panel.find({ type: 'Collapsible', label: 'Key suffixes' })?.props.open, false)
+  // b2c is found and no path is set: no field for it.
+  assert.equal(panel.find({ type: 'Input', label: 'b2c path' }), null)
+  // Nothing is sent by drawing.
+  assert.equal(sentOf(panel).length, 0)
+  assert.deepEqual(panel.errors, [])
+  assert.deepEqual(panel.warnings, [])
+  assert.deepEqual(panel.refusals, [])
+})
+
+test('the folded key suffixes open to three fields, and the open state is kept', async () => {
+  panel = await mount(CORE, { host: hostSetting({ ...ALL_READY, settings: SETTINGS }).host, locale: 'en' })
+  await panel.toggle({ type: 'Collapsible', label: 'Key suffixes' })
+  assert.equal(panel.persisted.plugin.setupSuffixesOpen, true)
+  assert.deepEqual(
+    ['Development', 'Staging', 'Production'].map((label) => panel?.find({ type: 'Input', label })?.props.value),
+    ['-dev', '-stg', '-prd']
+  )
+  panel.unmount()
+  panel = await mount(CORE, { host: hostSetting({ ...ALL_READY, settings: SETTINGS }).host, locale: 'es', persisted: { plugin: { setupSuffixesOpen: true } } })
+  assert.equal(panel.find({ type: 'Collapsible', label: 'Sufijos de las claves' })?.props.open, true)
+  assert.equal(panel.find({ type: 'Input', label: 'Desarrollo' })?.props.value, '-dev')
+})
+
+test('a text field keeps its value on Enter or Save, never on each key', async () => {
+  const { host, sent } = hostSetting({ ...ALL_READY, settings: SETTINGS })
+  panel = await mount(CORE, { host, locale: 'en' })
+  const field = { type: 'Input', label: 'Code version prefix' }
+  await panel.type(field, 'dev_', { replace: true })
+  assert.deepEqual(sent, [], 'typing sends nothing')
+  assert.equal(panel.find(field)?.props.value, 'dev_')
+  await panel.submit(field)
+  assert.deepEqual(sent, [{ key: 'codeVersionPrefix', value: 'dev_' }])
+  assert.equal(panel.find(field)?.props.value, 'dev_')
+  // The button beside the field does the same; it is off while nothing differs from the value kept.
+  const save = () => panel?.findAll({ type: 'Button', text: 'Save' })[0]
+  assert.equal(save()?.disabled, true)
+  await panel.type(field, 'qa-', { replace: true })
+  assert.equal(save()?.disabled, false)
+  await panel.press({ type: 'Button', text: 'Save' })
+  assert.deepEqual(sent.at(-1), { key: 'codeVersionPrefix', value: 'qa-' })
+  assert.deepEqual(panel.errors, [])
+})
+
+test('a refused value leaves the control on the value kept, and says why under it, in both languages', async () => {
+  for (const [locale, words] of [
+    ['en', 'From 1 to 16 letters, digits, - or _.'],
+    ['es', 'De 1 a 16 letras, dígitos, - o _.']
+  ] as const) {
+    const { host, sent } = hostSetting({ ...ALL_READY, settings: SETTINGS }, (key) => (key === 'codeVersionPrefix' ? 'prefix_invalid' : key === 'errorsInterval' ? 'interval_invalid' : null))
+    panel = await mount(CORE, { host, locale })
+    const field = { type: 'Input', label: locale === 'es' ? 'Prefijo de versión' : 'Code version prefix' }
+    await panel.type(field, 'no good', { replace: true, submit: true })
+    assert.deepEqual(sent, [{ key: 'codeVersionPrefix', value: 'no good' }])
+    assert.equal(panel.find(field)?.props.value, 'ws-', 'back on the value kept')
+    assert.equal(panel.find({ type: 'Field', label: field.label })?.props.error, words)
+    // A choice refused goes back too, its refusal said in one line under it.
+    await panel.select({ type: 'Select', label: locale === 'es' ? 'Leer errores' : 'Read errors' }, '5')
+    assert.equal(panel.find({ type: 'Select' })?.props.value, '0')
+    assert.ok(panel.find({ text: locale === 'es' ? 'Ese intervalo no se ofrece.' : 'That interval is not offered.' }))
+    assert.deepEqual(panel.errors, [])
+    panel.unmount()
+  }
+  panel = undefined
+})
+
+test('the log files are checkboxes; the switch turns the metadata ref off and keeps the ref', async () => {
+  const { host, sent } = hostSetting({ ...ALL_READY, settings: SETTINGS })
+  panel = await mount(CORE, { host, locale: 'en' })
+  await panel.toggle({ type: 'Checkbox', label: 'Named loggers' })
+  assert.deepEqual(sent.at(-1), { key: 'errorsFilter', value: ['error', 'customerror', 'custom-'] })
+  await panel.toggle({ type: 'Checkbox', label: 'Errors' })
+  assert.deepEqual(sent.at(-1), { key: 'errorsFilter', value: ['customerror', 'custom-'] })
+  await panel.toggle({ type: 'Switch', label: 'Read metadata ref' })
+  assert.deepEqual(sent.at(-1), { key: 'readMetadataRef', value: false })
+  assert.equal(panel.find({ type: 'Switch' })?.props.checked, false)
+  assert.equal(panel.find({ type: 'Input', label: 'Metadata git ref' })?.props.value, 'origin/data/metadata', 'the ref is kept while off')
+  await panel.select({ type: 'Select', label: 'Read errors' }, '30')
+  assert.deepEqual(sent.at(-1), { key: 'errorsInterval', value: 30 })
+  assert.deepEqual(panel.errors, [])
+})
+
+test('b2c not found: a field for its path, empty and with no example path; the path saved shows in it with ~, and emptied goes back to PATH', async () => {
+  const status: CoreStatus = { ...ALL_READY, b2c: { found: false, version: null, reason: 'b2c_not_found' }, settings: SETTINGS }
+  const { host, sent } = hostSetting(status, (key, value) => (key === 'b2cPath' && String(value).includes('bad') ? 'b2c_path_invalid' : null))
+  panel = await mount(CORE, { host, locale: 'en' })
+  const field = { type: 'Input', label: 'b2c path' }
+  assert.equal(panel.find(field)?.props.value, '', 'it starts empty')
+  assert.equal(panel.find(field)?.props.placeholder, undefined, 'no example path')
+  await panel.type(field, '~/tools/b2c', { submit: true })
+  assert.deepEqual(sent, [{ key: 'b2cPath', value: '~/tools/b2c' }])
+  assert.ok(panel.find({ text: 'Found, version 9.8.7' }))
+  assert.equal(panel.find(field)?.props.value, '~/tools/b2c', 'the path the person saved, editable in its field')
+  // Refused: why, by its code; the field back on the path saved, nothing of the value echoed.
+  await panel.type(field, '/opt/bad\tpath', { replace: true, submit: true })
+  assert.equal(panel.find({ type: 'Field', label: 'b2c path' })?.props.error, 'That path is too long or holds a control character.')
+  assert.equal(panel.find(field)?.props.value, '~/tools/b2c')
+  assert.ok(!JSON.stringify(panel.tree()).includes('bad'), 'the refusal does not echo the value')
+  // Emptied and saved: back to b2c on PATH.
+  await panel.type(field, '', { replace: true })
+  await panel.press({ type: 'Button', text: 'Save' })
+  assert.deepEqual(sent.at(-1), { key: 'b2cPath', value: '' })
+  panel.unmount()
+  panel = await mount(CORE, { host: hostSetting({ ...status, b2c: FOUND.b2c }).host, locale: 'es' })
+  assert.equal(panel.find({ type: 'Input', label: 'Ruta de b2c' }), null, 'found on PATH with no path set: no setting')
+})
+
+test('the interval of the error reads is labelled Read errors, in both languages', async () => {
+  for (const [locale, label] of [
+    ['en', 'Read errors'],
+    ['es', 'Leer errores']
+  ] as const) {
+    panel = await mount(CORE, { host: hostSetting({ ...ALL_READY, settings: SETTINGS }).host, locale })
+    assert.ok(panel.find({ type: 'Select', label }), locale)
+    panel.unmount()
+  }
+  panel = undefined
+})
+
+test('the scenarios draw no example path: b2c not found draws its field empty, and a saved path is a plain fixture', async () => {
+  assert.ok(!JSON.stringify(CHECKS).includes('does-not-exist'), 'no scenario holds a path that looks real')
+  assert.equal(CHECKS.wrongPath, undefined)
+  for (const [name, value] of [
+    ['b2cNotFound', ''],
+    ['b2cPathSaved', '~/invented-fixture/b2c']
+  ] as const) {
+    const answer = (CHECKS[name].requests?.['core.status'] as () => CoreStatus)()
+    panel = await mount(CORE, { host: hostSetting(answer).host, locale: 'en' })
+    assert.equal(panel.find({ type: 'Input', label: 'b2c path' })?.props.value, value, name)
+    assert.equal(panel.find({ type: 'Input', label: 'b2c path' })?.props.placeholder, undefined, name)
+    panel.unmount()
+  }
+  panel = undefined
+})
+
+test('with no project and no dw.json, the settings say they are not kept, and cannot be changed', async () => {
+  panel = await mount(CORE, { host: hostSetting({ ...ALL_READY, settings: { ...SETTINGS, kept: false } }).host, locale: 'en' })
+  assert.ok(panel.find({ text: 'No project or dw.json: these values are not kept.' }))
+  for (const query of [
+    { type: 'Input', label: 'Code version prefix' },
+    { type: 'Select', label: 'Read errors' },
+    { type: 'Checkbox', label: 'Errors' },
+    { type: 'Switch', label: 'Read metadata ref' }
+  ]) {
+    assert.equal(panel.find(query)?.disabled, true, query.label)
+  }
+  assert.deepEqual(panel.errors, [])
+})
+
+test('the setup view with every setting shown stays far within its budget', async () => {
+  const status: CoreStatus = {
+    ...ALL_READY,
+    b2c: { found: false, version: null, reason: 'b2c_not_found' },
+    workspace: { name: 'garden-shop', reason: 'focused' },
+    sandbox: { names: ['alpha', 'beta'], chosen: null, plain: 'garden' },
+    settings: { ...SETTINGS, b2cPath: '~/tools/b2c' }
+  }
+  panel = await mount(CORE, { host: hostSetting(status).host, locale: 'es', persisted: { plugin: { setupSuffixesOpen: true } } })
+  const cost = treeCost(panel.tree())
+  assert.ok(cost.bytes < VIEW_BUDGET.bytes / 20 && cost.nodes < VIEW_BUDGET.nodes / 10, `${cost.bytes} bytes, ${cost.nodes} nodes`)
+  assert.deepEqual(panel.errors, [])
+})
+
+test('review fault 3: a write carries the token of the project shown; refused for another, the view reads the setup again and drops what was typed', async () => {
+  let current: CoreStatus = { ...ALL_READY, workspace: { name: 'main', reason: 'focused' }, settings: SETTINGS }
+  let statusReads = 0
+  const host = orcaHost({
+    capabilities: CAPABILITIES,
+    requests: {
+      'core.status': () => {
+        statusReads++
+        return current
+      },
+      'core.setSetting': () => refusedAnswer('settings_scope_changed') as never
+    }
+  })
+  panel = await mount(CORE, { host, locale: 'en' })
+  const field = { type: 'Input', label: 'Code version prefix' }
+  await panel.type(field, 'shop_', { replace: true })
+  // Another project is worked on now, its worktree also called `main`.
+  current = { ...current, settings: { ...SETTINGS, token: 'token-outlet', values: { ...DEFAULT_VALUES, codeVersionPrefix: 'out-' } } }
+  const before = statusReads
+  await panel.submit(field)
+  const sent = host.calls.filter((call) => call.method === 'plugin.request' && (call.params as { name?: string }).name === 'core.setSetting')
+  assert.deepEqual((sent[0].params as { input: unknown }).input, { key: 'codeVersionPrefix', value: 'shop_', token: 'token-shop' })
+  assert.equal(statusReads, before + 1, 'the setup is read again')
+  assert.equal(panel.find(field)?.props.value, 'out-', 'the outlet’s own value, nothing typed for the shop')
+  assert.equal(panel.find({ type: 'Field', label: 'Code version prefix' })?.props.error, undefined)
+  assert.deepEqual(panel.errors, [])
+})
+
+test('review fault 3: what was typed belongs to the scope shown: a setup of another scope drops it, whatever the workspace is called', async () => {
+  let current: CoreStatus = { ...ALL_READY, workspace: { name: 'main', reason: 'focused' }, settings: SETTINGS }
+  const host = orcaHost({ capabilities: CAPABILITIES, requests: { 'core.status': () => current } })
+  panel = await mount(CORE, { host, locale: 'en' })
+  const field = { type: 'Input', label: 'Code version prefix' }
+  await panel.type(field, 'typed_', { replace: true })
+  current = { ...current, settings: { ...SETTINGS, token: 'token-outlet' } }
+  await panel.press({ role: 'button', label: 'Refresh' })
+  assert.equal(panel.find(field)?.props.value, 'ws-')
+})
+
+test('review fault 5: every label of the settings fits a label, 24 characters, in both languages', async () => {
+  const status: CoreStatus = { ...ALL_READY, b2c: { found: false, version: null, reason: 'b2c_not_found' }, settings: SETTINGS }
+  for (const locale of ['en', 'es']) {
+    panel = await mount(CORE, { host: hostSetting(status).host, locale, persisted: { plugin: { setupSuffixesOpen: true } } })
+    const labels: string[] = []
+    for (const type of ['Input', 'Select', 'Switch', 'Checkbox', 'Collapsible', 'Field']) {
+      for (const element of panel.findAll({ type })) {
+        if (element.label) labels.push(element.label)
+        for (const option of (element.props.options as { label: string }[] | undefined) ?? []) labels.push(option.label)
+      }
+    }
+    for (const button of panel.findAll({ type: 'Button' })) if (button.text) labels.push(button.text)
+    assert.ok(labels.length >= 20, `${locale}: ${labels.length} labels`)
+    for (const label of labels) assert.ok(label.length <= LABEL_MAX_CHARS, `${locale} "${label}": ${label.length} characters`)
+    panel.unmount()
+  }
+  panel = undefined
+})
+
+test('review round 2: settings that cannot be changed now say why in one line, with a way to ask again, in both languages', async () => {
+  for (const [locale, line, recheck] of [
+    ['en', 'Orca did not list this project just now: nothing can be set.', 'Check again'],
+    ['es', 'Orca no ha listado este proyecto ahora: no se puede cambiar nada.', 'Comprobar']
+  ] as const) {
+    let reads = 0
+    const status: CoreStatus = { ...ALL_READY, settings: { ...SETTINGS, token: null, stale: true } }
+    const host = orcaHost({
+      capabilities: CAPABILITIES,
+      requests: {
+        'core.status': () => {
+          reads++
+          return status
+        }
+      }
+    })
+    panel = await mount(CORE, { host, locale })
+    assert.ok(panel.find({ text: line }), locale)
+    assert.ok(line.length <= NOTICE_MAX_CHARS)
+    assert.equal(panel.find({ type: 'Input', label: locale === 'es' ? 'Prefijo de versión' : 'Code version prefix' })?.disabled, true)
+    const before = reads
+    await panel.press({ type: 'Button', text: recheck })
+    assert.equal(reads, before + 1, 'asked again')
+    panel.unmount()
+  }
+  panel = undefined
 })

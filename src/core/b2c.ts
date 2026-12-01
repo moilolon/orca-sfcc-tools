@@ -23,7 +23,7 @@ import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { extname, posix, resolve as resolvePath, win32 } from 'node:path'
 import { AUTH_METHOD_VARIABLE, configFolderOf, DW_KEYS, hasConfigFile, loadConfig, mainCheckoutOf, type B2cEnvironment, type ClientAuthMethod, type FileSystem, type LoadedConfig } from './dw-config.ts'
-import { commandOf, guard, isRole, refusedFlag, ROLES, topicOf, type ConfigState, type Role, type RoleState } from './instances.ts'
+import { commandOf, guard, isRole, refusedFlag, ROLES, topicOf, type ConfigState, type Role, type RoleState, type Suffixes } from './instances.ts'
 import type { Disposable, Logger } from './piece.ts'
 import { memoryChoices, type SandboxChoices } from './sandbox-choice.ts'
 import type { Settings } from './settings.ts'
@@ -47,6 +47,7 @@ export type B2cErrorCode =
   | 'sandbox_not_found'
   | 'sandbox_changed'
   | 'sandbox_file_changed'
+  | 'settings_unavailable'
 
 /**
  * Its message is its code and nothing else. `detail` is b2c's own error text when it gave one,
@@ -238,7 +239,7 @@ export type B2c = {
   instances(options?: ConfigChoice): Promise<InstancesState>
   /**
    * Whether the workspace at `root` (a folder of this machine) has a configuration file to read,
-   * by the same rule as the one read for it (the setting, else its `dw.json`, else its main
+   * by the same rule as the one read for it (its `dw.json`, else its main
    * checkout's). Only whether it exists: the file is not read, and it never throws.
    */
   hasConfig(root: string): Promise<boolean>
@@ -284,7 +285,8 @@ export type B2c = {
 }
 
 export type B2cDeps = {
-  settings: Settings
+  /** The key suffixes of the project worked on, and the b2c to run. */
+  settings: Pick<Settings, 'suffixes' | 'b2cPath'>
   /** The workspace whose dw.json is read. */
   configRoot: () => Promise<string | null>
   /**
@@ -1066,12 +1068,20 @@ export function createB2c(deps: B2cDeps): B2c {
 
   /** The file of `choice.configRoot` when the caller names one, else of the folder `configRoot()` names now. */
   async function readConfig(choice: ConfigChoice = {}): Promise<LoadedConfig> {
-    const values = await deps.settings.read()
     if (typeof choice.configRoot === 'string') await checkRoot(choice.configRoot)
     const root = choice.configRoot !== undefined ? choice.configRoot : await deps.configRoot()
     // The sandbox chosen for that file, kept by its folder: the worktrees that share a file share it.
     const sandbox = (folder: string) => choices.get(folderKey(folder))
-    const config = await loadConfig({ root, configFile: values.configFile, suffixes: await deps.settings.suffixes(), sandbox }, deps.fs)
+    // The suffixes of the project that folder belongs to, never of the one worked on now: a call
+    // that names a folder reads that project's keys, whatever the focus did since the operation
+    // began. A project that cannot be told reads nothing (`settings_unavailable`).
+    let suffixes: Suffixes
+    try {
+      suffixes = await deps.settings.suffixes({ configRoot: root })
+    } catch {
+      throw new B2cError('settings_unavailable')
+    }
+    const config = await loadConfig({ root, suffixes, sandbox }, deps.fs)
     for (const vars of varsOf(config)) masker.remember(vars)
     everRead = true
     return config
@@ -1122,7 +1132,7 @@ export function createB2c(deps: B2cDeps): B2c {
       const valueAt = argumentWithValue(args, known)
       if (valueAt !== -1) throw new B2cError('unsafe_argument', { argument: valueAt })
     }
-    const executable = await resolveExecutable((await deps.settings.read()).b2cPath, { platform, env: baseEnv, isFile })
+    const executable = await resolveExecutable(await deps.settings.b2cPath(), { platform, env: baseEnv, isFile })
     if (!executable) throw new B2cError('b2c_not_found')
     const command = commandFor(executable, withFlag(args, flag), { platform, env: baseEnv })
     const cwd = options.cwd || home
@@ -1353,7 +1363,7 @@ export function createB2c(deps: B2cDeps): B2c {
 
     async hasConfig(root) {
       try {
-        return await hasConfigFile(root, (await deps.settings.read()).configFile, isFile, deps.fs)
+        return await hasConfigFile(root, isFile, deps.fs)
       } catch {
         return false
       }
@@ -1368,7 +1378,7 @@ export function createB2c(deps: B2cDeps): B2c {
 
     async configFolder(root) {
       await checkRoot(root)
-      return configFolderOf(root, (await deps.settings.read()).configFile, deps.fs)
+      return configFolderOf(root, deps.fs)
     },
 
     async isHost(role, value, options = {}) {

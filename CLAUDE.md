@@ -14,7 +14,7 @@ Changing it needs the owner's yes.
   and a components panel that Orca loads from source, with no build. Tests sit beside each
   module (`*.test.ts`).
     - `orca-plugin.json` is **generated**: `npm run manifest` merges `src/manifest.base.json`
-      (identity, engine, access list, core settings, the panel) with every
+      (identity, engine, access list, the panel; it declares no setting, see `settings.ts`) with every
       `src/pieces/*/manifest.json`, pieces in alphabetical order. Never edit it by hand (only the release app does, to bump its version together with the base's); a test
       fails when it differs from the merge. Two branches that both changed it conflict only
       there: run `npm run manifest` again. A fragment may only hold `contributes`. Two pieces
@@ -24,7 +24,58 @@ Changing it needs the owner's yes.
       `b2c.ts` (the only module that starts `b2c`), `dw-config.ts` (the only module that
       reads `dw.json`, called only by `b2c.ts`; the sandbox role reads the plain keys or the entry
       of `configs` chosen, see *Rules*), `instances.ts` (the four roles, the role guard
-      with `ALLOWED_COMMANDS`, and `ALLOWED_FLAGS`), `settings.ts`, `sandbox-choice.ts` (the
+      with `ALLOWED_COMMANDS`, and `ALLOWED_FLAGS`), `settings.ts` (the plugin's own settings,
+      chosen in the setup view, typed, and the one place a piece reads a value from,
+      `PieceContext.settings`: the key suffixes of development, staging and production, whether
+      the engine reads the metadata ref (`readMetadataRef`) and which (`metadataRef`), how often
+      the sandbox's errors are read (`errorsInterval`, one of `ERRORS_INTERVALS`: off, 5, 15, 30 or
+      60 minutes) and which log files (`errorsFilter`, some of `LOG_FILES`), the code version
+      prefix (`codeVersionPrefix`), and the b2c to run (`b2cPath`). The manifest declares none and
+      Orca's settings are never read, nor anything carried over from them (spike S10: a value
+      stored there cannot be removed); `settings:own` stays in the access list. Each value but the
+      b2c path is kept per project in core's storage, `settings` (scope to values): under
+      `project:<id>`, the id Orca gives the project (one for all its worktrees); for a workspace
+      with no project, under `folder:<folder>`, the folder `b2c.configFolder()` names for it, compared
+      as the sandbox choice compares it; else nowhere (no workspace, a remote one, or one with
+      neither a project nor a `dw.json`), when the defaults are read and nothing of a project can
+      be set (`settings_no_project`). **A value is read for a target** (`ScopeTarget`): the project
+      of the folder a call names (`configRoot`), of a workspace by its id (`workspaceId`), else of
+      the workspace the plugin works on. An operation that names its folder in each call (a log
+      read, a deletion) so reads one project's values throughout, whatever the focus does: the
+      runner reads the suffixes of the folder whose `dw.json` it reads, the errors piece a read's
+      log files from its folder's project, the sandbox piece a new version's prefix from the
+      picked workspace's project, the engine each index's ref from its own workspace's project.
+      Where a target's values are kept is told by `CoreWorkspaces.locate` from one list
+      (`createSettingsScope`): for the workspace worked on, the very list `active()` decided it
+      by; a row naming its project is enough; no project is told only by a whole list that shows
+      the workspace (a folder named is matched to its workspaces, or to those whose file is in it,
+      a main checkout: each workspace's configuration folder is asked once per list, kept while the
+      list is the same and at most `FOLDERS_TTL_MS`). A list that fails, is cut short or does not show it tells nothing: the last
+      scope told for that target (per workspace, per folder, and for the workspace worked on, in
+      memory) is read, no change is told, and a write is refused (`settings_unavailable`); a
+      target never told is refused too (`settings_unavailable`), never read as the defaults: the
+      runner then starts nothing, an errors read reads nothing, and the sandbox names no version.
+      A read refused before any state was told (the worker started while Orca could not say) leaves
+      its reader on what it had; the first state of the project worked on told for sure is then
+      told as a change of every key, once, and until it is, that project is asked again on every
+      good answer for another target and every `SETTINGS_RETRY_MS`: so the errors timer starts, the
+      engine configures its index with its project's ref, the sandbox posts its state again and the
+      panel reads the setup, whichever came first, the worker's start or the first good list. A project with nothing kept, or removed from Orca and added
+      again (a new id), reads the defaults, today's: `-dev`, `-stg`, `-prd`, the ref read and
+      `origin/data/metadata`, off, `error` and `customerror`, `ws-`. The b2c path is the machine's,
+      `b2cPath` in core's storage: empty is `b2c`, looked for on PATH. `checkSetting` decides
+      whether a value is one its setting takes, and the code of a refusal: `suffix_invalid` (up to
+      16 letters, digits, `.`, `-` or `_`; empty turns the environment off as before),
+      `ref_invalid` (`validRef` of `src/core/git-ref.ts`, the one rule, which the engine's
+      `git.ts` takes too, never a copy; the empty one too, the switch being what turns the ref off), `prefix_invalid` (1 to 16 letters,
+      digits, `-` or `_`, what the sandbox piece's `prefixOf` keeps whole), `interval_invalid`,
+      `log_files_invalid` (none, or one not offered), `b2c_path_invalid` (a control character, or
+      past 1,024 characters), `setting_invalid`, `setting_unknown`. A write carries the token of the
+      scope the view showed (`core.status`, a salted hash of the scope, never the scope) and is
+      refused for any other (`settings_scope_changed`). A change of the project worked on's values,
+      set in the setup view or another project's taken on a focus change or a pick or release
+      (`workspaces.onUploadingChanged`), is told once per key whose value is now another
+      (`onDidChange`), from the newest state told for sure; a read of another target tells nothing), `sandbox-choice.ts` (the
       sandbox chosen per configuration file, `sandboxChoices` in core's storage, keyed by the
       folder `b2c.configFolder()` names so worktrees that share a file share it; and
       `sandboxSalt`, 32 random bytes made once per machine; read only by `b2c.ts`), `store.ts`
@@ -61,7 +112,15 @@ Changing it needs the owner's yes.
       `sandbox_file_changed` when `file` is not the token of the file the choice would apply to
       now), after which the view reads the setup again; the worker posts `core.changed`
       (`workspace`) when a focus change moves the workspace the plugin works on, so the names shown
-      are always that file's), importing each piece's `protocol.ts`. Request names start with the
+      are always that file's; `core.status` gives `settings` too, the values of the project worked
+      on, whether they are kept (`kept`), the token of their scope (`token`, null when nothing can be
+      set), `unknown` when the project cannot be told and never was, `stale` when the values are the
+      last told while it cannot be now, and the b2c path set for the machine with the
+      home folder as `~`; `core.setSetting { key, value, token }` sets one (a project's value with
+      that token, the b2c path with none; a leading `~` of a b2c path is the home folder), refused
+      through the bridge with `checkSetting`'s code, `settings_unavailable` or
+      `settings_scope_changed`, and nothing kept; the view then reads the setup again), importing
+      each piece's `protocol.ts`. Request names start with the
       piece id. **A refusal crosses as a value:** Orca passes a code thrown through
       `orca.panels.handle` to the caller only when it is one of the host's error codes
       (`HostErrorCode`; `.orca/types/orca-worker/index.d.ts`), any other arriving as
@@ -110,7 +169,21 @@ Changing it needs the owner's yes.
       listed, its option cut to `NOTICE_MAX_CHARS` by `sandboxNotListedLabel`; the plain keys'
       option shows the name the file gives them at its top level (`CoreStatus.sandbox.plain`),
       `<name> (dw.json keys)` when an entry of `configs` has the same name, and the notice's button
-      goes back to it by that name, `sandboxPlainLabel`), knowing no piece by name; `src/panel/ui.tsx` holds the blocks
+      goes back to it by that name, `sandboxPlainLabel`; and the plugin's settings: the key
+      suffixes as three text fields in a `Collapsible` of the environments, folded away, its state
+      a persisted atom (`SUFFIXES_OPEN_KEY`); the code version prefix as a text field; the errors'
+      interval as a `Select` and their log files as `Checkbox`es; the metadata ref as a `Switch`
+      and a text field that keeps the ref while it is off; under b2c, while it is not found or a
+      path is set, a text field for its path: empty with no example path until one is saved, then
+      the path saved (the home folder as `~`), still editable, and emptied and saved, `b2c` on
+      PATH again; the one place the panel shows a path, the one the person typed. A text field
+      (`TextField` of `ui.tsx`) keeps a draft while typing and sends it only on Enter or its
+      *Save* button, with the token of the scope shown; drafts and refusals belong to that token
+      and go when another comes; a value refused leaves the control on the value kept and says why
+      under it (`settings_scope_changed`: the setup is read again); with nowhere to keep them, or
+      a project that cannot be told now (`unknown`, `stale`), one line says so, with *Check again*
+      when Orca may answer, and the project's controls are disabled;
+      every label is held to `LABEL_MAX_CHARS`, a test of both languages), knowing no piece by name; `src/panel/ui.tsx` holds the blocks
       every view is built from (see *Panel look*); `src/panel/navigation.ts` keeps the view
       open and gives a view `openSetup()`, for a notice whose fix is in the setup view;
       `src/panel/checks.ts` merges core's check
@@ -162,7 +235,9 @@ Changing it needs the owner's yes.
       was checked on are kept (`checkedSandboxes`); a name taken there is replaced by a new one, and
       the old one queued for deletion on its record's sandbox (not deletable without an id),
       `nameOn()`; a deletion pass drops its lists when a change comes),
-      `code-version.ts` (`<prefix><slug>`, kept per workspace id), `uploader.ts` (reads
+      `code-version.ts` (`<prefix><slug>`, the prefix the settings' `codeVersionPrefix` of the
+      named workspace's project, read when a name is made, kept per workspace id; a project that
+      cannot be told names nothing, `settings_unavailable`), `uploader.ts` (reads
       `code watch --jsonl` lines), `status.ts` (the sandbox state from `sandbox list`, start and
       stop followed on it: each takes the configuration in force when it is asked, the folder
       whose `dw.json` is read and the id the list gives under it, and every call of its follow
@@ -224,7 +299,15 @@ Changing it needs the owner's yes.
       for in is chosen by `frameRoot()` in its `worker.ts` (the workspace the plugin works on, `activeWorkspace()`),
       once per read: every b2c call of the read, and the check of the request that asked it,
       names that folder as its `configRoot`. A read passes `--level ERROR` and
-      `--level FATAL`, and the parser drops any other level too. No URL host is kept: a URL is
+      `--level FATAL`, and the parser drops any other level too. It reads the log files the
+      settings of its folder's project name (`errorsFilter`, as `--filter`; a project that cannot be
+      told reads nothing, `settings_unavailable`), chosen in the setup view among `LOG_FILES` of
+      `settings.ts`: `error`, `customerror`, `fatal` and `customfatal` (the files the platform
+      writes ERROR and FATAL entries to, the system's and the custom loggers') and `custom-` (every
+      named custom logger's file, which holds every level); a file of another level (`warn`,
+      `info`, `debug`) holds nothing a read keeps and is not offered. The sandbox is read on its
+      own every `errorsInterval` minutes of the project worked on (0: only when asked), the last
+      interval read kept while that project cannot be told. No URL host is kept: a URL is
       reduced to its path, its locale segment to `<locale>`, and a host written without a scheme
       to `<host>`, in any letter case (never a file name, a `dw.*` name or a Java package);
       where the text around says it is one, two labels do: inside brackets (in a list there
@@ -373,19 +456,24 @@ Changing it needs the owner's yes.
       labelled with its cartridge, a `*/` reaches every copy unlabelled, and nothing is warned
       per storefront; to get paths, it commits a site archive or points `metadataRef` at a ref
       that holds one. There is no setting for the path. `metadataRef` defaults to
-      `origin/data/metadata` (`DEFAULT_METADATA_REF` of `checkout.ts`, the manifest's default
-      too, a test keeps them equal; the worker falls back to it when the setting is absent or
-      not a string, and a value set wins, the empty one included). The default is read only
+      `origin/data/metadata` (`DEFAULT_METADATA_REF` of `checkout.ts`, the settings' default
+      too, a test keeps them equal; the worker reads the ref of the settings while their switch,
+      `readMetadataRef`, is on, and none while it is off, the ref kept for when it is on again).
+      Each index is built and configured with its own workspace's project's settings
+      (`Entry.applied`): a change heard because the plugin moved to another project leaves the
+      outgoing index as it is, a change of the indexed project's own configures it again, and a
+      kept index whose project's settings changed meanwhile is configured when it is the target
+      again.
+      The default is read only
       when it exists: while git answers that it names no commit (or cannot resolve it before it
       was ever read) nothing is read, no `gitError` is said and each check is one `rev-parse`;
       it is read once it appears.
       A failed check of git (busy, a timeout) keeps the default's last good paths and metadata, as
       for any ref, with no `gitError` said; the default gone for real (a `fetch --prune`) is
       dropped, quietly, where a typed ref that no longer exists keeps its last good data and says
-      `ref_not_found`. It is told from a typed ref by its value alone, since Orca hands an unset
-      setting as its default; any other ref that does not exist says `ref_not_found` as before.
-      Orca's Settings stores an emptied text field as unset (it reads as the default again), so the
-      Settings field cannot turn the ref off; only a stored empty value does. Metadata (custom attributes per object type, site
+      `ref_not_found`. It is told from a typed ref by its value alone, since a project with
+      nothing kept reads the default; any other ref that does not exist says `ref_not_found` as
+      before. Only the setup view's switch turns the ref off: its field always holds a ref. Metadata (custom attributes per object type, site
       preferences as `SitePreferences`', custom object types) is merged from `meta/*.xml` of the
       checkout and of the ref, per type and attribute: the checkout's definition wins where both
       have one, and each attribute says its `source`. Resolution: `*/` the first cartridge of
@@ -416,8 +504,9 @@ Changing it needs the owner's yes.
       --full-tree -r --name-only <ref> -- <path>` (from the repository's root, as `show` takes
       paths, whatever folder of it the workspace is) and `show <ref>:<path>` (null for a file the
       commit lacks, told from a failure by `ls-tree` of that path), at the commit (never the
-      moving ref), each refused before git starts unless the ref matches `REF_PATTERN` (no
-      leading `-`, `..` or `@{`) and the path is relative with no leading `-` or `..`; `git.exe`
+      moving ref), each refused before git starts unless the ref passes `validRef` (`REF_PATTERN`,
+      no leading `-`, `..` or `@{`; both in `src/core/git-ref.ts`, which has no imports, so the
+      setup view refuses a metadata ref by the same rule) and the path is relative with no leading `-` or `..`; `git.exe`
       only, no shell, in the workspace, with `GIT_OPTIONAL_LOCKS=0` and `GIT_NO_LAZY_FETCH=1`, a
       timeout and an output cap; stderr is never kept, a failure is a code (`GitFailure`). It
       writes nothing. The worker (`worker.ts`) indexes the workspace the plugin works on
@@ -661,7 +750,7 @@ Changing it needs the owner's yes.
       CLI. Everything else is written here: no binaries, no code from other tool repositories, no
       runtime npm dependencies.
     - The plugin reads the workspace's `dw.json` (or the main checkout's, when a worktree has
-      none; a setting can name another file) for one purpose: to hand `b2c` the host and
+      none; never another file) for one purpose: to hand `b2c` the host and
       credentials of each role, in the environment of the child process (`SFCC_SERVER`,
       `SFCC_CLIENT_ID`, …). Never in its arguments, never stored, logged, shown or put in an error
       message. With them goes how the role's client sends its secret to Account Manager, when the
@@ -725,7 +814,10 @@ Changing it needs the owner's yes.
       moment. Only an operation followed over several calls names it (a sandbox start or stop,
       a deletion), so a focus change in between does not give it another file. Only the folder
       of a local workspace Orca lists (`knownRoots`), or the main checkout of one, may be named;
-      any other is refused with `config_root_refused` before anything is read.
+      any other is refused with `config_root_refused` before anything is read. The key suffixes a
+      read uses are those of the project of the folder read (`settings.suffixes({ configRoot })`),
+      never of the one worked on at that moment; a folder whose project cannot be told reads
+      nothing (`settings_unavailable`).
     - `run()` is for one-shot commands and adds `--json`. `start()` is for long-lived ones: it
       hands over stderr line by line and stdout in raw chunks, takes `write()` and `end()` for
       stdin, always reads both streams, and adds `--jsonl` only with `jsonl: true`; its `exited`
@@ -842,7 +934,9 @@ control, ASCII boxes).
   `onPress` its name is a link that opens the item); `Actions` for the buttons of a view or
   group; `Empty` when there is nothing, with one line on what brings something; `ShowMore` at
   the end of a long list; `MaskedText` for a masked or normalised text, its placeholders (`#`,
-  `<code>`, `<host>`, `***`) drawn as code.
+  `<code>`, `<host>`, `***`) drawn as code; `TextField` for a value typed and kept only on Enter
+  or its *Save* button (Orca's `Input` reports every key and has no blur), with its refusal
+  under it.
 - **Problems, the notice pattern:** `Notice` for a problem the status line does not say: an
   icon by its tone (`NOTICE_ICONS`), a title of a few words (`Upload stopped`), at most one line
   on why, and one button that fixes it or leads to the fix (`Retry`, `Deploy all`, `Open setup`,
@@ -861,7 +955,9 @@ control, ASCII boxes).
   shape (a script's lines: its multiple selection holds the breakpoint lines, so they are
   highlighted, and a check column marks them too; a plain click selects only the row clicked,
   which `toggledLine` turns into setting or removing that one); `Collapsible` for what is
-  folded away (workspaces of other projects, seen errors, an adapter's own words).
+  folded away (workspaces of other projects, seen errors, an adapter's own words, the key
+  suffixes); `Switch`, `Select` and `Checkbox` for a setting that is a toggle, a choice among a
+  few or some of a few, each with its own label.
 - **A detail in place of a list:** an item with more than a row can say (an error) opens its
   detail in place of the list, with a back button (`collapse`) at its top and the bar still
   above. Orca gives a components panel no second window, dialog or editor tab to put it in. The
@@ -914,7 +1010,9 @@ control, ASCII boxes).
   versions, inside a `Text` so it wraps. Every text in English and Spanish in the piece's
   `i18n.ts`; the Spanish one is often longer, so check it wraps.
 - **Never** a host, a path, a credential or a value of `dw.json`, in any block (the names of its
-  `configs` in the setup view's sandbox choice are the one exception): whatever a view
+  `configs` in the setup view's sandbox choice are the one exception of `dw.json`; the b2c path
+  field is the one place a path shows: the one the person typed, shortened with `~`, and never an
+  example path, as a placeholder or in a scenario): whatever a view
   shows of `b2c`'s output, or of a script, goes through `b2c.mask(text)` first.
 - **Check it** at a narrow width (`orca plugin shot … --width 300`) as well as the default one.
 - **Scenarios name their view:** each one opens the view in its `persisted.plugin.view`. A
@@ -935,8 +1033,10 @@ control, ASCII boxes).
   `settings:own`, `workspace:read`, `workspace:write`, `notifications:show`. A change to it, or
   to the commands, needs the owner's approval in Orca again; a phase that needs more stops.
 - **Captures:** `orca plugin shot . --scenario <name> --json` draws a scenario of
-  `src/panel/checks.ts` (core's `found`, `wrongPath`, `configured`, `missing`, `invalidConfig`,
-  `customConfigFile` and `workerTimeout`, plus each piece's, drawn over a ready setup, each on
+  `src/panel/checks.ts` (core's `found`, `configured`, `missing`, `invalidConfig`,
+  `settings`, `settingsSuffixes`, `b2cNotFound`, `b2cPathSaved` (an invented path, plainly a
+  fixture), `settingsNotKept`, `keptWorkspace`,
+  `uploadingWorkspace`, the `selector…` ones and `workerTimeout`, plus each piece's, drawn over a ready setup, each on
   the view it names) with the worker on a stand-in host, without loading the plugin, into
   `.orca/shots/`. It needs Orca's window hidden or minimized and fails otherwise: never bring
   the window forward or change what the owner sees; report the error. Open the PNG and say what

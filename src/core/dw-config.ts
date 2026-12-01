@@ -10,7 +10,7 @@
 // that the file no longer lists leaves the role `incomplete` (`sandbox_not_found`). Every entry's
 // values, chosen or not, are handed back too, so they are masked and refused in arguments.
 import { readFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { ROLES, suffixFor, type ConfigState, type Role, type RoleState, type Suffixes } from './instances.ts'
 
 /** The keys of dw.json the plugin reads (each with the role's suffix) and the variable b2c gets. */
@@ -192,18 +192,13 @@ export async function mainCheckoutOf(root: string, fs: FileSystem = nodeFiles): 
 }
 
 /**
- * The file to read for a workspace: the `configFile` setting when given (relative to the
- * workspace), else `dw.json` at the workspace root, else at the main checkout's root.
+ * The file to read for a workspace: `dw.json` at the workspace root, else at the main checkout's
+ * root. No other file is ever read.
  */
-export async function locateConfig(root: string, configFile: string, fs: FileSystem = nodeFiles): Promise<{ path: string; text: string } | null> {
-  const candidates: string[] = []
-  if (configFile.trim()) {
-    candidates.push(isAbsolute(configFile) ? configFile : resolve(root, configFile))
-  } else {
-    candidates.push(join(root, 'dw.json'))
-    const main = await mainCheckoutOf(root, fs)
-    if (main) candidates.push(join(main, 'dw.json'))
-  }
+export async function locateConfig(root: string, fs: FileSystem = nodeFiles): Promise<{ path: string; text: string } | null> {
+  const candidates = [join(root, 'dw.json')]
+  const main = await mainCheckoutOf(root, fs)
+  if (main) candidates.push(join(main, 'dw.json'))
   for (const path of candidates) {
     const text = await fs.readText(path)
     if (text !== null) return { path, text }
@@ -212,12 +207,10 @@ export async function locateConfig(root: string, configFile: string, fs: FileSys
 }
 
 /**
- * The folder whose dw.json `locateConfig` reads for `root`: `root` itself (always, when the
- * `configFile` setting names a file), else its main checkout when only that one holds a
- * `dw.json`; null when neither does.
+ * The folder whose dw.json `locateConfig` reads for `root`: `root` itself, else its main checkout
+ * when only that one holds a `dw.json`; null when neither does.
  */
-export async function configFolderOf(root: string, configFile: string, fs: FileSystem = nodeFiles): Promise<string | null> {
-  if (configFile.trim()) return root
+export async function configFolderOf(root: string, fs: FileSystem = nodeFiles): Promise<string | null> {
   if ((await fs.readText(join(root, 'dw.json'))) !== null) return root
   const main = await mainCheckoutOf(root, fs)
   if (main && (await fs.readText(join(main, 'dw.json'))) !== null) return main
@@ -228,8 +221,7 @@ export async function configFolderOf(root: string, configFile: string, fs: FileS
  * Whether a workspace has a file to read, by the rule of `locateConfig`, without reading it: only
  * whether each place holds a file (a worktree's `.git` file is read to find its main checkout).
  */
-export async function hasConfigFile(root: string, configFile: string, isFile: (path: string) => Promise<boolean>, fs: FileSystem = nodeFiles): Promise<boolean> {
-  if (configFile.trim()) return isFile(isAbsolute(configFile) ? configFile : resolve(root, configFile))
+export async function hasConfigFile(root: string, isFile: (path: string) => Promise<boolean>, fs: FileSystem = nodeFiles): Promise<boolean> {
   if (await isFile(join(root, 'dw.json'))) return true
   const main = await mainCheckoutOf(root, fs)
   return main !== null && (await isFile(join(main, 'dw.json')))
@@ -237,7 +229,6 @@ export async function hasConfigFile(root: string, configFile: string, isFile: (p
 
 export type DwConfigOptions = {
   root: string | null
-  configFile: string
   suffixes: Suffixes
   /**
    * The name chosen for the sandbox role in the file kept for `folder` (null or empty: the plain
@@ -268,11 +259,11 @@ export async function loadConfig(options: DwConfigOptions, fs: FileSystem = node
     folder
   })
   if (!options.root) return none('missing')
-  const found = await locateConfig(options.root, options.configFile, fs)
+  const found = await locateConfig(options.root, fs)
   if (!found) return none('missing')
-  // As `configFolderOf` names it, without reading the file again: the setting's file is kept for
-  // the workspace; else the folder the file was found in, the workspace's or its main checkout's.
-  const folder = options.configFile.trim() ? options.root : dirname(found.path)
+  // As `configFolderOf` names it, without reading the file again: the folder the file was found
+  // in, the workspace's or its main checkout's.
+  const folder = dirname(found.path)
   let parsed: unknown
   try {
     parsed = JSON.parse(found.text.replace(/^﻿/, ''))

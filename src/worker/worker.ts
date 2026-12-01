@@ -1,13 +1,15 @@
 // The plugin's worker: builds what src/core offers, answers `core.status`, then starts every piece
 // listed in src/worker/pieces.ts with its own context. On deactivation it waits for every piece to
 // stop, each within its own bound, then stops its own handlers.
+import { createHash } from 'node:crypto'
+import { homedir } from 'node:os'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createB2c, B2cError, type B2cDeps } from '../core/b2c'
 import { translator } from '../core/i18n'
 import { PIECE_IDS, type Disposable, type PieceContext, type PieceId, type WorkerPiece } from '../core/piece'
 import { bridgedOrca } from '../core/bridge'
 import { createSandboxChoices } from '../core/sandbox-choice'
-import { createSettings } from '../core/settings'
+import { createSettings, createSettingsScope, fromHome, SETTINGS_RETRY_MS, toHome } from '../core/settings'
 import { createStore } from '../core/store'
 import { createWorkspaces, isLocal } from '../core/workspaces'
 import type { CoreStatus } from '../protocol'
@@ -45,9 +47,27 @@ export function createActivate(overrides: WorkerOverrides = {}) {
     const orca = bridgedOrca(host)
     disposeBoundMs = overrides.disposeBoundMs ?? DISPOSE_BOUND_MS
     const coreStore = createStore(orca.storage, 'core')
-    const settings = createSettings(orca.settings)
     // `b2c` is made below and asked only once a call runs: whether a folder has a file reads none.
-    const workspaces = createWorkspaces(orca.host, coreStore, { hasConfig: (root) => b2c.hasConfig(root) })
+    const platform = overrides.platform ?? process.platform
+    const home = overrides.homedir ?? homedir()
+    const workspaces = createWorkspaces(orca.host, coreStore, {
+      hasConfig: (root) => b2c.hasConfig(root),
+      // Picking or releasing a workspace may move the plugin to another one, and another project.
+      onUploadingChanged: () => void workspaceMoved(),
+      configFolder: (root) => b2c.configFolder(root),
+      platform
+    })
+    // The plugin's own settings, kept per project in core's storage (src/core/settings.ts): those of
+    // the project of the folder a call names, else of the workspace worked on; a workspace with no
+    // project keeps them by its configuration file's folder. A write carries the token of the scope
+    // the view showed: a salted hash, never the scope (it may hold a path).
+    const settings = createSettings({
+      store: coreStore,
+      scope: createSettingsScope({ locate: (target) => workspaces.locate(target), configFolder: (root) => b2c.configFolder(root), platform }),
+      token: async (scope) => createHash('sha256').update(`${await choices.salt()}\nsettings\n${scope}`).digest('hex'),
+      // Started while Orca could not say which project is worked on: asked again until it can.
+      retry: { ms: SETTINGS_RETRY_MS, setTimer: (run, ms) => setTimeout(run, ms), clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>) }
+    })
     let locale = await coreStore.get<string>('locale', 'en')
     const log = (message: string) => orca.log(message)
     logLine = log
@@ -59,8 +79,12 @@ export function createActivate(overrides: WorkerOverrides = {}) {
     const choices = createSandboxChoices(coreStore)
     const b2c = createB2c({ ...machine, settings, configRoot: () => workspaces.configRoot(), knownRoots, choices, log: (message) => log(`[core] ${message}`) })
     const t = translator(() => locale)
+    /** Whether a `core.changed` for a change of the settings is already on its way. */
+    let changePosted = false
 
     const handlers: Disposable[] = [
+      // Its retry, while no project was told yet.
+      settings,
       orca.panels.handle('core.status', async (input) => {
         if (typeof input?.locale === 'string' && input.locale && input.locale !== locale) {
           locale = input.locale
@@ -79,7 +103,28 @@ export function createActivate(overrides: WorkerOverrides = {}) {
         await b2c.chooseSandbox(name || null, { file })
         return status()
       }),
-      settings.onDidChange((key) => orca.panels.post('core.changed', { key })),
+      // One value of the settings, of the project worked on (the b2c path: of this machine).
+      // Refused (`suffix_invalid`, `ref_invalid`, …, `settings_no_project`) with nothing kept, as
+      // every refusal is: thrown, and carried to the panel by the bridge.
+      orca.panels.handle('core.setSetting', async (input) => {
+        const key = input?.key
+        const token = input?.token
+        if (typeof key !== 'string' || (key !== 'b2cPath' && typeof token !== 'string')) throw Object.assign(new Error('invalid_params'), { code: 'invalid_params' })
+        const value = key === 'b2cPath' && typeof input?.value === 'string' ? fromHome(input.value.trim(), home) : input?.value
+        // Refused (`settings_scope_changed`) when the view showed another project's values.
+        await settings.set(key, value, key === 'b2cPath' ? {} : { token: token as string })
+        return status()
+      }),
+      // The keys a write, or a move to another project, changed together are one post: the panel
+      // reads the setup once for them.
+      settings.onDidChange((key) => {
+        if (changePosted) return
+        changePosted = true
+        queueMicrotask(() => {
+          changePosted = false
+          orca.panels.post('core.changed', { key })
+        })
+      }),
       // Each focus change, as it happens: a workspace with a file focused is the one kept, even
       // when nothing asks which workspace the plugin is on before the focus moves again.
       orca.events.on('workspace.changed', (event) => void workspaces.focusMoved(event?.context?.workspaceId).then(workspaceMoved))
@@ -92,6 +137,8 @@ export function createActivate(overrides: WorkerOverrides = {}) {
      * the setup again (`core.changed`), so the sandboxes it lists are always those of that file.
      */
     async function workspaceMoved(): Promise<void> {
+      // Another project's values are told to the pieces that read them.
+      await settings.refresh().catch(() => undefined)
       const now = (await workspaces.active?.().catch(() => null))?.workspace.id ?? null
       if (shownWorkspace === undefined || now === shownWorkspace) return
       shownWorkspace = now
@@ -115,8 +162,22 @@ export function createActivate(overrides: WorkerOverrides = {}) {
       const active = await workspaces.active?.().catch(() => null)
       const workspace = active ? { name: active.workspace.name, reason: active.reason } : null
       shownWorkspace = active?.workspace.id ?? null
-      return { b2c: found, config, instances, pieces: [...PIECE_IDS], workspace, sandbox: sandbox ?? { names: [], chosen: null, file: null, plain: null } }
+      const { scope, sure, values, b2cPathSet, token, unknown } = await settings.state()
+      const { b2cPath: _machine, ...own } = values
+      return {
+        b2c: found,
+        config,
+        instances,
+        pieces: [...PIECE_IDS],
+        workspace,
+        sandbox: sandbox ?? { names: [], chosen: null, file: null, plain: null },
+        // `unknown`: never told, the defaults unread; `stale`: the last ones told, while Orca cannot say.
+        settings: { values: own, kept: scope !== null, token, ...(unknown ? { unknown: true } : sure ? {} : { stale: true }), b2cPath: toHome(b2cPathSet, home, platform) }
+      }
     }
+
+    // The values in force now, so the first change after it is told.
+    void settings.refresh().catch(() => undefined)
 
     for (const piece of pieces) {
       const ctx: PieceContext = {

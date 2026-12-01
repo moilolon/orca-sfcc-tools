@@ -238,9 +238,13 @@ export function parseMessage(message: string): ParsedMessage {
   return { fields, site, pipeline, logger, text, trace, frames }
 }
 
-/** The `--filter` prefixes of a setting (`error,customerror`); only plain prefixes are kept (a letter or digit first, so none reads as a flag). */
+/**
+ * The `--filter` prefixes of the setting (`['error', 'customerror']`, or a text of them separated by
+ * commas); only plain prefixes are kept (a letter or digit first, so none reads as a flag). None:
+ * `error` and `customerror`.
+ */
 export function filtersOf(setting: unknown): string[] {
-  const words = typeof setting === 'string' ? setting.split(/[\s,]+/) : []
+  const words = Array.isArray(setting) ? setting.filter((word): word is string => typeof word === 'string') : typeof setting === 'string' ? setting.split(/[\s,]+/) : []
   const kept = words.filter((word) => /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(word))
   return kept.length > 0 ? [...new Set(kept)] : ['error', 'customerror']
 }
