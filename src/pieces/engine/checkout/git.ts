@@ -19,6 +19,10 @@
 // within a timeout, reading at most `MAX_OUTPUT_BYTES` of its output. On Windows only a
 // `git.exe` is started: a `git.cmd` or `git.bat` found first on the PATH is refused
 // (`git_shim_refused`). What git prints on stderr is never shown: a failure is a code.
+//
+// `stop()` (the engine's dispose, or an index it drops) kills every git still running and waits
+// for each to exit, at most `GIT_STOP_BOUND_MS`, and refuses any run after it: a git left running
+// keeps its folder as its working directory, which Windows then refuses to remove.
 import { spawn as nodeSpawn } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import { posix, win32 } from 'node:path'
@@ -27,6 +31,8 @@ import { GitError, type GitFailure, type RefReader } from './checkout'
 
 export const MAX_OUTPUT_BYTES = 32 * 1024 * 1024
 const DEFAULT_TIMEOUT_MS = 20_000
+/** How long `stop()` waits for the git processes it killed to exit. */
+export const GIT_STOP_BOUND_MS = 2_000
 
 // The ref rule is core's, the one the setup view refuses a metadata ref by: never a copy.
 export { REF_PATTERN, validRef }
@@ -141,23 +147,47 @@ export function unquoteGitPath(line: string): string {
 
 type GitRun = { code: number | null; stdout: string }
 
-export function createGitReader(root: string, deps: GitDeps = {}): RefReader {
+/** A reader whose running git processes can be stopped, and which starts none once stopped. */
+export type StoppableRefReader = RefReader & {
+  /** Kills every git still running and resolves once each exited, or after `GIT_STOP_BOUND_MS`. Never throws. */
+  stop(): Promise<void>
+}
+
+export function createGitReader(root: string, deps: GitDeps = {}): StoppableRefReader {
   const platform = deps.platform ?? process.platform
   const env = deps.env ?? process.env
   const isFile = deps.isFile ?? defaultIsFile
   const spawn: GitSpawner = deps.spawn ?? ((file, args, options) => nodeSpawn(file, args, options) as unknown as GitChild)
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const maxBytes = deps.maxBytes ?? MAX_OUTPUT_BYTES
+  /** Each git started and not exited yet, with the promise of its exit. */
+  const running = new Map<GitChild, Promise<void>>()
+  let stopped = false
 
   async function run(args: string[]): Promise<GitRun> {
+    if (stopped) throw new GitError('git_failed')
     const git = await findGit({ platform, env, isFile })
     if ('refused' in git) throw new GitError(git.refused)
+    // Stopped while git was looked for: nothing starts.
+    if (stopped) throw new GitError('git_failed')
     let child: GitChild
     try {
       child = spawn(git.file, args, { cwd: root, env: gitEnvironment(env), shell: false, windowsVerbatimArguments: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     } catch {
       throw new GitError('git_failed')
     }
+    const started = child
+    running.set(
+      started,
+      new Promise<void>((exited) => {
+        const gone = () => {
+          running.delete(started)
+          exited()
+        }
+        started.on('close', gone)
+        started.on('error', gone)
+      })
+    )
     return new Promise((resolve, reject) => {
       const chunks: Uint8Array[] = []
       let size = 0
@@ -218,6 +248,21 @@ export function createGitReader(root: string, deps: GitDeps = {}): RefReader {
   }
 
   return {
+    async stop() {
+      stopped = true
+      const exits = [...running.entries()].map(([child, exited]) => {
+        try {
+          child.kill()
+        } catch {
+          // Already gone: its exit comes or came.
+        }
+        return exited
+      })
+      if (exits.length === 0) return
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([Promise.all(exits), new Promise<void>((resolve) => (timer = setTimeout(resolve, GIT_STOP_BOUND_MS)))])
+      clearTimeout(timer)
+    },
     async commit(ref) {
       checkRef(ref)
       const result = await run(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])

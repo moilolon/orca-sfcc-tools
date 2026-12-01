@@ -9,6 +9,7 @@ import { translator } from '../../core/i18n'
 import type { PieceContext, Workspaces } from '../../core/piece'
 import { createStore } from '../../core/store'
 import { createWorkspaces } from '../../core/workspaces'
+import type { RefReader } from './checkout/checkout'
 import { MemoryFiles } from './checkout/memory'
 import { fixtureFiles, FakeRef } from './checkout/testing'
 import type { EngineIndexStatus, ProblemsList } from './protocol'
@@ -33,7 +34,7 @@ async function settle(): Promise<void> {
 /** Every read of a checkout, whatever the file. */
 const readsOf = (files: MemoryFiles) => [...files.reads.values()].reduce((sum, count) => sum + count, 0)
 
-async function mount(roots: Record<string, MemoryFiles>, storage: Record<string, string> = {}) {
+async function mount(roots: Record<string, MemoryFiles>, storage: Record<string, string> = {}, git: (root: string) => RefReader = () => new FakeRef({}, {})) {
   const host: MockHost = mockHost({
     capabilities: CAPABILITIES,
     storage,
@@ -48,7 +49,7 @@ async function mount(roots: Record<string, MemoryFiles>, storage: Record<string,
       watched.push(watcher)
       return { dispose: () => void (watcher.disposed = true) }
     },
-    git: () => new FakeRef({}, {}),
+    git,
     exists: async () => true,
     dw: async () => (module) => (module.startsWith('dw/') ? module.replace(/\//g, '.') : null),
     setTimer: (run, ms) => {
@@ -128,6 +129,17 @@ async function mount(roots: Record<string, MemoryFiles>, storage: Record<string,
 
 test('two indexes are kept: the last two targets', () => {
   assert.equal(KEPT_INDEXES, 2)
+})
+
+test('an index dropped from the two kept stops its git, so none is left running in its folder', async () => {
+  const stopped: string[] = []
+  const git = (root: string) => Object.assign(new FakeRef({}, {}), { stop: async () => void stopped.push(root) })
+  const { focus } = await mount({ 'C:/work/shop': fixtureFiles(), 'C:/work/fix': fixtureFiles(), 'C:/work/hotfix': fixtureFiles() }, {}, git)
+  await focus('w-shop')
+  await focus('w-fix')
+  assert.deepEqual(stopped, [], 'both kept')
+  await focus('w-hotfix')
+  assert.deepEqual(stopped, ['C:/work/shop'], 'the oldest dropped, its git stopped')
 })
 
 test('focus moves to a workspace with no file, to none, or to a remote one: the index stays on the last SFCC one', async () => {
