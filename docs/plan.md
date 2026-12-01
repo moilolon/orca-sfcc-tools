@@ -663,9 +663,8 @@ approves, live check, merge, report.
 
 | Wave | In parallel (at most four workers) | Waits for the owner |
 | --- | --- | --- |
-| Done | 0, 1, 2, 3, 4, 5, 6.1, 6.2, 6.3, 6.4 | |
-| Next | 6.5, 7.1 | the editor hook of 6.5 |
-| Then | 7.2, 7.3 | the owner typing in the live run |
+| Done | 0, 1, 2, 3, 4, 5, 6.1 to 6.5, 7.1 to 7.3, 8, 9 | |
+| Next | the live run of phase 7 | the owner typing, a breakpoint set in the margin, the captures |
 
 At the end of each phase the owner gets: what went in, the proof (check output and capture),
 what was not verified, the problems found and what comes next.
