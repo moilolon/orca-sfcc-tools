@@ -29,9 +29,10 @@ Changing it needs the owner's yes.
       `PieceContext.settings`: the key suffixes of development, staging and production, whether
       the engine reads the metadata ref (`readMetadataRef`) and which (`metadataRef`), how often
       the sandbox's errors are read (`errorsInterval`, one of `ERRORS_INTERVALS`: off, 5, 15, 30 or
-      60 minutes) and which log files (`errorsFilter`, some of `LOG_FILES`), the code version
-      prefix (`codeVersionPrefix`), the ticket keys whose tickets name a code version
-      (`ticketKeys`, upper case, none by default), and the b2c to run (`b2cPath`). The manifest declares none and
+      60 minutes) and which log files (`errorsFilter`, some of `LOG_FILES`), and the b2c to run
+      (`b2cPath`). No setting names a code version: a `codeVersionPrefix` or `ticketKeys` an earlier
+      version kept is never read (`coerceValues` takes only `PROJECT_SETTING_KEYS`) and is refused
+      as `setting_unknown`. The manifest declares none and
       Orca's settings are never read, nor anything carried over from them (spike S10: a value
       stored there cannot be removed); `settings:own` stays in the access list. Each value but the
       b2c path is kept per project in core's storage, `settings` (scope to values): under
@@ -44,8 +45,8 @@ Changing it needs the owner's yes.
       the workspace the plugin works on. An operation that names its folder in each call (a log
       read, a deletion) so reads one project's values throughout, whatever the focus does: the
       runner reads the suffixes of the folder whose `dw.json` it reads, the errors piece a read's
-      log files from its folder's project, the sandbox piece a new version's prefix from the
-      picked workspace's project, the engine each index's ref from its own workspace's project.
+      log files from its folder's project, the engine each index's ref from its own workspace's
+      project.
       Where a target's values are kept is told by `CoreWorkspaces.locate` from one list
       (`createSettingsScope`): for the workspace worked on, the very list `active()` decided it
       by; a row naming its project is enough; no project is told only by a whole list that shows
@@ -55,7 +56,7 @@ Changing it needs the owner's yes.
       scope told for that target (per workspace, per folder, and for the workspace worked on, in
       memory) is read, no change is told, and a write is refused (`settings_unavailable`); a
       target never told is refused too (`settings_unavailable`), never read as the defaults: the
-      runner then starts nothing, an errors read reads nothing, and the sandbox names no version.
+      runner then starts nothing and an errors read reads nothing.
       A read refused before any state was told (the worker started while Orca could not say) leaves
       its reader on what it had; the first state of the project worked on told for sure is then
       told as a change of every key, once, and until it is, that project is asked again on every
@@ -63,17 +64,12 @@ Changing it needs the owner's yes.
       engine configures its index with its project's ref, the sandbox posts its state again and the
       panel reads the setup, whichever came first, the worker's start or the first good list. A project with nothing kept, or removed from Orca and added
       again (a new id), reads the defaults, today's: `-dev`, `-stg`, `-prd`, the ref read and
-      `origin/data/metadata`, off, `error` and `customerror`, `ws-`, no ticket keys. The b2c path is the machine's,
+      `origin/data/metadata`, off, `error` and `customerror`. The b2c path is the machine's,
       `b2cPath` in core's storage: empty is `b2c`, looked for on PATH. `checkSetting` decides
       whether a value is one its setting takes, and the code of a refusal: `suffix_invalid` (up to
       16 letters, digits, `.`, `-` or `_`; empty turns the environment off as before),
       `ref_invalid` (`validRef` of `src/core/git-ref.ts`, the one rule, which the engine's
-      `git.ts` takes too, never a copy; the empty one too, the switch being what turns the ref off), `prefix_invalid` (1 to 16 letters,
-      digits, `-` or `_`, what the sandbox piece's `prefixOf` keeps whole), `ticket_keys_invalid`
-      (a text of keys separated by commas or white space, or a list of them, each an ASCII letter
-      and then ASCII letters or digits, up to `MAX_TICKET_KEY` (10), at most `MAX_TICKET_KEYS`
-      (10), kept upper case and once, in the order typed; empty is none; never compiled as a
-      pattern; what the sandbox piece's `ticketKeysOf` keeps whole), `interval_invalid`,
+      `git.ts` takes too, never a copy; the empty one too, the switch being what turns the ref off), `interval_invalid`,
       `log_files_invalid` (none, or one not offered), `b2c_path_invalid` (a control character, or
       past 1,024 characters), `setting_invalid`, `setting_unknown`. A write carries the token of the
       scope the view showed (`core.status`, a salted hash of the scope, never the scope) and is
@@ -176,8 +172,7 @@ Changing it needs the owner's yes.
       `<name> (dw.json keys)` when an entry of `configs` has the same name, and the notice's button
       goes back to it by that name, `sandboxPlainLabel`; and the plugin's settings: the key
       suffixes as three text fields in a `Collapsible` of the environments, folded away, its state
-      a persisted atom (`SUFFIXES_OPEN_KEY`); the code version prefix as a text field, and beside
-      it the ticket keys as one, typed separated by commas or spaces, shown as `ABC, SHOP`; the errors'
+      a persisted atom (`SUFFIXES_OPEN_KEY`); the errors'
       interval as a `Select` and their log files as `Checkbox`es; the metadata ref as a `Switch`
       and a text field that keeps the ref while it is off; under b2c, while it is not found or a
       path is set, a text field for its path: empty with no example path until one is saved, then
@@ -268,7 +263,7 @@ Changing it needs the owner's yes.
       workspace). A copy it began whose workspace has another name, was removed or moved meanwhile
       is queued once its list shows it. A name with no such proof on a sandbox is listed there again
       before each use (`nameOn`): free, it is used; listed, it is taken, whoever made it, and the
-      workspace gets a new name by its project's settings now (`renameOn`: a workspace kept as
+      workspace gets a new name from its branch and name now (`renameOn`: a workspace kept as
       `ws-…` whose name is taken on a sandbox it moves to may so take its ticket), the copy there
       neither deployed over nor queued, and the old name's own copies queued, each on its sandbox (an
       older worker's version with no sandbox id queued with none, not deletable). After an upgrade
@@ -281,21 +276,25 @@ Changing it needs the owner's yes.
       of sandbox as the list spelled it at the last whole deploy (the record's `version`), the
       workspace's own name otherwise; a deletion pass drops its lists
       when a change comes),
-      `code-version.ts` (the ticket the workspace's name holds, else the one its branch holds, as
-      Orca's workspace list gives it, with no prefix, when its project has ticket keys
-      (`ticketKeys`): a key in any letter case, one hyphen and up to `MAX_TICKET_DIGITS` digits,
-      neither part of a longer word or number (a letter or digit of any script on either side
-      breaks it), the first found, the key upper case (`ABC-1234`), found by cutting the text into
-      words with one fixed pattern and comparing each with the keys, `ticketOf`; else
-      `<prefix><slug>`, the prefix the settings' `codeVersionPrefix`; both of the named
-      workspace's project, read when a name is made, kept per workspace id, so a later prefix or
-      later keys rename a workspace that has one only when its name is taken on a sandbox it moves
-      to (`renameOn`); `_`, `.`, `/`, spaces and combining marks are no part of a word, so
-      `fix_abc-1234_cart` holds `ABC-1234` and `abc-12.5` holds `ABC-12`; a name another workspace
-      holds, or one queued, gets `-2`, `-3`, …; the one rule every comparison of two names in the
-      piece follows, `sameVersion` (in any letter case, as Salesforce compares names: `ABC-1234` and
-      a listed `abc-1234` are one version), and `listedEntry`, the entry of a `code list` for a
-      name; a project that cannot be told names nothing, `settings_unavailable`), `uploader.ts` (reads
+      `code-version.ts` (no setting names a version: the ticket the workspace's branch holds, as
+      Orca's workspace list gives it, else the one its name holds, exactly as it stands, with no
+      prefix; else `ws-` (`DEFAULT_PREFIX`, fixed) and the slug of its name. A ticket, `ticketOf`,
+      is an upper-case key (a capital letter, then capital letters or digits, 2 to
+      `MAX_TICKET_KEY` (10) characters), one hyphen and 1 to `MAX_TICKET_DIGITS` (10) digits, not
+      part of a longer run of letters or digits on either side (a letter or digit of any script
+      breaks it), the first found; lower case never counts (`feature/abc-1234-fix` holds none and
+      gets `ws-feature-abc-1234-fix`). The text is cut into words with one fixed pattern, `_`, `.`,
+      `/`, spaces and combining marks being no part of a word, so `fix_ABC-1234_cart` holds
+      `ABC-1234` and `ABC-12.5` holds `ABC-12`; any upper-case word before a hyphen and digits
+      reads as one (`UTF-8`, `V2-3`). The branch first: the work is started under it and a
+      ticket's tools link to it, where the name in the sidebar is often reworded; a workspace whose
+      branch and name hold different tickets gets the branch's. Derived when a name is made, kept
+      per workspace id, so a ticket taken later renames a workspace that has a version only when
+      its name is taken on a sandbox it moves to (`renameOn`); a name another workspace holds, or
+      one queued, gets `-2`, `-3`, …; the one rule every comparison of two names in the piece
+      follows, `sameVersion` (in any letter case, as Salesforce compares names: `ABC-1234` and a
+      listed `abc-1234` are one version), and `listedEntry`, the entry of a `code list` for a
+      name), `uploader.ts` (reads
       `code watch --jsonl` lines), `status.ts` (the sandbox state from `sandbox list`, start and
       stop followed on it: each takes the configuration in force when it is asked, the folder
       whose `dw.json` is read and the id the list gives under it, and every call of its follow
@@ -1095,7 +1094,7 @@ control, ASCII boxes).
   to the commands, needs the owner's approval in Orca again; a phase that needs more stops.
 - **Captures:** `orca plugin shot . --scenario <name> --json` draws a scenario of
   `src/panel/checks.ts` (core's `found`, `configured`, `missing`, `invalidConfig`,
-  `settings`, `settingsSuffixes`, `settingsTicketKeys`, `b2cNotFound`, `b2cPathSaved` (an invented path, plainly a
+  `settings`, `settingsSuffixes`, `b2cNotFound`, `b2cPathSaved` (an invented path, plainly a
   fixture), `settingsNotKept`, `keptWorkspace`,
   `uploadingWorkspace`, the `selector…` ones and `workerTimeout`, plus each piece's, drawn over a ready setup, each on
   the view it names) with the worker on a stand-in host, without loading the plugin, into

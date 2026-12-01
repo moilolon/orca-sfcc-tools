@@ -312,8 +312,8 @@ More than one SFCC project at a time.
 **Contract.** `sandbox.status`, `sandbox.pick { workspaceId }`, `sandbox.release`,
 `sandbox.deploy`, `sandbox.reload`; event `sandbox.changed`. `core/workspaces.ts` exposes the
 uploading workspace and its code version to other pieces. Code version names are the ticket the
-workspace's name, or else its branch, holds (`ABC-1234`, with no prefix) when its project has
-ticket keys, a setting, else `<prefix><workspace slug>`, the prefix a setting; the name is stored
+workspace's branch, or else its name, holds (an upper-case key, a hyphen and digits, such as
+`ABC-1234`, with no prefix), else `ws-<workspace slug>`; no setting names them; the name is stored
 per workspace so a rename does not orphan it.
 
 **Accepted when.**
@@ -583,7 +583,8 @@ The manifest declares no setting any more.
 - **Metadata ref:** a switch to read it and a field for the ref, which keeps its default.
 - **Error reads:** how often, as a select (off, 5, 15, 30 or 60 minutes), and which log files,
   as checkboxes.
-- **Code version prefix:** a text field.
+- **Code version prefix:** none. (It was removed after this phase: a code version is named after
+  its workspace's ticket, else `ws-` and its slug.)
 
 **Out.** New settings. A settings page of the plugin's own outside the panel. Editing
 `dw.json`. Values per workspace: a project's worktrees share its values.
