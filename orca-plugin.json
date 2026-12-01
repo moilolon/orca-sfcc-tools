@@ -137,7 +137,7 @@
     "statusBarItems": [
       {
         "id": "errors-new",
-        "text": "0",
+        "text": "Errors",
         "icon": "bug",
         "tone": "warning",
         "tooltip": "New errors on the sandbox"
