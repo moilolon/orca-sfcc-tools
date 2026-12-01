@@ -1646,21 +1646,23 @@ test('a deploy that failed after it began uploading is ours: kept on its sandbox
   assert.ok(!b2c.codeVersions.some((v) => v.id === 'ABC-1234'))
 })
 
-test('a deploy whose end cannot be told (the list after it fails too) is not taken as ours: nothing is deleted on removal', async () => {
-  const { b2c, ownership } = setup({ listed: [CART, SHOP], ticketKeys: ['ABC'] })
-  b2c.fail.set('code deploy', 'b2c_failed')
-  b2c.sideEffects.set('code deploy', () => {
-    b2c.codeVersions.push({ id: 'ABC-1234', active: false })
-    b2c.fail.set('code list', 'b2c_timeout')
-  })
-  await ownership.pick(CART.id)
-  await settle()
-  b2c.fail.clear()
-  await ownership.removed(CART.id)
-  await settle()
-  assert.ok(!b2c.commands().some((command) => command.startsWith('code delete')))
-  assert.ok(b2c.codeVersions.some((v) => v.id === 'ABC-1234'), 'left on the sandbox: possibly a person’s')
-  assert.deepEqual([ownership.pendingCount(), ownership.stuckVersions()], [0, []])
+test('a deploy whose end cannot be told (the list after it fails too) is told by the next list of its sandbox: on removal, deleted if listed, nothing if not', async () => {
+  for (const uploaded of [true, false]) {
+    const { b2c, ownership } = setup({ listed: [CART, SHOP], ticketKeys: ['ABC'] })
+    b2c.fail.set('code deploy', 'b2c_failed')
+    b2c.sideEffects.set('code deploy', () => {
+      if (uploaded) b2c.codeVersions.push({ id: 'ABC-1234', active: false })
+      b2c.fail.set('code list', 'b2c_timeout')
+    })
+    await ownership.pick(CART.id)
+    await settle()
+    b2c.fail.clear()
+    await ownership.removed(CART.id)
+    await settle()
+    assert.equal(b2c.commands().includes('code delete ABC-1234 --force'), uploaded, `uploaded: ${uploaded}`)
+    assert.deepEqual(b2c.codeVersions, [], 'nothing left behind, nothing touched')
+    assert.deepEqual([ownership.pendingCount(), ownership.stuckVersions()], [0, []])
+  }
 })
 
 test('a workspace removed while its deploy runs: the copy it began is deleted once a list shows it there', async () => {
@@ -1787,4 +1789,128 @@ test('a deploy cut short by dispose starts no list after it', async () => {
   ownership.dispose()
   await settle()
   assert.equal(b2c.runs.length, before)
+})
+
+// ---------------------------------------------------------------------------------------------
+// Second review: a deploy that began after a free list, cut by a restart or with no list to tell
+// after it, is still the workspace's own when its sandbox lists the name; and the reload and a
+// restored watcher name the copy as the sandbox spells it.
+
+test('review round 2, P1: a first deploy that uploaded and was cut by a restart keeps its name: the next deploy goes over its own copy', async () => {
+  const storage = memoryStorage()
+  const first = setup({ storage, listed: [CART], ticketKeys: ['ABC'] })
+  first.b2c.hold.add('code deploy')
+  await first.ownership.pick(CART.id)
+  await settle()
+  // The upload made the version, then the worker stopped.
+  first.b2c.codeVersions.push({ id: 'ABC-1234', active: false })
+  first.ownership.dispose()
+  await settle()
+  const b2c = first.b2c
+  b2c.hold.clear()
+  const second = setup({ storage, b2c, listed: [CART], ticketKeys: ['ABC'] })
+  await second.ownership.restore()
+  await second.ownership.redeploy()
+  await settle()
+  assert.equal(second.ownership.versionOf(CART.id), 'ABC-1234', 'not renamed')
+  assert.ok(b2c.commands().includes('code deploy --code-version ABC-1234 --activate'), b2c.commands().join(' | '))
+  assert.deepEqual(
+    b2c.codeVersions.map((v) => v.id),
+    ['ABC-1234'],
+    'nothing left behind'
+  )
+})
+
+test('review round 2, P2: deploys that upload and fail with no list to tell after them never rename the workspace', async () => {
+  const { b2c, ownership } = setup({ listed: [CART], ticketKeys: ['ABC'] })
+  b2c.fail.set('code deploy', 'b2c_failed')
+  b2c.sideEffects.set('code deploy', (args) => {
+    const name = args[args.indexOf('--code-version') + 1]
+    if (!b2c.codeVersions.some((v) => v.id === name)) b2c.codeVersions.push({ id: name, active: false })
+    b2c.fail.set('code list', 'b2c_timeout')
+  })
+  for (let pick = 0; pick < 3; pick++) {
+    await ownership.pick(CART.id)
+    await settle()
+    b2c.fail.delete('code list')
+    assert.equal(ownership.versionOf(CART.id), 'ABC-1234', `pick ${pick + 1}`)
+  }
+  b2c.fail.clear()
+  b2c.sideEffects.clear()
+  await ownership.pick(CART.id)
+  await settle()
+  assert.equal(stateOf(ownership), 'watching')
+  assert.deepEqual(
+    b2c.codeVersions.map((v) => v.id),
+    ['ABC-1234']
+  )
+})
+
+test('review round 2: removed after a deploy cut by a restart, its copy is deleted when its sandbox lists it', async () => {
+  const storage = memoryStorage()
+  const first = setup({ storage, listed: [CART, SHOP], ticketKeys: ['ABC'] })
+  first.b2c.hold.add('code deploy')
+  await first.ownership.pick(CART.id)
+  await settle()
+  first.b2c.codeVersions.push({ id: 'ABC-1234', active: false })
+  first.ownership.dispose()
+  await settle()
+  const b2c = first.b2c
+  b2c.hold.clear()
+  const second = setup({ storage, b2c, listed: [CART, SHOP], ticketKeys: ['ABC'] })
+  await second.ownership.restore()
+  await second.ownership.removed(CART.id)
+  await settle()
+  assert.ok(b2c.commands().includes('code delete ABC-1234 --force'), b2c.commands().join(' | '))
+  assert.deepEqual(b2c.codeVersions, [])
+  assert.equal(second.ownership.pendingCount(), 0)
+})
+
+test('review round 2: a deploy cut on one sandbox proves nothing on another: there a listed name is a person’s', async () => {
+  const storage = memoryStorage()
+  const first = setup({ storage, listed: [CART], ticketKeys: ['ABC'] })
+  first.b2c.hold.add('code deploy')
+  await first.ownership.pick(CART.id)
+  await settle()
+  first.ownership.dispose()
+  await settle()
+  const b2c = first.b2c
+  b2c.hold.clear()
+  b2c.versionsOn(OTHER_SANDBOX).push({ id: 'ABC-1234', active: false })
+  b2c.changeSandbox(OTHER_SANDBOX)
+  const second = setup({ storage, b2c, listed: [CART], ticketKeys: ['ABC'] })
+  await second.ownership.restore()
+  await second.ownership.redeploy()
+  await settle()
+  assert.equal(second.ownership.versionOf(CART.id), 'ABC-1234-2')
+  assert.ok(!b2c.runs.some((run) => run.host === OTHER_SANDBOX && / ABC-1234( |$)/.test(run.args.join(' '))), 'the person’s version is never touched')
+  assert.ok(b2c.versionsOn(OTHER_SANDBOX).some((v) => v.id === 'ABC-1234'))
+})
+
+test('review round 2: the mark of a deploy is cleared once it lands', async () => {
+  const { storage, ownership } = setup({ listed: [CART], ticketKeys: ['ABC'] })
+  await ownership.pick(CART.id)
+  await settle()
+  assert.deepEqual(storage.data.get('sandbox.begunDeploys') ?? {}, {})
+})
+
+test('review round 2 nit: the reload and a watcher restored after a restart name the copy as the sandbox spells it', async () => {
+  const storage = memoryStorage()
+  const { b2c, ownership } = setup({ storage, listed: [CART], ticketKeys: ['ABC'] })
+  await ownership.pick(CART.id)
+  await settle()
+  b2c.onSandbox.set(SANDBOX_HOST.toLowerCase(), b2c.codeVersions.map((v) => (v.id === 'ABC-1234' ? { ...v, id: 'abc-1234' } : v)))
+  await ownership.redeploy()
+  await settle()
+  await ownership.reload()
+  await settle()
+  assert.ok(b2c.commands().includes('code activate abc-1234 --reload'), b2c.commands().join(' | '))
+  ownership.dispose()
+  const again = new FakeB2c()
+  again.codeVersions = [{ id: 'abc-1234', active: true }]
+  const second = setup({ storage, b2c: again, listed: [CART], ticketKeys: ['ABC'] })
+  await second.ownership.restore()
+  await settle()
+  assert.deepEqual(again.commands(), ['code watch --code-version abc-1234'])
+  assert.equal(second.ownership.current()?.codeVersion, 'ABC-1234', 'the workspace keeps its own spelling')
 })
