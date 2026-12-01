@@ -258,6 +258,67 @@ test('the focus moving is heard: A, then B (each with a dw.json), then notes kee
   }
 })
 
+test('review: a burst of 60 focus changes costs the whole worker a few lists, never one or three per change', async () => {
+  const shop = makeWorkspace()
+  const fix = makeWorkspace()
+  const notes = mkdtempSync(join(tmpdir(), 'sfcc-tools-notes-'))
+  try {
+    const focus = (id: string) => ({ workspaceId: id, branch: '', displayName: id, terminals: [] })
+    const rows = [
+      { id: 'w-shop', kind: 'folder', name: 'shop', path: shop, branch: null, hostId: 'local' },
+      { id: 'w-fix', kind: 'folder', name: 'fix', path: fix, branch: null, hostId: 'local' },
+      { id: 'w-notes', kind: 'folder', name: 'notes', path: notes, branch: null, hostId: 'local' }
+    ]
+    // Every list of the whole path, the worker's own handler included, over a host that takes 20 ms.
+    let lists = 0
+    let inFlight = 0
+    let most = 0
+    let focused = 'w-shop'
+    const host = mockHost({
+      capabilities: CAPABILITIES,
+      results: {
+        'workspace.list': async () => {
+          lists++
+          most = Math.max(most, ++inFlight)
+          await new Promise((resolve) => setTimeout(resolve, 20))
+          inFlight--
+          return { workspaces: rows, truncated: false }
+        },
+        'workspace.readContext': () => focus(focused)
+      }
+    })
+    const spawn = fakeSpawner((call) => call.child.finish(0, VERSION))
+    const machine = { ...MACHINE, isFile: async (path: string) => path === '/fake/bin/b2c' || existsSync(path) }
+    const worker = await mountWorker({ default: createActivate({ ...machine, spawn: spawn.spawn, pieces: [] }), deactivate }, { host })
+    assert.deepEqual((await worker.request('core.status', {})).workspace, { name: 'shop', reason: 'focused' })
+    /** Waits until no list was asked for 300 ms: the burst and everything it set off are done. */
+    const quiet = async () => {
+      for (let seen = -1; seen !== lists; ) {
+        seen = lists
+        await new Promise((resolve) => setTimeout(resolve, 300))
+      }
+    }
+    await quiet()
+    lists = 0
+    most = 0
+    // shop, fix, notes, shop…: the last one with a file is fix; the focus ends on notes.
+    const order = ['w-shop', 'w-fix', 'w-notes']
+    const events: Promise<unknown>[] = []
+    for (let i = 0; i < 60; i++) {
+      focused = order[i % 3]
+      events.push(worker.emit('workspace.changed', { context: focus(focused) }))
+    }
+    await Promise.all(events)
+    await quiet()
+    assert.ok(lists <= 6, `a few lists for the whole burst, ${lists} here`)
+    assert.ok(most <= 2, `never many at once, ${most} here`)
+    assert.deepEqual((await worker.request('core.status', {})).workspace, { name: 'fix', reason: 'kept' })
+    await worker.deactivate()
+  } finally {
+    for (const folder of [shop, fix, notes]) rmSync(folder, { recursive: true, force: true })
+  }
+})
+
 // ---------------------------------------------------------------------------------------------
 // Deactivation: every piece stops, each within its own bound
 

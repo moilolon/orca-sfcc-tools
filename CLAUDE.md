@@ -60,7 +60,10 @@ Changing it needs the owner's yes.
       A read refused before any state was told (the worker started while Orca could not say) leaves
       its reader on what it had; the first state of the project worked on told for sure is then
       told as a change of every key, once, and until it is, that project is asked again on every
-      good answer for another target and every `SETTINGS_RETRY_MS`: so the errors timer starts, the
+      good answer for another target, on every focus change, and by a retry that backs off
+      (`retryDelay`: `SETTINGS_RETRY_MS`, 5 s, then twice as long each time up to
+      `SETTINGS_RETRY_MAX_MS`, 5 minutes, where it stays and never stops, so a worker nothing asks
+      still finds its project; told, it stops): so the errors timer starts, the
       engine configures its index with its project's ref, the sandbox posts its state again and the
       panel reads the setup, whichever came first, the worker's start or the first good list. A project with nothing kept, or removed from Orca and added
       again (a new id), reads the defaults, today's: `-dev`, `-stg`, `-prd`, the ref read and
@@ -88,8 +91,15 @@ Changing it needs the owner's yes.
       local workspace focused with one, or released from uploading with one, kept by id in core's
       storage (`keptWorkspace`), let go once a whole list lacks it, it is no longer local or its
       file is gone (asked each time it is read); else the focused one. Each focus change is heard
-      (`workspace.changed`, core's one event, `focusMoved()`, taken in order and awaited by
-      `active()`), so the kept one is the last focused with a file even when nothing asked. A remote workspace is never asked about nor kept. The setup view says which
+      (`workspace.changed`, core's one event, `focusMoved()`, awaited by `active()`), so the kept
+      one is the last focused with a file even when nothing asked. A burst is coalesced: one step
+      runs at a time with one list, and the changes that come while it runs only record their
+      workspace, taken in together by one more step, the newest with a file kept; so `active()`
+      waits for at most two lists, however many changes came. A step whose list fails asks once
+      more at once, then leaves its changes to the next step (a change to no workspace too), so a
+      failed list drops none. Every change of one drain gets the same promise, and the worker reads
+      the settings and the panel's workspace again once per drain (`workspaceMoved`), so a burst of
+      60 changes costs the whole worker a few lists. A remote workspace is never asked about nor kept. The setup view says which
       workspace and why (`CoreStatus.workspace`); the status line's tooltips do not, as a name has
       no bound and a tooltip is held to `NOTICE_MAX_CHARS`), `i18n.ts` (texts, English and Spanish),
       `open-file.ts` (opens a file of a workspace at a line through `orca file open`; with
@@ -364,7 +374,11 @@ Changing it needs the owner's yes.
       named custom logger's file, which holds every level); a file of another level (`warn`,
       `info`, `debug`) holds nothing a read keeps and is not offered. The sandbox is read on its
       own every `errorsInterval` minutes of the project worked on (0: only when asked), the last
-      interval read kept while that project cannot be told. No URL host is kept: a URL is
+      interval read kept while that project cannot be told. The first read comes `START_DELAY_MS`
+      after the interval is first known: at the start, or, when the worker started while the
+      project could not be told (an unknown interval is not off), once it is told; then every
+      interval. It stays owed until it runs: an interval changed meanwhile keeps it at its time and
+      follows it, and off lets it go. No URL host is kept: a URL is
       reduced to its path, its locale segment to `<locale>`, and a host written without a scheme
       to `<host>`, in any letter case (never a file name, a `dw.*` name or a Java package);
       where the text around says it is one, two labels do: inside brackets (in a list there
@@ -683,7 +697,9 @@ Changing it needs the owner's yes.
       runs one pass at a time after each build, update and change of settings (a ref that did
       not move runs none), posts `engine.problems.changed` when the results changed, and answers
       `engine.problems` (a text, now), `engine.problems.list`, `.file`, `.open` (through
-      `src/core/open-file.ts`) and `.refresh`, every name masked. The `editor.save.before` hook
+      `src/core/open-file.ts` with `inEditor`: a type the plugin's editor takes opens there at the
+      problem's line, any other, a `steptypes.json`, through `orca file open`) and `.refresh`,
+      every name masked. The `editor.save.before` hook
       only schedules an analysis of the text saved and returns at once, never changing or
       refusing a save; a save, or a watcher's batch, that brings a file new problems
       (`newProblems`: by code and names, not place) is told in one notification of how many,
@@ -734,8 +750,8 @@ Changing it needs the owner's yes.
       `identity.ts` says so to the features that read other files (7.2). The command
       `editor.openInEditor` ("SFCC: Open in SFCC editor", `Alt+Shift+E`; `Mod+Alt+E` is AltGr
       text on Windows, so Orca never matches it on a Spanish layout) opens the file last saved in
-      the focused workspace in the editor: no host call gives the focused tab's path. The errors'
-      and the debugger's jumps open their file with `inEditor`. The piece has no panel view.
+      the focused workspace in the editor: no host call gives the focused tab's path. The errors',
+      the debugger's and the problems' jumps open their file with `inEditor`. The piece has no panel view.
       **The language features** (`features/`, phase 7.2) ask the engine through the worker
       (`requests.ts`: `engine.complete`, `.hover`, `.definition`, `.references`, `.signature`,
       `.problems`, and the editor's own `editor.open`) and draw the answers. `features.ts` routes

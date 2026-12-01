@@ -844,8 +844,10 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
         if (path === null) return { opened: false, reason: 'not_found' }
         const line = typeof raw.line === 'number' && Number.isInteger(raw.line) && raw.line > 0 ? raw.line : undefined
         const column = line && typeof raw.column === 'number' && Number.isInteger(raw.column) && raw.column > 0 ? raw.column : undefined
-        // The person pressed the button to see the file: it is brought forward.
-        const result = await openFile({ root: entry.workspace.path, path, line, column, focus: true })
+        // The person pressed the button to see the file: it is brought forward. A file of a type the
+        // plugin's editor takes opens there, at the problem's line, as the errors' and the
+        // debugger's jumps do (src/core/open-file.ts: any other type through `orca file open`).
+        const result = await openFile({ root: entry.workspace.path, path, line, column, focus: true, inEditor: true })
         if (result.opened) return { opened: true }
         if (!CANNOT_RUN.has(result.reason)) return { opened: false, reason: result.reason }
         try {

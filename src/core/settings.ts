@@ -223,8 +223,23 @@ export type CoreSettings = Settings & {
   dispose(): void
 }
 
-/** How often the project worked on is asked again while a read was refused and none was ever told. */
+/**
+ * How long after a refused read the project worked on is first asked again, while none was ever
+ * told; each later retry waits twice as long as the one before, up to `SETTINGS_RETRY_MAX_MS`.
+ */
 export const SETTINGS_RETRY_MS = 5_000
+/**
+ * The slowest pace of the retry: it never stops, so a worker started while Orca could not say still
+ * finds its project when nothing else asks (no focus change, the panel closed), at one list every
+ * five minutes at most. A focus change, the panel's setup or a good answer for another target asks
+ * at once, whatever the retry's pace.
+ */
+export const SETTINGS_RETRY_MAX_MS = 5 * 60_000
+
+/** The wait before retry number `attempt` (0 the first): `ms` doubled each time, at most `maxMs`. */
+export function retryDelay(attempt: number, ms: number, maxMs: number): number {
+  return Math.min(maxMs, ms * 2 ** Math.min(attempt, 30))
+}
 
 /** The storage keys, in core's namespace: the values per scope, and the machine's b2c path. */
 export const PROJECTS_KEY = 'settings'
@@ -329,13 +344,14 @@ export function createSettingsScope(deps: { locate: (target: ScopeTarget) => Pro
  * project is worked on) leaves its reader on what it had: the first state told for sure is then told
  * as a change of every key, once, so every reader reads it, whichever came first, the reader's start
  * or the first good list. Until it is told, the project worked on is asked again on each good answer
- * for another target, and every `retry.ms` when `retry` is given.
+ * for another target, and, when `retry` is given, by a timer that backs off: `retry.ms` after the
+ * first refusal, then twice as long each time, up to `retry.maxMs` (`retryDelay`), where it stays.
  */
 export function createSettings(deps: {
   store: Pick<Store, 'get' | 'set' | 'delete'>
   scope: SettingsScope
   token?: (scope: string) => Promise<string>
-  retry?: { ms: number; setTimer: (run: () => void, ms: number) => unknown; clearTimer: (handle: unknown) => void }
+  retry?: { ms: number; maxMs?: number; setTimer: (run: () => void, ms: number) => unknown; clearTimer: (handle: unknown) => void }
 }): CoreSettings {
   const { store } = deps
   const tokenOf = deps.token ?? (async (scope: string) => scope)
@@ -347,11 +363,14 @@ export function createSettings(deps: {
   /** A read was refused before any state was told: the first one told goes to every listener. */
   let missed = false
   let retryTimer: unknown = null
+  /** The retries armed so far, for the next one's wait (`retryDelay`). */
+  let retries = 0
   let disposed = false
 
   function stopRetry(): void {
     if (retryTimer !== null) deps.retry?.clearTimer(retryTimer)
     retryTimer = null
+    retries = 0
   }
 
   /** A read could not tell its project: when none was ever told, it is told once it can be. */
@@ -359,10 +378,11 @@ export function createSettings(deps: {
     if (told || disposed) return
     missed = true
     if (deps.retry && retryTimer === null) {
+      const { ms, maxMs = SETTINGS_RETRY_MAX_MS } = deps.retry
       retryTimer = deps.retry.setTimer(() => {
         retryTimer = null
         void compute().catch(() => undefined)
-      }, deps.retry.ms)
+      }, retryDelay(retries++, ms, Math.max(ms, maxMs)))
     }
   }
 

@@ -14,6 +14,8 @@ import {
   LOG_FILES,
   PROJECT_SETTING_KEYS,
   PROJECTS_KEY,
+  retryDelay,
+  SETTINGS_RETRY_MAX_MS,
   SETTINGS_RETRY_MS,
   projectScope,
   toHome,
@@ -359,4 +361,97 @@ test('review round 2: a good answer for another target reads the project worked 
   await settings.suffixes({ configRoot: '/work/shop' })
   for (let i = 0; i < 20 && heard.length === 0; i++) await new Promise((resolve) => setImmediate(resolve))
   assert.equal(heard.length, Object.keys(DEFAULT_SETTINGS).length)
+})
+
+test('the retry backs off while Orca cannot say: 5 s, 10 s, 20 s… up to every 5 minutes, never stopping; told, it stops and starts again from 5 s', async () => {
+  const memory = memoryStore({ [PROJECTS_KEY]: { 'project:p-shop': { errorsInterval: 15 } } })
+  let known = false
+  // A fake clock: each timer runs when the clock reaches its time.
+  let clock = 0
+  const timers: { run: () => void; at: number; ms: number; cleared: boolean }[] = []
+  const settings = createSettings({
+    store: memory.store,
+    scope: async () => (known ? { scope: 'project:p-shop', sure: true } : null),
+    retry: {
+      ms: SETTINGS_RETRY_MS,
+      maxMs: SETTINGS_RETRY_MAX_MS,
+      setTimer: (run, ms) => {
+        const timer = { run, at: clock + ms, ms, cleared: false }
+        timers.push(timer)
+        return timer
+      },
+      clearTimer: (timer) => void ((timer as { cleared: boolean }).cleared = true)
+    }
+  })
+  const heard: SettingKey[] = []
+  settings.onDidChange((key) => heard.push(key))
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+  }
+  /** Moves the clock to the next timer and runs it; answers the time it ran at. */
+  const next = async (): Promise<number> => {
+    const live = timers.filter((timer) => !timer.cleared && timer.at >= clock)
+    assert.equal(live.length, 1, 'one retry armed at a time')
+    clock = live[0].at
+    live[0].cleared = true
+    live[0].run()
+    await settle()
+    return clock
+  }
+  await assert.rejects(settings.read(), (error: unknown) => (error as { code?: string }).code === 'settings_unavailable')
+  // Other reads refused meanwhile arm nothing more, nor speed it up.
+  await assert.rejects(settings.read())
+  const ran: number[] = []
+  for (let i = 0; i < 10; i++) ran.push(await next())
+  const second = 1_000
+  assert.deepEqual(
+    timers.map((timer) => timer.ms / second),
+    [5, 10, 20, 40, 80, 160, 300, 300, 300, 300, 300],
+    'each retry twice as long as the one before, then every 5 minutes, and still armed'
+  )
+  assert.deepEqual(ran.map((at) => at / second), [5, 15, 35, 75, 155, 315, 615, 915, 1215, 1515])
+  // Orca answers: the next retry tells every key, once, and no retry is left.
+  known = true
+  await next()
+  assert.deepEqual(heard.slice().sort(), Object.keys(DEFAULT_SETTINGS).sort())
+  assert.equal(timers.filter((timer) => !timer.cleared).length, 0, 'told: nothing asked again')
+  settings.dispose()
+  // The schedule as a function: from `ms`, doubled, at most `maxMs`.
+  assert.deepEqual([0, 1, 2, 6, 7, 50, 2000].map((attempt) => retryDelay(attempt, 5_000, 300_000)), [5_000, 10_000, 20_000, 300_000, 300_000, 300_000, 300_000])
+})
+
+test('a focus change asks at once whatever the retry’s pace, and a good answer stops the retry', async () => {
+  let known = false
+  const timers: { run: () => void; ms: number; cleared: boolean }[] = []
+  const settings = createSettings({
+    store: memoryStore().store,
+    scope: async () => (known ? { scope: 'project:p-shop', sure: true } : null),
+    retry: {
+      ms: SETTINGS_RETRY_MS,
+      maxMs: SETTINGS_RETRY_MAX_MS,
+      setTimer: (run, ms) => {
+        const timer = { run, ms, cleared: false }
+        timers.push(timer)
+        return timer
+      },
+      clearTimer: (timer) => void ((timer as { cleared: boolean }).cleared = true)
+    }
+  })
+  const heard: SettingKey[] = []
+  settings.onDidChange((key) => heard.push(key))
+  await settings.refresh()
+  for (let i = 0; i < 5; i++) {
+    const timer = timers.filter((each) => !each.cleared).at(-1)
+    if (!timer) break
+    timer.cleared = true
+    timer.run()
+    for (let j = 0; j < 20; j++) await new Promise((resolve) => setImmediate(resolve))
+  }
+  assert.equal(timers.at(-1)?.ms, 160_000, 'slowed down')
+  // The worker's `workspaceMoved` on a focus change: `refresh()`, at once.
+  known = true
+  await settings.refresh()
+  assert.deepEqual(heard.slice().sort(), Object.keys(DEFAULT_SETTINGS).sort(), 'told every key, once')
+  assert.ok(timers.every((timer) => timer.cleared), 'the retry armed is let go')
+  settings.dispose()
 })
