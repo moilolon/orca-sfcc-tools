@@ -95,7 +95,11 @@ Changing it needs the owner's yes.
       one is the last focused with a file even when nothing asked. A burst is coalesced: one step
       runs at a time with one list, and the changes that come while it runs only record their
       workspace, taken in together by one more step, the newest with a file kept; so `active()`
-      waits for at most two lists, however many changes came. A remote workspace is never asked about nor kept. The setup view says which
+      waits for at most two lists, however many changes came. A step whose list fails asks once
+      more at once, then leaves its changes to the next step (a change to no workspace too), so a
+      failed list drops none. Every change of one drain gets the same promise, and the worker reads
+      the settings and the panel's workspace again once per drain (`workspaceMoved`), so a burst of
+      60 changes costs the whole worker a few lists. A remote workspace is never asked about nor kept. The setup view says which
       workspace and why (`CoreStatus.workspace`); the status line's tooltips do not, as a name has
       no bound and a tooltip is held to `NOTICE_MAX_CHARS`), `i18n.ts` (texts, English and Spanish),
       `open-file.ts` (opens a file of a workspace at a line through `orca file open`; with
@@ -373,7 +377,8 @@ Changing it needs the owner's yes.
       interval read kept while that project cannot be told. The first read comes `START_DELAY_MS`
       after the interval is first known: at the start, or, when the worker started while the
       project could not be told (an unknown interval is not off), once it is told; then every
-      interval. No URL host is kept: a URL is
+      interval. It stays owed until it runs: an interval changed meanwhile keeps it at its time and
+      follows it, and off lets it go. No URL host is kept: a URL is
       reduced to its path, its locale segment to `<locale>`, and a host written without a scheme
       to `<host>`, in any letter case (never a file name, a `dw.*` name or a Java package);
       where the text around says it is one, two labels do: inside brackets (in a list there
