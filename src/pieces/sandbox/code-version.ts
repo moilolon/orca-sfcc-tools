@@ -105,17 +105,41 @@ export function baseNameOf(workspace: { name: string; branch?: string | null }, 
 }
 
 /**
+ * The one rule by which the piece compares two code version names, wherever it does (a name taken,
+ * the version a list shows, the active one, the queue, the copies being deleted): in any letter
+ * case, as Salesforce compares them, so `ABC-1234` and a listed `abc-1234` are one version.
+ * `versionKey` is the form that rule compares; nothing else lower-cases a name.
+ */
+export function versionKey(name: string): string {
+  return name.toLowerCase()
+}
+
+/** Whether two names are one code version (`versionKey`). */
+export function sameVersion(a: string, b: string): boolean {
+  return versionKey(a) === versionKey(b)
+}
+
+/**
+ * The entry a `code list` answer gives for `name`: one spelled as `name`, else one that is the
+ * same version in another letter case (`sameVersion`). Its `id` is the name as the sandbox spells
+ * it, the one a command about that copy names.
+ */
+export function listedEntry<T extends { id?: unknown }>(listed: readonly T[], name: string): (T & { id: string }) | undefined {
+  const named = listed.filter((item): item is T & { id: string } => typeof item.id === 'string')
+  return named.find((item) => item.id === name) ?? named.find((item) => sameVersion(item.id, name))
+}
+
+/**
  * The name for a workspace that has none yet: its base name (`baseNameOf`), and `-2`, `-3`, … when
- * another workspace, or a version waiting to be deleted, already holds it, in any letter case
- * (`ABC-1234` and `abc-1234` are one name, as Salesforce compares them).
+ * another workspace, or a version waiting to be deleted, already holds it (`sameVersion`).
  */
 export function deriveName(workspace: { name: string; branch?: string | null }, naming: Naming, taken: Iterable<string>): string {
-  const used = new Set([...taken].map((name) => name.toLowerCase()))
+  const used = new Set([...taken].map(versionKey))
   const base = baseNameOf(workspace, naming)
-  if (!used.has(base.toLowerCase())) return base
+  if (!used.has(versionKey(base))) return base
   for (let n = 2; ; n++) {
     const candidate = `${base}-${n}`
-    if (!used.has(candidate.toLowerCase())) return candidate
+    if (!used.has(versionKey(candidate))) return candidate
   }
 }
 

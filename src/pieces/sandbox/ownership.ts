@@ -41,9 +41,9 @@
 //
 // A version may have a copy on several sandboxes: a queued version keeps the ids of every sandbox
 // a copy of it is left on (`pendingSandboxes`, a list per version; one id as an older worker kept
-// it is read as a list of one). When a workspace deploys (or starts deploying) on a sandbox other
-// than the one its record names, the copy on that one is queued there; one queued on the sandbox
-// it now deploys to is taken out of the queue, since it is about to be deployed over.
+// it is read as a list of one). When a workspace deploys (or starts deploying) on a sandbox, the
+// copies of its version shown its own on other sandboxes are queued there; one queued on the
+// sandbox it now deploys to is taken out of the queue, since it is about to be deployed over.
 //
 // A deletion pass runs outside the queue, so a delete and a deploy of one version on one sandbox
 // are kept apart by copy: the pass looks at the queue as it is right before each `code delete` and
@@ -55,12 +55,27 @@
 // as for a name taken there; the unsettled copy stays queued on its own sandbox. It then takes the
 // copy off the queue with no wait in between. The pass takes off the queue only what it deleted.
 // Release still stops the watcher without waiting its turn.
+//
+// A copy on a sandbox is deployed over, activated or deleted only when it is shown to be the
+// workspace's own there: a deploy of that name by the workspace on that sandbox, begun right after
+// that sandbox's list showed the name free (or over a copy shown its own), whose copy is known to
+// be there. A deploy that ended well made it; one that failed did only when a list of that sandbox
+// taken after it shows the name (the name was free when it began, so the upload created it); one
+// whose list shows nothing uploaded nothing and leaves no proof, and one no list can tell about is
+// not taken as its own either: a copy of its own may then be left behind, never a person's deleted.
+// The sandboxes a workspace's name is its own on are kept (`ownedCopies`); a deploy still running in
+// this worker counts on its sandbox until it ends. A name with no such proof on a sandbox is listed
+// there again before each use, and there it is taken: a new name, the copy there neither deployed
+// over nor queued. Only copies shown its own are queued for deletion.
+//
+// Names are compared by one rule, `sameVersion` of code-version.ts (in any letter case), and a
+// command about a copy a list shows names it as that list spells it.
 import type { JsonValue } from 'orca'
 import type { B2c, ConfigChoice, Running, RunOptions } from '../../core/b2c'
 import type { Logger, Workspace, Workspaces } from '../../core/piece'
 import type { Store } from '../../core/store'
 import { isLocal, type ListedWorkspace } from '../../core/workspaces'
-import { versionFor, type Naming, type VersionNames } from './code-version'
+import { listedEntry, sameVersion, versionFor, versionKey, type Naming, type VersionNames } from './code-version'
 import type { SandboxAction, SandboxStatus, UploadState } from './protocol'
 import { codeOf, SandboxError, type Timers } from './status'
 import { readWatchEvent } from './uploader'
@@ -85,8 +100,29 @@ const KEYS = {
   pendingRoots: 'pendingRoots',
   pendingSandboxes: 'pendingSandboxes',
   unsettled: 'unsettledCopies',
-  checked: 'checkedSandboxes'
+  owned: 'ownedCopies'
 } as const
+
+/**
+ * A deploy started by this worker: whose, of which name, on which sandbox, with the folder its
+ * dw.json is read from, and whether it still runs.
+ */
+type Flight = { workspaceId: string; name: string; sandbox: string; root: string | undefined; token: number; running: boolean }
+
+function flightKey(workspaceId: string, sandbox: string): string {
+  return `${workspaceId}\n${sandbox}`
+}
+
+/** The key under which a map keyed by version names holds `version` (`sameVersion`), else `version`. */
+function keyIn(map: Readonly<Record<string, unknown>>, version: string): string {
+  if (version in map) return version
+  return Object.keys(map).find((key) => sameVersion(key, version)) ?? version
+}
+
+/** Whether a list of version names holds `version` (`sameVersion`). */
+function holds(list: readonly string[], version: string): boolean {
+  return list.some((item) => sameVersion(item, version))
+}
 
 /** The option that names a folder to b2c. */
 function choiceOf(root: string): ConfigChoice {
@@ -184,7 +220,7 @@ function readStrings(value: unknown): Record<string, string> {
  * is never deleted again by the plugin.
  */
 export function isBeingDeleted(version: string): boolean {
-  return version.startsWith('.deleted_')
+  return versionKey(version).startsWith('.deleted_')
 }
 
 /** The ids of a `code list` answer. */
@@ -199,8 +235,8 @@ export function isActiveRefusal(error: unknown, version: string): boolean {
   if (!error || typeof error !== 'object') return false
   const { code, detail } = error as { code?: unknown; detail?: unknown }
   if (code !== 'b2c_failed' || typeof detail !== 'string') return false
-  const name = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`code version ['"‘’]${name}['"‘’] is active and can(?:not|['’]t) be changed`, 'i').test(detail)
+  const named = /code version ['"‘’]([^'"‘’]+)['"‘’] is active and can(?:not|['’]t) be changed/i.exec(detail)
+  return !!named && sameVersion(named[1], version)
 }
 
 function listedVersions(json: unknown): Record<string, unknown>[] {
@@ -245,8 +281,14 @@ export class Ownership {
    * older worker's version, which is never deleted.
    */
   private pendingSandboxes: Record<string, string[]> = {}
-  /** The sandboxes on which each workspace's version name was found free (`nameOn`), by their ids. */
-  private checked: Record<string, string[]> = {}
+  /**
+   * The sandboxes on which each workspace's version is shown to be its own (a deploy of it there,
+   * begun after a list showed the name free, whose copy is known to be there), by their ids.
+   */
+  private owned: Record<string, string[]> = {}
+  /** The deploys this worker started and has not settled, by workspace and sandbox (`flightKey`). */
+  private readonly flights = new Map<string, Flight>()
+  private flightTokens = 0
   /** Raised by every change of sandbox and every deploy taking a copy off the queue: a deletion pass drops the lists it read before it. */
   private changes = 0
   /**
@@ -362,21 +404,23 @@ export class Ownership {
 
   /** Queued versions still to be deleted, but the ones that cannot be (`stuckVersions`). */
   pendingCount(): number {
-    return this.pending.filter((version) => !this.stuck.includes(version)).length
+    return this.pending.filter((version) => !holds(this.stuck, version)).length
   }
 
   /** Queued versions that cannot be deleted: their workspace's dw.json is gone, or names another sandbox. */
   stuckVersions(): string[] {
-    return this.pending.filter((version) => this.stuck.includes(version))
+    return this.pending.filter((version) => holds(this.stuck, version))
   }
 
   /**
    * Drops, by a person's hand, a queued version that cannot be deleted, without deleting it: it
    * may stay on its sandbox. Refused for any other version.
    */
-  dropStuck(version: string): Promise<void> {
+  dropStuck(asked: string): Promise<void> {
     return this.serial(async (live) => {
-      if (!this.stuckVersions().includes(version)) throw new SandboxError('version_not_stuck')
+      // As the queue spells it.
+      const version = this.stuckVersions().find((item) => sameVersion(item, asked))
+      if (version === undefined) throw new SandboxError('version_not_stuck')
       this.pending = this.pending.filter((item) => item !== version)
       this.stuck = this.stuck.filter((item) => item !== version)
       const { [version]: _gone, ...rest } = this.pendingRoots
@@ -410,9 +454,15 @@ export class Ownership {
       this.roots = readStrings(await live(store.get<JsonValue>(KEYS.roots, {})))
       this.pendingRoots = readStrings(await live(store.get<JsonValue>(KEYS.pendingRoots, {})))
       this.pendingSandboxes = readSandboxLists(await live(store.get<JsonValue>(KEYS.pendingSandboxes, {})))
-      this.checked = readLists(await live(store.get<JsonValue>(KEYS.checked, {})))
-      this.unsettled = readSandboxLists(await live(store.get<JsonValue>(KEYS.unsettled, {})))
+      const owned = await live(store.get<JsonValue>(KEYS.owned, null))
+      // An older worker kept no proof but a whole deploy's record (its `checkedSandboxes` only said
+      // a name was once free, which proves nothing later): a deploy that ended there is the copy's.
       this.deploys = readDeploys(await live(store.get<JsonValue>(KEYS.deploys, {})))
+      if (owned === null) {
+        this.owned = Object.fromEntries(Object.entries(this.deploys).flatMap(([id, record]) => (record.complete && record.sandbox ? [[id, [record.sandbox]]] : [])))
+        await live(store.set(KEYS.owned, { ...this.owned }))
+      } else this.owned = readLists(owned)
+      this.unsettled = readSandboxLists(await live(store.get<JsonValue>(KEYS.unsettled, {})))
       const owner = readOwner(await live(store.get<JsonValue>(KEYS.owner, null)))
       if (owner) {
         this.owner = owner
@@ -527,76 +577,97 @@ export class Ownership {
   }
 
   /**
-   * The code version `workspace` deploys under on the sandbox `sandbox`. Its kept name, once that
-   * sandbox's `code list` (asked with that sandbox's id expected) showed it free, or once the name
-   * was deployed there by this workspace (its record's id) or checked there before; else a new
-   * name, derived as for a new workspace, and the old one queued for deletion on the sandbox its
-   * record names (not deletable when it names none). The sandboxes a name was checked on are kept
-   * per workspace (`checkedSandboxes`, cleared when a new name is taken), so each is asked once.
+   * The code version `workspace` deploys under on the sandbox `sandbox`. Its kept name, when its
+   * copy there is shown to be its own (`ownCopy`), with no list; else once that sandbox's
+   * `code list` (asked with that sandbox's id expected) shows it free, asked again before each use:
+   * a name merely free once proves nothing later. A name listed there is taken, whoever made it: a
+   * new name, derived as for a new workspace, and the copy there is neither deployed over nor queued.
    */
   private async nameOn(live: Live, workspace: Workspace, sandbox: string): Promise<string> {
     const kept = this.versions[workspace.id]
-    const checked = this.checked[workspace.id] ?? []
-    if (kept && (checked.includes(sandbox) || this.deploys[workspace.id]?.sandbox === sandbox)) return kept
-    // A new name, or one used elsewhere, never takes a version that is already on this sandbox.
+    if (kept && this.ownCopy(workspace.id, kept, sandbox)) return kept
     const { json } = await live(this.deps.b2c.run(['code', 'list'], { role: 'sandbox', timeoutMs: LIST_TIMEOUT_MS, sandboxId: sandbox }), CODE_LIST_LIMIT)
     const existing = listedVersions(json).flatMap((item) => (typeof item.id === 'string' ? [item.id] : []))
-    const taken = new Set(existing.map((id) => id.toLowerCase()))
-    if (kept && !taken.has(kept.toLowerCase())) {
-      this.checked = { ...this.checked, [workspace.id]: [...checked, sandbox] }
-      await live(this.deps.store.set(KEYS.checked, { ...this.checked }))
-      return kept
-    }
+    if (kept && !holds(existing, kept)) return kept
     return this.renameOn(live, workspace, sandbox, existing)
   }
 
   /**
-   * A new name for `workspace` on `sandbox`, derived as for a new workspace, never one of
-   * `existing` (that sandbox's list), queued or kept; checked there by that list. The old name is
-   * queued for deletion on the sandbox its record names (not deletable when it names none).
+   * Whether the copy of `name` on `sandbox` is shown to be the workspace's own: a deploy of it there
+   * made it (`ownedCopies`), a deploy of it there still runs in this worker, or it is the copy it
+   * left there when it moved to another sandbox, queued for deletion and not yet deleted (a queued
+   * name is never given to another workspace).
+   */
+  private ownCopy(workspaceId: string, name: string, sandbox: string): boolean {
+    if (this.owned[workspaceId]?.includes(sandbox)) return true
+    const flight = this.flights.get(flightKey(workspaceId, sandbox))
+    if (flight?.running && sameVersion(flight.name, name)) return true
+    return this.pendingSandboxes[keyIn(this.pendingSandboxes, name)]?.includes(sandbox) ?? false
+  }
+
+  /** Keeps the sandboxes a workspace's version is its own on. */
+  private async setOwned(live: Live | null, workspaceId: string, sandboxes: readonly string[]): Promise<void> {
+    const { [workspaceId]: _old, ...others } = this.owned
+    this.owned = sandboxes.length > 0 ? { ...others, [workspaceId]: [...new Set(sandboxes)] } : others
+    const write = this.deps.store.set(KEYS.owned, { ...this.owned })
+    await (live ? live(write) : this.bounded(write, HOST_LIMIT).catch(() => undefined))
+  }
+
+  /**
+   * A new name for `workspace` on `sandbox`, derived as for a new workspace by its project's settings
+   * now, never one of `existing` (that sandbox's list), queued or kept. The old name's copies shown
+   * its own are queued for deletion, each on its sandbox.
    */
   private async renameOn(live: Live, workspace: Workspace, sandbox: string, existing: string[]): Promise<string> {
     const kept = this.versions[workspace.id]
     const { [workspace.id]: _old, ...others } = this.versions
     const derived = versionFor(others, workspace, await live(this.deps.naming(workspace)), [...this.pending, ...existing, ...(kept ? [kept] : [])])
-    this.versions = derived.names
-    this.checked = { ...this.checked, [workspace.id]: [sandbox] }
-    await live(this.deps.store.set(KEYS.versions, { ...this.versions }))
-    await live(this.deps.store.set(KEYS.checked, { ...this.checked }))
     if (kept) {
       this.deps.log(`the code version ${kept} cannot be used on this sandbox: ${derived.name} instead`)
-      await this.queueVersion(live, workspace.id, kept)
+      await this.queueOwnCopies(live, workspace.id, kept)
     }
+    this.versions = derived.names
+    await live(this.deps.store.set(KEYS.versions, { ...this.versions }))
     return derived.name
   }
 
   /**
-   * Queues `version` of a workspace for deletion on the sandbox its last deploy went to (none for
-   * an older worker's version: never deleted), with the folder whose dw.json it is deleted with.
+   * Queues for deletion every copy of a workspace's `version` shown to be its own, each on its
+   * sandbox, with the folder whose dw.json it is deleted with; none is its own any more. A version an
+   * older worker deployed with no sandbox id, which nothing proves is anywhere, is queued with no
+   * sandbox: listed as not deletable, for a person to forget. A deploy still settling queues its own
+   * copy when it ends (`landed`).
    */
-  private queueVersion(live: Live, workspaceId: string, version: string): Promise<void> {
-    return this.queueCopy(live, workspaceId, version, this.deploys[workspaceId]?.sandbox ?? null)
+  private async queueOwnCopies(live: Live, workspaceId: string, version: string): Promise<void> {
+    const copies = this.owned[workspaceId] ?? []
+    for (const sandbox of copies) await this.queueCopy(live, this.roots[workspaceId], version, sandbox)
+    const record = this.deploys[workspaceId]
+    if (copies.length === 0 && record && record.sandbox === null) await this.queueCopy(live, this.roots[workspaceId], version, null)
+    await this.setOwned(live, workspaceId, [])
   }
 
   /**
    * Queues the copy of `version` on the sandbox `sandbox` (null: one no id proves where it is) for
-   * deletion there, with the folder whose dw.json it is deleted with; first, so a step stopped
-   * halfway never forgets a version undeleted. A version queued already gains that sandbox.
+   * deletion there, with the folder whose dw.json it is deleted with (`root`, its workspace's);
+   * first, so a step stopped halfway never forgets a version undeleted. A version queued already
+   * gains that sandbox. Only a copy shown to be the workspace's own is ever queued.
    */
-  private async queueCopy(live: Live, workspaceId: string, version: string, sandbox: string | null): Promise<void> {
-    const root = this.roots[workspaceId]
+  private async queueCopy(live: Live | null, root: string | undefined, asked: string, sandbox: string | null): Promise<void> {
+    const wait = <V>(work: Promise<V>) => (live ? live(work) : this.bounded(work, HOST_LIMIT))
+    // As the queue spells it, when queued already.
+    const version = this.pending.find((item) => sameVersion(item, asked)) ?? asked
     if (root !== undefined && this.pendingRoots[version] !== root) {
       this.pendingRoots = { ...this.pendingRoots, [version]: root }
-      await live(this.deps.store.set(KEYS.pendingRoots, { ...this.pendingRoots }))
+      await wait(this.deps.store.set(KEYS.pendingRoots, { ...this.pendingRoots }))
     }
     const ids = this.pendingSandboxes[version] ?? []
     if (sandbox && !ids.includes(sandbox)) {
       this.pendingSandboxes = { ...this.pendingSandboxes, [version]: [...ids, sandbox] }
-      await live(this.deps.store.set(KEYS.pendingSandboxes, { ...this.pendingSandboxes }))
+      await wait(this.deps.store.set(KEYS.pendingSandboxes, { ...this.pendingSandboxes }))
     }
     if (!this.pending.includes(version)) {
       this.pending = [...this.pending, version]
-      await live(this.deps.store.set(KEYS.pending, [...this.pending]))
+      await wait(this.deps.store.set(KEYS.pending, [...this.pending]))
     }
   }
 
@@ -617,7 +688,7 @@ export class Ownership {
     for (let looks = 0; this.isUnsettled(deploying, sandbox) || this.isDeleting(deploying, sandbox); looks++) {
       const { json } = await live(this.deps.b2c.run(['code', 'list'], { role: 'sandbox', timeoutMs: LIST_TIMEOUT_MS, sandboxId: sandbox }), CODE_LIST_LIMIT)
       const existing = listedVersions(json).flatMap((item) => (typeof item.id === 'string' ? [item.id] : []))
-      const there = existing.some((id) => id.toLowerCase() === deploying.toLowerCase())
+      const there = holds(existing, deploying)
       if (looks === 0 && !there && !this.isDeleting(deploying, sandbox)) await this.settleCopy(live, deploying, sandbox)
       else deploying = await this.renameOn(live, workspace, sandbox, existing)
     }
@@ -627,14 +698,18 @@ export class Ownership {
     this.changes++
     const removed = this.unqueueCopy(deploying, sandbox)
     if (removed) await this.storeQueue(live)
-    const earlier = this.deploys[workspace.id]?.sandbox
-    if (earlier && earlier !== sandbox && kept === deploying) await this.queueCopy(live, workspace.id, deploying, earlier)
+    const owned = kept !== undefined && sameVersion(kept, deploying) ? (this.owned[workspace.id] ?? []) : []
+    // Its own copy taken off the queue is its own again; those it leaves on other sandboxes are
+    // queued there.
+    const elsewhere = owned.filter((id) => id !== sandbox)
+    for (const other of elsewhere) await this.queueCopy(live, this.roots[workspace.id], deploying, other)
+    if (removed || elsewhere.length > 0) await this.setOwned(live, workspace.id, [...owned.filter((id) => id === sandbox), ...(removed ? [sandbox] : [])])
     return deploying
   }
 
   /** Whether the copy of `version` on `sandbox` had a delete started that did not end cleanly. */
   private isUnsettled(version: string, sandbox: string): boolean {
-    return this.unsettled[version]?.includes(sandbox) ?? false
+    return this.unsettled[keyIn(this.unsettled, version)]?.includes(sandbox) ?? false
   }
 
   /**
@@ -643,12 +718,12 @@ export class Ownership {
    * no delete of this worker is running, and the stored mark covers the one cut short.
    */
   private isDeleting(version: string, sandbox: string): boolean {
-    return this.deletesInFlight.get(sandbox)?.has(version.toLowerCase()) ?? false
+    return this.deletesInFlight.get(sandbox)?.has(versionKey(version)) ?? false
   }
 
   /** Records a delete issued on `sandbox` until the b2c call itself returns, however it ends. */
   private whileDeleting<T>(version: string, sandbox: string, call: Promise<T>): Promise<T> {
-    const key = version.toLowerCase()
+    const key = versionKey(version)
     const running = this.deletesInFlight.get(sandbox) ?? new Set<string>()
     running.add(key)
     this.deletesInFlight.set(sandbox, running)
@@ -661,7 +736,8 @@ export class Ownership {
   }
 
   /** Marks the copy unsettled, in memory at once; answers the write of it to storage. */
-  private markUnsettled(version: string, sandbox: string): Promise<void> {
+  private markUnsettled(asked: string, sandbox: string): Promise<void> {
+    const version = keyIn(this.unsettled, asked)
     const ids = this.unsettled[version] ?? []
     if (!ids.includes(sandbox)) this.unsettled = { ...this.unsettled, [version]: [...ids, sandbox] }
     return this.writeUnsettled()
@@ -678,7 +754,8 @@ export class Ownership {
   }
 
   /** The copy is settled (its delete ended, or it is gone or renamed): no longer unsettled. */
-  private settleCopy(live: Live | null, version: string, sandbox: string): Promise<void> {
+  private settleCopy(live: Live | null, asked: string, sandbox: string): Promise<void> {
+    const version = keyIn(this.unsettled, asked)
     const left = (this.unsettled[version] ?? []).filter((id) => id !== sandbox)
     const { [version]: _gone, ...others } = this.unsettled
     this.unsettled = left.length > 0 ? { ...others, [version]: left } : others
@@ -690,7 +767,8 @@ export class Ownership {
    * Takes the copy of `version` on `sandbox` off the queue, in memory and at once; the version
    * leaves the queue once it has no copy left. Answers whether it was queued.
    */
-  private unqueueCopy(version: string, sandbox: string): boolean {
+  private unqueueCopy(asked: string, sandbox: string): boolean {
+    const version = keyIn(this.pendingSandboxes, asked)
     const ids = this.pendingSandboxes[version]
     if (!ids?.includes(sandbox)) return false
     const left = ids.filter((id) => id !== sandbox)
@@ -715,7 +793,7 @@ export class Ownership {
   /** Whether the owner deploys or uploads `version` on `sandbox`: never a copy to delete. */
   private ownedOn(version: string, sandbox: string): boolean {
     const owner = this.owner
-    return !!owner && owner.codeVersion === version && this.deploys[owner.workspaceId]?.sandbox === sandbox
+    return !!owner && sameVersion(owner.codeVersion, version) && this.deploys[owner.workspaceId]?.sandbox === sandbox
   }
 
   /**
@@ -780,7 +858,7 @@ export class Ownership {
    */
   private async afterFailedReload(owner: { workspaceId: string; codeVersion: string }, sandbox: string): Promise<void> {
     const generation = this.generation
-    const active = await this.activeOn(owner.codeVersion, sandbox, new AbortController().signal)
+    const { active } = await this.activeOn(owner.codeVersion, sandbox, new AbortController().signal)
     if (active !== false) return
     await this.serial(async (live) => {
       const now = this.owner
@@ -877,10 +955,11 @@ export class Ownership {
       await live(this.deps.store.delete(KEYS.owner))
       await live(this.deps.workspaces.setUploading(null))
     }
-    // The version is queued first, so a step stopped halfway never forgets a version undeleted,
-    // with the folder whose dw.json it is deleted with.
-    if (version) await this.queueVersion(live, workspaceId, version)
-    for (const key of ['versions', 'deploys', 'projects', 'roots', 'checked'] as const) {
+    // Its copies shown its own are queued first, so a step stopped halfway never forgets a version
+    // undeleted, with the folder whose dw.json it is deleted with. A deploy of it that is settling
+    // queues its own copy once it ends, if a list shows it there (`landed`).
+    if (version) await this.queueOwnCopies(live, workspaceId, version)
+    for (const key of ['versions', 'deploys', 'projects', 'roots', 'owned'] as const) {
       const map = this[key] as Record<string, unknown>
       if (!(workspaceId in map)) continue
       const { [workspaceId]: _gone, ...rest } = map
@@ -953,7 +1032,8 @@ export class Ownership {
       } catch (error) {
         return codeOf(error) === 'sandbox_changed' ? 'blocked' : { failure: codeOf(error) }
       }
-      const entry = isBeingDeleted(version) ? undefined : listed.find((item) => item.id === version)
+      // The copy as the sandbox spells it (`sameVersion`): the delete names it so.
+      const entry = isBeingDeleted(version) ? undefined : listedEntry(listed, version)
       if (entry?.active === true) return 'waiting'
       // Right before the delete, from the queue as it is now and not as the pass began: still
       // queued for this sandbox, and not what the owner deploys or uploads there. From this look to
@@ -984,7 +1064,7 @@ export class Ownership {
       }
       try {
         // Recorded as issued at once, and until b2c returns (not until the bound below gives up on it).
-        const deleting = this.whileDeleting(version, sandbox, this.deps.b2c.run(['code', 'delete', version, '--force'], { role: 'sandbox', timeoutMs: DELETE_TIMEOUT_MS, sandboxId: sandbox, ...choiceOf(root) }))
+        const deleting = this.whileDeleting(version, sandbox, this.deps.b2c.run(['code', 'delete', entry.id, '--force'], { role: 'sandbox', timeoutMs: DELETE_TIMEOUT_MS, sandboxId: sandbox, ...choiceOf(root) }))
         await this.bounded(deleting, {
           ms: DELETE_TIMEOUT_MS,
           code: 'b2c_timeout'
@@ -1038,22 +1118,70 @@ export class Ownership {
     this.deps.onChange()
   }
 
-  /** The versions on the sandbox the dw.json of `root` names, refused when it is not `sandbox`. */
-  private async listVersions(root: string, sandbox: string): Promise<Record<string, unknown>[]> {
-    const { json } = await this.bounded(this.deps.b2c.run(['code', 'list'], { role: 'sandbox', timeoutMs: LIST_TIMEOUT_MS, sandboxId: sandbox, ...choiceOf(root) }), CODE_LIST_LIMIT)
+  /**
+   * The versions on the sandbox the dw.json of `root` names (none named: the one `configRoot()`
+   * names), refused when it is not `sandbox`.
+   */
+  private async listVersions(root: string | undefined, sandbox: string): Promise<Record<string, unknown>[]> {
+    const { json } = await this.bounded(this.deps.b2c.run(['code', 'list'], { role: 'sandbox', timeoutMs: LIST_TIMEOUT_MS, sandboxId: sandbox, ...(root !== undefined ? choiceOf(root) : {}) }), CODE_LIST_LIMIT)
     return listedVersions(json)
   }
 
   /**
-   * Whether `version` is still on the sandbox under its own name, after a delete that failed, with
-   * the same dw.json as the delete. A list that cannot be read says it may be: the version stays
-   * queued.
+   * Whether `version` is still on the sandbox under its own name (`sameVersion`), after a delete
+   * that failed, with the same dw.json as the delete. A list that cannot be read says it may be:
+   * the version stays queued.
    */
   private async stillListed(version: string, root: string, sandbox: string): Promise<boolean> {
     try {
-      return (await this.listVersions(root, sandbox)).some((item) => item.id === version)
+      return listedEntry(await this.listVersions(root, sandbox), version) !== undefined
     } catch {
       return true
+    }
+  }
+
+  /**
+   * Whether the deploy of `flight` began uploading: a list of its sandbox, taken after it failed,
+   * shows its name (free when it began: the upload made it). False when it does not; null when no
+   * list can say.
+   */
+  private async uploadedBy(flight: Flight): Promise<boolean | null> {
+    try {
+      return listedEntry(await this.listVersions(flight.root, flight.sandbox), flight.name) !== undefined
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * A deploy this worker started has ended, its copy on its sandbox there (`there`: it ended well,
+   * or a list after its failure shows the name), not there (a list shows none: it uploaded
+   * nothing), or unknown (null: no list could say). When the workspace still has that name and
+   * deploys on that sandbox, the copy is its own there or not; when it has another name now, was
+   * removed or moved to another sandbox, a copy it left there is queued for deletion there. Unknown
+   * changes nothing: never taken as its own on no proof, so at worst a copy of its own is left on
+   * the sandbox, never a person's deleted. A later deploy of the same name there settles it instead.
+   */
+  private async landed(live: Live, flight: Flight, there: boolean | null): Promise<void> {
+    const key = flightKey(flight.workspaceId, flight.sandbox)
+    const current = this.flights.get(key)
+    if (current?.token === flight.token) this.flights.delete(key)
+    else if (current && sameVersion(current.name, flight.name)) return
+    if (there === null) {
+      this.deps.log(`whether a deploy began uploading to ${flight.name} cannot be told: it is not taken as the workspace's`)
+      return
+    }
+    const id = flight.workspaceId
+    const name = this.versions[id]
+    const owned = this.owned[id] ?? []
+    if (name !== undefined && sameVersion(name, flight.name) && this.deploys[id]?.sandbox === flight.sandbox) {
+      if (there && !owned.includes(flight.sandbox)) await this.setOwned(live, id, [...owned, flight.sandbox])
+      else if (!there && owned.includes(flight.sandbox)) await this.setOwned(live, id, owned.filter((sandbox) => sandbox !== flight.sandbox))
+      return
+    }
+    if (there) {
+      await this.queueCopy(live, flight.root, flight.name, flight.sandbox)
+      void this.deletePending()
     }
   }
 
@@ -1086,6 +1214,10 @@ export class Ownership {
    */
   private deploy(generation: number, workspace: Workspace | ListedWorkspace, codeVersion: string, sandbox: string): void {
     if (this.disposed) return
+    // Begun after its sandbox's list showed the name free, or over a copy shown its own: until it
+    // ends, its copy there counts as the workspace's (`ownCopy`).
+    const flight: Flight = { workspaceId: workspace.id, name: codeVersion, sandbox, root: this.roots[workspace.id], token: ++this.flightTokens, running: true }
+    this.flights.set(flightKey(workspace.id, sandbox), flight)
     const controller = new AbortController()
     this.deploying = controller
     this.state = 'deploying'
@@ -1093,13 +1225,15 @@ export class Ownership {
     this.restored = false
     this.deps.onChange()
     const signal = controller.signal
-    const run = async (): Promise<void> => {
+    const run = async (): Promise<string> => {
       // A version already active cannot be activated again (b2c's SCAPI backend refuses it after
       // the upload): its cartridges go up without `--activate`, into the version that runs, as the
       // watcher's own uploads do. Nothing is activated or reloaded by itself: b2c's reload passes
       // through another version of the sandbox, which only a person's Reload may do.
-      const active = await this.activeOn(codeVersion, sandbox, signal)
+      const { active, id } = await this.activeOn(codeVersion, sandbox, signal)
       if (signal.aborted) throw new SandboxError('aborted')
+      // Its copy as the sandbox spells it, when the list shows one; else its own name.
+      const target = id ?? codeVersion
       const options: RunOptions = {
         role: 'sandbox',
         // The sandbox the pick or redeploy began on, checked on the read this deploy uses.
@@ -1109,31 +1243,44 @@ export class Ownership {
         timeoutMs: DEPLOY_TIMEOUT_MS
       }
       if (active) {
-        await this.deps.b2c.run(['code', 'deploy', '--code-version', codeVersion], options)
-        return
+        await this.deps.b2c.run(['code', 'deploy', '--code-version', target], options)
+        return target
       }
       try {
-        await this.deps.b2c.run(['code', 'deploy', '--code-version', codeVersion, '--activate'], options)
+        await this.deps.b2c.run(['code', 'deploy', '--code-version', target, '--activate'], options)
       } catch (error) {
         // The list could not say, or the version became active meanwhile: the cartridges went up.
-        if (!isActiveRefusal(error, codeVersion)) throw error
-        this.deps.log(`the code version ${codeVersion} was already active: deployed into it`)
+        if (!isActiveRefusal(error, target)) throw error
+        this.deps.log(`the code version ${target} was already active: deployed into it`)
       }
+      return target
     }
     void run()
       .then(
-        () =>
-          this.serial(async (live) => {
+        (target) => {
+          flight.running = false
+          return this.serial(async (live) => {
+            // A whole deploy: its copy is there, whatever came since.
+            await this.landed(live, flight, true)
             if (generation !== this.generation) return
             this.deploying = null
             await this.setDeploy(live, workspace.id, { at: this.deps.timers.now(), complete: true, sandbox })
             this.deps.onNotice?.({ kind: 'deployed', workspace: workspace.name, codeVersion })
             // Another version is active now: a queued one may be deleted.
             void this.deletePending()
-            if (generation === this.generation) await this.watch(generation, workspace, codeVersion, false, sandbox)
-          }),
-        (error) =>
-          this.serial(async () => {
+            if (generation === this.generation) await this.watch(generation, workspace, target, false, sandbox)
+          })
+        },
+        (error) => {
+          flight.running = false
+          // Whether it began uploading, by a list of its sandbox now; then, in turn, whose the copy is.
+          // Nothing runs after `dispose()`: such a copy is not taken as its own.
+          if (!this.disposed) {
+            void this.uploadedBy(flight)
+              .then((there) => this.serial((live) => this.landed(live, flight, there)))
+              .catch(() => undefined)
+          }
+          return this.serial(async () => {
             if (generation !== this.generation) return
             this.deploying = null
             const code = codeOf(error)
@@ -1141,21 +1288,23 @@ export class Ownership {
             this.deps.onNotice?.({ kind: 'deployFailed', workspace: workspace.name, code })
             this.fail(code)
           })
+        }
       )
       .catch(() => undefined)
   }
 
   /**
    * Whether `version` is the active one on `sandbox`, by one `code list` of it (its id expected,
-   * bounded like every list); null when the list cannot say, and then nothing is guessed.
+   * bounded like every list), and the name the list spells it with (`sameVersion`), null when not
+   * listed; `active` null when the list cannot say, and then nothing is guessed.
    */
-  private async activeOn(version: string, sandbox: string, signal: AbortSignal): Promise<boolean | null> {
+  private async activeOn(version: string, sandbox: string, signal: AbortSignal): Promise<{ active: boolean | null; id: string | null }> {
     try {
       const { json } = await this.bounded(this.deps.b2c.run(['code', 'list'], { role: 'sandbox', timeoutMs: LIST_TIMEOUT_MS, sandboxId: sandbox, signal }), CODE_LIST_LIMIT)
-      const entry = listedVersions(json).find((item) => typeof item.id === 'string' && item.id.toLowerCase() === version.toLowerCase())
-      return entry?.active === true
+      const entry = listedEntry(listedVersions(json), version)
+      return { active: entry?.active === true, id: entry?.id ?? null }
     } catch {
-      return null
+      return { active: null, id: null }
     }
   }
 
