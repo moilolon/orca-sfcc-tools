@@ -615,8 +615,12 @@ test('the status bar counts the sandbox’s new errors, hidden at zero', async (
     await waitFor(() => updates().length > 0, 'the first count')
     assert.deepEqual(updates().at(-1), { id: STATUS_ITEM, text: '0', tooltip: 'New errors on the sandbox: 0', visible: false })
     const list = await readNow(worker, { role: 'sandbox' })
-    // The count is read from the data folder once the read ended: it follows a moment after.
-    await waitFor(() => updates().at(-1)?.text === '5', 'the count follows the read')
+    // The read tells two changes, when it starts and when it ends, each posted and then counted
+    // on the status bar from the data folder, a moment after the read itself ended. The one told
+    // at its start may already count the read's five (the seen list is written before it counts),
+    // so a '5' alone does not say the end's count has landed: wait for both.
+    const sandboxPosts = () => worker.posts.filter((post) => post.event === 'errors.changed' && (post.payload as { role?: string }).role === 'sandbox')
+    await waitFor(() => sandboxPosts().length === 2 && updates().length === 3, 'the count follows the read')
     assert.deepEqual(updates().at(-1), { id: STATUS_ITEM, text: '5', tooltip: 'New errors on the sandbox: 5', visible: true })
     const before = updates().length
     await readNow(worker, { role: 'development' })

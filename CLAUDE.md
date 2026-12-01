@@ -96,8 +96,21 @@ Changing it needs the owner's yes.
       runs at a time with one list, and the changes that come while it runs only record their
       workspace, taken in together by one more step, the newest with a file kept; so `active()`
       waits for at most two lists, however many changes came. A step whose list fails asks once
-      more at once, then leaves its changes to the next step (a change to no workspace too), so a
-      failed list drops none. Every change of one drain gets the same promise, and the worker reads
+      more at once, then leaves its changes to the next step (a change to no workspace too) or to
+      the next `active()`, which takes them in with its own list (again, while a drain that ran
+      meanwhile carried more) before it reads the focus, so a failed list drops none. Every event
+      that may keep a workspace takes a tick when it happens (a focus change when Orca tells it, a
+      release when it is asked, `active()`'s read of the focus when it starts), and only a newer
+      tick replaces what is kept, whatever order their writes land in (every read and write of the
+      kept id goes in turn, each one's read, check and write ended before the next reads, so a
+      stale read never skips a write; `active()` reads the kept id in that turn too, and reads
+      again once a change that came while it read is taken in): a release keeps the
+      workspace released over every change made before it, never over one made after it, even
+      while it reads storage. So the kept one is never older than one list per change would keep,
+      but for a workspace removed before its changes are taken in: whether it had a file cannot be
+      asked any more, so it is skipped and the newest one still listed with a file is kept, where
+      one list per change would have kept it and then let it go. Every change of one drain gets
+      the same promise, and the worker reads
       the settings and the panel's workspace again once per drain (`workspaceMoved`), so a burst of
       60 changes costs the whole worker a few lists. A remote workspace is never asked about nor kept. The setup view says which
       workspace and why (`CoreStatus.workspace`); the status line's tooltips do not, as a name has
@@ -580,7 +593,11 @@ Changing it needs the owner's yes.
       setup view refuses a metadata ref by the same rule) and the path is relative with no leading `-` or `..`; `git.exe`
       only, no shell, in the workspace, with `GIT_OPTIONAL_LOCKS=0` and `GIT_NO_LAZY_FETCH=1`, a
       timeout and an output cap; stderr is never kept, a failure is a code (`GitFailure`). It
-      writes nothing. The worker (`worker.ts`) indexes the workspace the plugin works on
+      writes nothing. Its `stop()` kills every git still running and waits for each to exit (at
+      most `GIT_STOP_BOUND_MS`), and starts none after: the engine stops the reader of an index it
+      drops, and on dispose every reader it made and has not stopped (one a retarget holds out of
+      its list included), and awaits them, so no git is left with a workspace's folder as its
+      working directory (Windows then refuses to remove it). The worker (`worker.ts`) indexes the workspace the plugin works on
       (`activeWorkspace()`: the uploading one, else the focused one with a configuration file,
       else the last one that had one), when local; `engine.index.status` answers at once and
       starts a build on its own when the target changed. The indexes and problems of the last
@@ -791,7 +808,9 @@ Changing it needs the owner's yes.
       `setValueSource`), the value comes first in the same box, the language hover under it;
       otherwise the language hover alone; each part is drawn as it comes. The index not ready, another workspace indexed, or a file too large is said once
       per state in a hint at the caret. `latency.test.ts` prints the time from the key to the
-      drawn answer on 3,000-line files, with canned answers and with the real engine.
+      drawn answer on 3,000-line files, with canned answers and with the real engine, each
+      feature's median held to its bound by its best of up to three rounds (a round runs only
+      while a bound is missed), so one loaded moment of a busy machine fails nothing.
       **Breakpoints** (phase 7.3, `debug/`, started by `attachDebug` in `app.ts`): for a named
       file only, `controller.ts` draws the store's lines in the mark column, by shape and in a
       tooltip (a disc verified, a ring not verified, a ring with a dot with no session, a dashed

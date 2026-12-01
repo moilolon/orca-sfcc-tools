@@ -43,7 +43,7 @@ import { activeWorkspace, isLocal } from '../../core/workspaces'
 import { CheckoutIndex, DEFAULT_METADATA_REF, type CheckoutSettings, type RefReader } from './checkout/checkout'
 import { diskFiles, watchCheckout, type Watcher } from './checkout/disk'
 import { normalizePath, skippedPath, type CheckoutFiles } from './checkout/files'
-import { createGitReader } from './checkout/git'
+import { createGitReader, type StoppableRefReader } from './checkout/git'
 import { MemoryFiles } from './checkout/memory'
 import { MAX_PARSED_CHARACTERS } from './checkout/scan'
 import { createDescriber, type Describer } from './dw/describe'
@@ -206,6 +206,14 @@ type Entry = {
   version: number
   /** Dropped from the indexes kept: its passes stop. */
   dropped: boolean
+  /** The reader of its git ref: stopped when the entry is dropped or the piece disposed. */
+  git: RefReader
+}
+
+/** Stops the git processes `reader` still runs, when it can (`StoppableRefReader`); never throws. */
+async function stopGit(reader: RefReader): Promise<void> {
+  const stop = (reader as Partial<StoppableRefReader>).stop
+  if (typeof stop === 'function') await stop.call(reader).catch(() => undefined)
 }
 
 /**
@@ -256,6 +264,8 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
       let posted = ''
       /** The indexes kept, the current one first. */
       const entries: Entry[] = []
+      /** The git reader of every index made and not stopped yet, whether or not it is in `entries` now. */
+      const readers = new Set<RefReader>()
       let current: Entry | null = null
       let watcher: Watcher | null = null
       let pending = new Set<string>()
@@ -429,8 +439,9 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
         return entry.analysedAt === null ? 'analysing' : 'ready'
       }
 
-      function newEntry(workspace: Workspace, index: CheckoutIndex, checkout: CheckoutFiles, applied: Required<CheckoutSettings>): Entry {
+      function newEntry(workspace: Workspace, index: CheckoutIndex, checkout: CheckoutFiles, applied: Required<CheckoutSettings>, reader: RefReader): Entry {
         const entry: Entry = {
+          git: reader,
           workspace,
           index,
           state: 'building',
@@ -456,7 +467,12 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
 
       /** Keeps the last `KEPT_INDEXES` entries, the current one first; the others stop and go. */
       function trimEntries(): void {
-        for (const entry of entries.splice(KEPT_INDEXES)) entry.dropped = true
+        for (const entry of entries.splice(KEPT_INDEXES)) {
+          entry.dropped = true
+          // Its git, if one runs, is stopped: none is left with that folder as its working directory.
+          readers.delete(entry.git)
+          void stopGit(entry.git)
+        }
       }
 
       function stopWatching(): void {
@@ -622,7 +638,9 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
           const lookup = await dw
           const checkout = files(workspace.path)
           const applied = await settingsFor(workspace)
-          entry = newEntry(workspace, new CheckoutIndex(checkout, { ...applied, git: git(workspace.path), dw: lookup }), checkout, applied)
+          const reader = git(workspace.path)
+          readers.add(reader)
+          entry = newEntry(workspace, new CheckoutIndex(checkout, { ...applied, git: reader, dw: lookup }), checkout, applied, reader)
         }
         entries.unshift(entry)
         trimEntries()
@@ -995,6 +1013,12 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
           described.clear()
           failed.clear()
           for (const disposable of disposables) disposable.dispose()
+          // Every git still running is killed and waited for (bounded), so the worker's
+          // deactivation ends with no git holding a workspace's folder: the reader of every index
+          // ever made and not stopped yet, a kept one taken out of the list by a retarget included.
+          const stopping = [...readers].map(stopGit)
+          readers.clear()
+          return Promise.all(stopping).then(() => undefined)
         }
       }
     }

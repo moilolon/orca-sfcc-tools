@@ -2,6 +2,7 @@
 // workspace it indexes, that `engine.index.status` never waits for a build, the watcher's changes
 // taken in, the settings, and a workspace on another host.
 import { assert, mockHost, mountWorker, test, type MockHost } from 'orca/testing'
+import { EventEmitter } from 'node:events'
 import { cpSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,6 +15,7 @@ import { createWorkspaces } from '../../core/workspaces'
 import type { B2c } from '../../core/b2c'
 import { GitError, type RefReader } from './checkout/checkout'
 import { diskFiles, watchCheckout } from './checkout/disk'
+import { createGitReader, type GitChild } from './checkout/git'
 import type { CheckoutFiles } from './checkout/files'
 import { MemoryFiles } from './checkout/memory'
 import { fixtureFiles, FakeRef } from './checkout/testing'
@@ -228,6 +230,44 @@ test('a watcher that stops on its own is replaced at once, and dispose stops eve
   assert.equal((await ready()).watching, true)
   await dispose()
   assert.ok(watched[1].disposed)
+})
+
+test('dispose kills the git the engine started and resolves once it exited: none is left in the workspace’s folder', async () => {
+  // A git that answers nothing until it is killed, as one held by a busy repository.
+  const children: (EventEmitter & GitChild & { killed: boolean; exited: boolean; cwd: string })[] = []
+  const reader = (root: string) =>
+    createGitReader(root, {
+      platform: 'linux',
+      env: { PATH: '/usr/bin' },
+      isFile: async (path) => path === '/usr/bin/git',
+      spawn: (_file, _args, options) => {
+        const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), killed: false, exited: false, cwd: options.cwd }) as unknown as EventEmitter & GitChild & { killed: boolean; exited: boolean; cwd: string }
+        child.kill = () => {
+          child.killed = true
+          // The process exits a moment after it is killed.
+          setTimeout(() => {
+            child.exited = true
+            child.emit('close', null)
+          }, 20)
+          return true
+        }
+        children.push(child)
+        return child
+      }
+    })
+  // A checkout with no site archive reads its paths from the ref: git is asked whether it names a commit.
+  const files = fixtureFiles()
+  files.delete('sites')
+  const { status, dispose } = await mount(hostFor('w-shop', { metadataRef: 'origin/main' }), { 'C:/work/shop': files }, { git: reader })
+  for (let i = 0; i < 2000 && children.length === 0; i++) {
+    await status()
+    await settle()
+  }
+  assert.equal(children.length, 1, 'a git runs in the workspace')
+  assert.equal(children[0].cwd, 'C:/work/shop')
+  await dispose()
+  assert.ok(children[0].killed, 'killed on dispose')
+  assert.ok(children[0].exited, 'and its exit waited for: no git is left running in the folder')
 })
 
 test('a folder that is gone says so, is looked for on each request and every FOLDER_RETRY_MS, and is indexed again once back', async () => {

@@ -3,7 +3,10 @@
 // never shown; then the checkout index's git-ref source over it.
 import { assert, test } from 'orca/testing'
 import { EventEmitter } from 'node:events'
-import { readFileSync } from 'node:fs'
+import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { CheckoutIndex, GitError } from './checkout'
 import { createGitReader, findGit, gitEnvironment, unquoteGitPath, validGitPath, validRef, type GitChild, type GitSpawnOptions } from './git'
 import { MemoryFiles } from './memory'
@@ -126,6 +129,64 @@ test('git is stopped past its timeout and past the output cap', async () => {
   const large = reader((call) => call.child.finish(0, 'x'.repeat(2000)), { maxBytes: 1000 })
   await assert.rejects(large.git.list(COMMIT, ''), coded('git_output_too_large'))
   assert.ok(large.calls[0].child.killed)
+})
+
+test('stop() kills every git still running and waits for it to exit; nothing starts after it', async () => {
+  const { git, calls } = reader(() => {})
+  const asked = git.commit('main')
+  // findGit is asked first: wait for the spawn.
+  for (let i = 0; i < 100 && calls.length === 0; i++) await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(calls.length, 1)
+  let stopped = false
+  const stopping = git.stop().then(() => (stopped = true))
+  assert.ok(calls[0].child.killed, 'killed at once')
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(stopped, false, 'waits for the exit')
+  calls[0].child.emit('close', null)
+  await stopping
+  await assert.rejects(asked, coded('git_failed'))
+  await assert.rejects(git.commit('main'), coded('git_failed'))
+  assert.equal(calls.length, 1, 'no git starts once stopped')
+  // With nothing running, stop() returns at once.
+  await reader(() => {}).git.stop()
+})
+
+test('stop() with a real process: once it resolves the process is gone and its working folder can be removed', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'sfcc-tools-git-'))
+  let child: ChildProcess | null = null
+  let running: Promise<unknown> | null = null
+  try {
+    const git = createGitReader(folder, {
+      platform: process.platform,
+      // The worker's environment, which the stand-in needs to start at all, without the test
+      // runner's own variables (a child would run as one of its tests).
+      env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('NODE_'))),
+      isFile: async () => true,
+      // A process that outlives the test unless stopped, standing in for a slow git. It says when
+      // it runs, so the folder is surely its working directory before anything is checked.
+      spawn: (_file, _args, options) => {
+        const started = nodeSpawn(process.execPath, ['-e', "process.stdout.write('ready'); setTimeout(() => {}, 60000)"], options)
+        running = new Promise((resolve) => started.stdout?.once('data', resolve))
+        return (child = started) as unknown as GitChild
+      }
+    })
+    const asked = git.commit('main').catch(() => null)
+    for (let i = 0; i < 1000 && !child; i++) await new Promise((resolve) => setImmediate(resolve))
+    const started = child as unknown as ChildProcess
+    assert.equal(typeof started.pid, 'number', 'started')
+    await running
+    // What the engine's dispose once left behind: Windows refuses to remove a folder that a live
+    // process has as its working directory.
+    if (process.platform === 'win32') assert.throws(() => rmSync(folder, { recursive: true }), (error: unknown) => ['EPERM', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? ''))
+    await git.stop()
+    assert.notEqual(started.exitCode ?? started.signalCode, null, 'it exited')
+    await asked
+    // Gone, it holds the folder no more.
+    rmSync(folder, { recursive: true })
+  } finally {
+    ;(child as ChildProcess | null)?.kill()
+    rmSync(folder, { recursive: true, force: true, maxRetries: 10 })
+  }
 })
 
 test('the checkout index reads its paths from the ref through the git reader when the checkout has no site archive', async () => {
