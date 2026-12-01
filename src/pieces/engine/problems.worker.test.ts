@@ -4,10 +4,11 @@
 // save hook that only schedules, and the notice: how many, never what, at most once a minute per
 // file, after a save and after an edit the watcher sees.
 import { assert, mockHost, mountWorker, test, type MockHost } from 'orca/testing'
+import { win32 } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { translator } from '../../core/i18n'
 import type { B2c } from '../../core/b2c'
-import type { OpenFileRequest } from '../../core/open-file'
+import { createOpenFile, EditorOpens, type OpenFileRequest } from '../../core/open-file'
 import type { PieceContext } from '../../core/piece'
 import { createStore } from '../../core/store'
 import { createWorkspaces } from '../../core/workspaces'
@@ -19,7 +20,7 @@ import type { EngineProblems, ProblemsList, ProblemsOfFile } from './protocol'
 import { committedDw } from './query/testing'
 import { createEnginePiece, DEBOUNCE_MS, NOTICE_INTERVAL_MS, type EngineDeps } from './worker'
 import { bridgedOrca } from '../../core/bridge'
-import { storedSettings, throughOrca } from '../../core/test-support'
+import { fakeSpawner, storedSettings, throughOrca } from '../../core/test-support'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 const SHOP = { id: 'w-shop', kind: 'worktree', name: 'Shop', path: 'C:/work/shop', branch: 'main', hostId: 'local' }
@@ -152,14 +153,58 @@ test('after the build a pass finds the problems: counts posted, a page of files,
   )
 })
 
-test('engine.problems.open opens the file at the problem’s line through Orca’s command line, bringing the person to it', async () => {
+test('engine.problems.open opens the file at the problem’s line in the plugin’s editor, bringing the person to it', async () => {
   const { worker, analysed, opened } = await mount(hostFor('w-shop'), { 'C:/work/shop': problemFiles() })
   await analysed()
   assert.deepEqual(await worker.request('engine.problems.open', { path: ATTRIBUTES, line: 16, column: 31 }), { opened: true })
-  assert.deepEqual(opened, [{ root: 'C:/work/shop', path: ATTRIBUTES, line: 16, column: 31, focus: true }])
+  assert.deepEqual(opened, [{ root: 'C:/work/shop', path: ATTRIBUTES, line: 16, column: 31, focus: true, inEditor: true }])
   // Only a file with problems of the workspace analysed.
   assert.deepEqual(await worker.request('engine.problems.open', { path: '../outside.js', line: 1 }), { opened: false, reason: 'not_found' })
   assert.equal(opened.length, 1)
+})
+
+test('engine.problems.open through src/core/open-file.ts: a script in the plugin’s editor at its line, a type it does not take through orca file open', async () => {
+  const ORCA = win32.join('C:/', 'Program Files', 'Orca', 'resources', 'bin', 'orca.exe')
+  const ROOT = win32.resolve('C:/work/shop')
+  const inside = (path: string) => path.toLowerCase().startsWith(`${ROOT.toLowerCase()}${win32.sep}`)
+  const spawner = fakeSpawner((call) =>
+    call.child.finish(0, call.args[0] === 'plugin' && call.args[1] === 'list' ? JSON.stringify({ ok: true, result: { plugins: [{ pluginKey: 'local.sfcc-tools', status: 'running' }] } }) : '{"ok":true}')
+  )
+  const editorOpens = new EditorOpens()
+  const openFile = createOpenFile({
+    spawn: spawner.spawn,
+    platform: 'win32',
+    execPath: win32.join('C:/', 'Program Files', 'Orca', 'Orca.exe'),
+    env: { PATH: win32.join('C:/', 'Windows', 'system32') },
+    homedir: win32.join('C:/', 'Users', 'someone'),
+    isFile: async (path) => path === ORCA || inside(path),
+    realPath: async (path) => (path === ROOT || inside(path) ? path : null),
+    editorOpens
+  })
+  const { worker, analysed, list } = await mount(hostFor('w-shop'), { 'C:/work/shop': problemFiles() }, { openFile })
+  await analysed()
+  const script = win32.join(ROOT, ATTRIBUTES)
+  assert.deepEqual(await worker.request('engine.problems.open', { path: ATTRIBUTES, line: 16, column: 31 }), { opened: true })
+  assert.deepEqual(
+    spawner.calls.map((call) => call.args),
+    [
+      ['plugin', 'list', '--json'],
+      ['plugin', 'open', 'local.sfcc-tools', '--editor', script, '--json']
+    ]
+  )
+  // The editor finds the file and the problem's line where open-file.ts recorded them.
+  assert.deepEqual(
+    editorOpens.under(ROOT, 'win32').map(({ file, line, column }) => ({ file, line, column })),
+    [{ file: script, line: 16, column: 31 }]
+  )
+  // A steptypes.json: a type the editor does not take, opened in Orca's editor at its line.
+  const steps = (await list({ limit: 100 })).page.find((file) => file.path.endsWith('steptypes.json'))
+  assert.ok(steps, 'the fixtures hold a problem in a steptypes.json')
+  const line = steps.problems[0].line
+  assert.deepEqual(await worker.request('engine.problems.open', { path: steps.path, line }), { opened: true })
+  const json = win32.join(ROOT, steps.path)
+  assert.deepEqual(spawner.calls.at(-1)?.args, ['file', 'open', json, '--worktree', `path:${ROOT}`, '--line', String(line), '--focus', '--json'])
+  assert.equal(spawner.calls.length, 3, 'no plugin open for a type the editor does not take')
 })
 
 test('engine.problems answers a text with the index of its workspace; a text of another workspace gets nothing from it', async () => {
