@@ -329,6 +329,52 @@ test('a burst of 60 focus changes over a slow host lists the workspaces at most 
   assert.equal(data.get(KEPT), 'w-fix')
 })
 
+/** Four workspaces, x, a and c with a file and n without, over a host whose lists listed in `failing` fail. */
+function failingLists(failing: number[]) {
+  const data = new Map<string, unknown>()
+  const rows = ['x', 'n', 'a', 'c'].map((id) => ({ id: `w-${id}`, kind: 'folder' as const, name: id, path: `/work/${id}`, branch: null, hostId: 'local' }))
+  let lists = 0
+  const host = {
+    call: async (method: string) => {
+      if (method !== 'workspace.list') throw new Error(`unexpected host call: ${method}`)
+      const number = ++lists
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      if (failing.includes(number)) throw Object.assign(new Error('busy'), { code: 'busy' })
+      return { workspaces: rows, truncated: false }
+    }
+  } as unknown as OrcaWorkerApi['host']
+  const storage = {
+    get: async (key: string) => (data.get(key) ?? null) as string | null,
+    set: async (key: string, value: unknown) => void data.set(key, value),
+    delete: async (key: string) => void data.delete(key),
+    keys: async () => [...data.keys()]
+  }
+  const workspaces = createWorkspaces(host, createStore(storage, 'core'), { hasConfig: async (root) => root !== '/work/n' })
+  /** x, then n, with a and c coming while n's list runs: steps [x], [n], [a, c]. */
+  async function burst(): Promise<void> {
+    await workspaces.focusMoved('w-x')
+    const moves = [workspaces.focusMoved('w-n'), workspaces.focusMoved('w-a'), workspaces.focusMoved('w-c')]
+    await Promise.all(moves)
+  }
+  return { workspaces, data, burst, lists: () => lists }
+}
+
+test('a failed list drops none of the changes its step gathered: asked once more at once, then left to the next step', async () => {
+  // The list of [a, c] fails once: asked again at once, c is kept, as one list per change would.
+  const once = failingLists([3])
+  await once.burst()
+  assert.equal(once.data.get(KEPT), 'w-c')
+  assert.equal(once.lists(), 4)
+  // It fails twice: x stays for now (one list per change would have lost a's and c's lists too)…
+  const twice = failingLists([3, 4])
+  await twice.burst()
+  assert.equal(twice.data.get(KEPT), 'w-x')
+  // …and the next change, even one to no workspace, takes them in: c, never the older x.
+  await twice.workspaces.focusMoved(null)
+  assert.equal(twice.data.get(KEPT), 'w-c')
+  assert.equal(twice.lists(), 5)
+})
+
 test('a kept workspace whose file is gone is let go: the focused one, labelled as such, instead', async () => {
   const files = new Set(['/work/shop'])
   const machine = moving([SHOP, NOTES], files)

@@ -113,8 +113,10 @@ export type CoreWorkspaces = Workspaces & {
    * with a configuration file, it is the one kept from now on, whether or not anything asks
    * `active()` before the focus moves again. One step runs at a time, with one list; the changes
    * that come while it runs are taken in together by the next one, newest first, so a burst costs
-   * at most two lists and a slow check never keeps an older workspace over a newer one. Resolves
-   * once every change made so far is taken in. Never throws.
+   * `focusMoved` at most two lists and a slow check never keeps an older workspace over a newer one.
+   * A step whose list fails asks once more at once, then leaves its changes to the next step. Every
+   * change one drain takes in gets the same promise, which resolves once none is pending: a caller
+   * that reacts once per drain (the worker's `workspaceMoved`) reacts once per burst. Never throws.
    */
   focusMoved(workspaceId: string | null | undefined): Promise<void>
   /**
@@ -264,33 +266,53 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
    * a few workspaces holds a few). The next step takes them all in with one list.
    */
   let pending: string[] = []
+  /**
+   * The changes of a step whose list failed twice, oldest first: taken in by the next step, before
+   * the changes that came since, so a failed list never drops them.
+   */
+  let carried: string[] = []
   /** Whether a step is running: `moves` ends only once no change is pending. */
   let draining = false
+  /** `later` after `earlier`, each workspace once, at its newest place. */
+  const merged = (earlier: string[], later: string[]) => [...earlier.filter((id) => !later.includes(id)), ...later]
   /**
-   * Takes in every focus change pending with one list: the newest of them with a configuration file
+   * Takes in every focus change of `ids` with one list: the newest of them with a configuration file
    * is kept, so the kept workspace is the last focused with one, however many changes one step
-   * gathered. A step that finds none keeps what was kept.
+   * gathered. A step that finds none keeps what was kept. False when Orca could not list.
    */
-  async function takeIn(ids: string[]): Promise<void> {
+  async function takeIn(ids: string[]): Promise<boolean> {
+    let listed: ListedWorkspace[]
     try {
-      const { workspaces: listed } = await listWorkspaces(host, { signal: AbortSignal.timeout(FOCUS_LIST_BOUND_MS) })
+      listed = (await listWorkspaces(host, { signal: AbortSignal.timeout(FOCUS_LIST_BOUND_MS) })).workspaces
+    } catch {
+      return false
+    }
+    try {
       for (const id of [...ids].reverse()) {
         const found = listed.find((workspace) => workspace.id === id)
         if (found && (await hasConfig(strip(found)))) {
           await keep(id)
-          return
+          break
         }
       }
     } catch {
-      // Orca could not list: `active()` looks again when it is asked.
+      // Storage could not keep it: `active()` looks again when it is asked.
     }
+    return true
   }
   async function drain(): Promise<void> {
     try {
-      while (pending.length > 0) {
-        const ids = pending
+      // A change brings back the ones a failed list carried, whatever its own workspace.
+      for (let first = true; pending.length > 0 || (first && carried.length > 0); first = false) {
+        const ids = merged(carried, pending)
         pending = []
-        await takeIn(ids)
+        carried = []
+        if (await takeIn(ids)) continue
+        // Orca could not list (busy): once more at once, with the changes that came meanwhile, as
+        // the list of the next change would have been asked one at a time.
+        const again = merged(ids, pending)
+        pending = []
+        if (!(await takeIn(again))) carried = again
       }
     } finally {
       draining = false
@@ -299,9 +321,11 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
   function focusMoved(workspaceId: string | null | undefined): Promise<void> {
     const id = typeof workspaceId === 'string' && workspaceId ? workspaceId : null
     // A burst is coalesced: while a step runs, a change only records its workspace, and one more
-    // step takes in every one recorded meanwhile, so `active()` waits for at most two lists.
-    if (id) pending = [...pending.filter((each) => each !== id), id]
-    if (!draining && pending.length > 0) {
+    // step takes in every one recorded meanwhile, so `active()` waits for at most two lists (four
+    // when Orca fails a list). A change while none runs starts a drain of its own, even with no
+    // workspace (the focus left every one), so each drain's promise stands for its changes.
+    if (id) pending = merged(pending, [id])
+    if (!draining) {
       draining = true
       moves = drain()
     }
