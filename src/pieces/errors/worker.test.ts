@@ -1256,3 +1256,66 @@ test('review round 2 probe: a project first told after an unknown start gets its
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('after a start whose project cannot be told, the first read comes once it is, as at a start: shortly, then every interval; off, never', async () => {
+  const root = makeWorkspace()
+  try {
+    for (const interval of [15, 0]) {
+      let known = false
+      // The folder a read names is told; the project worked on is not, until Orca answers.
+      const scope = (target: ScopeTarget) => (target.configRoot === root || known ? 'project:shop' : undefined)
+      const host = mockHost({
+        capabilities: CAPABILITIES,
+        storage: { 'core.settings': { 'project:shop': { errorsInterval: interval } } },
+        results: {
+          'workspace.list': { workspaces: [{ id: 'w1', kind: 'folder', name: 'shop', path: root, branch: null, hostId: 'local' }], truncated: false },
+          'workspace.readContext': { workspaceId: 'w1', branch: '', displayName: 'shop', terminals: [] }
+        }
+      })
+      const { worker, timers, live, settings, logsCalls } = await mountPiece(host, b2cAnswering(), {}, (b2c) => b2c, scope)
+      await settle()
+      assert.equal(timers.length, 0, 'no timer while the interval is unknown: neither a default nor off')
+      // Orca answers: every key is told as changed, the interval with them.
+      known = true
+      await settings().refresh()
+      await settle()
+      if (interval === 0) {
+        assert.equal(timers.length, 0, 'off: no read on its own')
+      } else {
+        assert.deepEqual(live().map((timer) => timer.ms), [START_DELAY_MS], 'the start’s first read, owed until the interval was known')
+        live()[0].run()
+        await until(() => logsCalls().length === 1 && live().length === 1, 'the first read, then the next one')
+        assert.deepEqual(live().map((timer) => timer.ms), [interval * 60_000], 'then every interval of the project')
+      }
+      await worker.deactivate()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a change of every key told while the start’s own read of the interval runs keeps the start’s first read', async () => {
+  const root = makeWorkspace()
+  try {
+    // The first read of the project worked on cannot tell it; the next one can, and tells every key.
+    let asked = 0
+    const scope = (target: ScopeTarget) => {
+      if (target.configRoot !== undefined || target.workspaceId !== undefined) return 'project:shop'
+      return ++asked === 1 ? undefined : 'project:shop'
+    }
+    const host = mockHost({
+      capabilities: CAPABILITIES,
+      storage: { 'core.settings': { 'project:shop': { errorsInterval: 15 } } },
+      results: {
+        'workspace.list': { workspaces: [{ id: 'w1', kind: 'folder', name: 'shop', path: root, branch: null, hostId: 'local' }], truncated: false },
+        'workspace.readContext': { workspaceId: 'w1', branch: '', displayName: 'shop', terminals: [] }
+      }
+    })
+    const { worker, live } = await mountPiece(host, b2cAnswering(), {}, (b2c) => b2c, scope)
+    await until(() => live().length === 1, 'one timer')
+    assert.deepEqual(live().map((timer) => timer.ms), [START_DELAY_MS], 'shortly after the start, not a whole interval later')
+    await worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
