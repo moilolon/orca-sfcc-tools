@@ -210,9 +210,9 @@ Changing it needs the owner's yes.
       deploy record keeps the `b2c.sandboxId()` it went to, and each version queued for deletion the
       ids of every sandbox a copy of it is left on (`pendingSandboxes`, a list per version; one id
       as the previous shape kept it is read as a list of one), each copy deleted on its own sandbox
-      only; a pick or redeploy on a sandbox other than the one its record names queues the copy
-      left there (a failed deploy's too: the record names its sandbox from the deploy's start), and
-      takes out of the queue a copy of the name on the sandbox it now deploys to; a deletion
+      only; a pick or redeploy on a sandbox other than one its copy is its own on queues the copy
+      left there, and takes out of the queue a copy of the name on the sandbox it now deploys to;
+      only a copy shown to be the workspace's own is ever queued (below); a deletion
       pass and a deploy of one version on one sandbox never overlap: the pass looks again at the
       queue as it is (and at the owner's version and sandbox) right before each `code delete` and
       marks the copy unsettled at once (`unsettledCopies`, stored before the delete starts, so it
@@ -236,11 +236,32 @@ Changing it needs the owner's yes.
       fails it `sandbox_changed`, shown as a deploy needed, its record left as it is; the sandbox of
       a whole deploy chosen again watches it again, with no deploy; a restart watches a version only
       when its record is complete and its id is the role's now, else `deploy_needed` (no id: an
-      older worker's) or `sandbox_changed`. A version name is used on a sandbox only once that
-      sandbox's `code list` showed it free, or the workspace's record says it went there; the ids it
-      was checked on are kept (`checkedSandboxes`); a name taken there is replaced by a new one, and
-      the old one queued for deletion on its record's sandbox (not deletable without an id),
-      `nameOn()`; a deletion pass drops its lists when a change comes),
+      older worker's) or `sandbox_changed`. **A copy is deployed over, activated or deleted only
+      when it is shown to be the workspace's own there:** a deploy of that name by the workspace on
+      that sandbox, begun right after that sandbox's `code list` showed the name free (or over a
+      copy already its own), whose copy is known to be there: the deploy ended well, or it failed
+      and a `code list` of that sandbox taken after it (its id expected, bounded, `uploadedBy`) shows
+      the name, which was free when it began, so the upload made it. A failed deploy whose list
+      shows no such name uploaded nothing and leaves no proof; one no list can tell about is not
+      taken as its own either (`landed`): the error is then a copy of its own left on the sandbox,
+      never a person's deleted. The sandboxes a workspace's name is its own on are kept
+      (`ownedCopies`, per workspace, emptied when it takes a new name); a deploy still running in
+      this worker counts on its sandbox until it ends (`flights`, in memory), and a copy it left on a
+      sandbox it moved from counts while queued (a queued name is never given to another
+      workspace). A copy it began whose workspace has another name, was removed or moved meanwhile
+      is queued once its list shows it. A name with no such proof on a sandbox is listed there again
+      before each use (`nameOn`): free, it is used; listed, it is taken, whoever made it, and the
+      workspace gets a new name by its project's settings now (`renameOn`: a workspace kept as
+      `ws-…` whose name is taken on a sandbox it moves to may so take its ticket), the copy there
+      neither deployed over nor queued, and the old name's own copies queued, each on its sandbox (an
+      older worker's version with no sandbox id queued with none, not deletable). After an upgrade
+      a whole deploy an older worker recorded is the copy's proof there; its `checkedSandboxes`
+      (a name once free) proves nothing and is not read. Every comparison of two version names
+      (taken names, a listed copy, the active one, the `.deleted_` renames, the queue,
+      `unsettledCopies`, `deletesInFlight`, the owner's) is `sameVersion` of `code-version.ts`, and
+      a command about a copy a list shows (a deploy, the watcher, a delete) names it as the list
+      spells it (`listedEntry`), the workspace's own name otherwise; a deletion pass drops its lists
+      when a change comes),
       `code-version.ts` (the ticket the workspace's name holds, else the one its branch holds, as
       Orca's workspace list gives it, with no prefix, when its project has ticket keys
       (`ticketKeys`): a key in any letter case, one hyphen and up to `MAX_TICKET_DIGITS` digits,
@@ -248,11 +269,14 @@ Changing it needs the owner's yes.
       breaks it), the first found, the key upper case (`ABC-1234`), found by cutting the text into
       words with one fixed pattern and comparing each with the keys, `ticketOf`; else
       `<prefix><slug>`, the prefix the settings' `codeVersionPrefix`; both of the named
-      workspace's project, read when a name is made, kept per workspace id, so neither a later
-      prefix nor later keys rename a workspace that has one; a name another workspace holds, or
-      one queued, gets `-2`, `-3`, …, compared in lower case as Salesforce compares names, so
-      `ABC-1234` and a listed `abc-1234` are one version; a project that cannot be told names
-      nothing, `settings_unavailable`), `uploader.ts` (reads
+      workspace's project, read when a name is made, kept per workspace id, so a later prefix or
+      later keys rename a workspace that has one only when its name is taken on a sandbox it moves
+      to (`renameOn`); `_`, `.`, `/`, spaces and combining marks are no part of a word, so
+      `fix_abc-1234_cart` holds `ABC-1234` and `abc-12.5` holds `ABC-12`; a name another workspace
+      holds, or one queued, gets `-2`, `-3`, …; the one rule every comparison of two names in the
+      piece follows, `sameVersion` (in any letter case, as Salesforce compares names: `ABC-1234` and
+      a listed `abc-1234` are one version), and `listedEntry`, the entry of a `code list` for a
+      name; a project that cannot be told names nothing, `settings_unavailable`), `uploader.ts` (reads
       `code watch --jsonl` lines), `status.ts` (the sandbox state from `sandbox list`, start and
       stop followed on it: each takes the configuration in force when it is asked, the folder
       whose `dw.json` is read and the id the list gives under it, and every call of its follow
