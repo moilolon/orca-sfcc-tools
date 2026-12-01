@@ -162,8 +162,8 @@ thrown away; an answered spike moves to the second table with what follows from 
 
 | Id | Question | Before | If no |
 | --- | --- | --- | --- |
-
-None is open.
+| S11 | Which of Orca's own panel components can a plugin's components panel use (segmented tabs, a header with a subtitle and icon actions, sections with a count that fold, pills), and how close can it come to Orca's own tabs (sessions, files, source control)? | Phase 12 | The views keep the blocks of `src/panel/ui.tsx`, restyled with what the host offers; what cannot be matched is listed in the phase's report. |
+| S12 | Can an editor frame read the colours Orca's own editor gives each kind of token, for the light and the dark theme? | Phase 11's colours | The editor's palette is written here to match Orca's by eye, one set per scheme, and checked side by side in a capture. |
 
 ### Answered
 
@@ -633,6 +633,108 @@ workers where they read a setting, tests beside each, `CLAUDE.md`, `README.md`. 
 the settings are now chosen in the setup view. The setup view growing past the panel's budget. An approval in Orca again, since the manifest
 changes.
 
+### Phase 10. Fixes from the live run
+
+**Scope.** What the live run of phase 7 found broken, each with a test that fails before the fix:
+
+- Opening a script from the debugger's view with no line typed is refused by Orca
+  (`invalid_params`): the view sends `line: undefined`. No request carries an `undefined` value.
+- A debugger session ended on its own ("Debugger was disabled externally") when the last
+  breakpoint was removed with threads halted, before *Stop*. Find whether the plugin ends it (a
+  breakpoint request, a missing keep-alive) or the sandbox does (a timeout of halted threads), and
+  fix what is the plugin's; what is the sandbox's is said in the view in its own words.
+- The editor's pop-ups (the value under the cursor, the hover, the hints, "No suggestions here")
+  shrink to a column a few characters wide: each gets a sensible minimum and maximum width and
+  wraps at words.
+- A `Resource.msg` key that exists in no bundle is not underlined in a script of a cartridge on a
+  storefront path: find where the problem is lost (the rule, the editor's request, the file's
+  identity) and fix it.
+- The setup view's state marks (environments, pieces) are grey while their words say ready.
+
+**Out.** Anything not found in the live run.
+
+**Files.** `src/pieces/debugger/`, `src/pieces/editor/`, `src/pieces/engine/problems/` and its
+worker where the key is lost, `src/panel/` for the marks, tests beside each.
+
+**Accepted when.** Each fix has its failing-before test; the live run's cases pass with the plugin
+loaded (a script opened from the view, a session that stays until *Stop*, a wide pop-up, an
+unknown key underlined, a green mark).
+
+**Spikes.** None. **Depends on** phases 7 and 9.
+
+**Risks.** The session's end may be the sandbox's own rule, which the plugin can only report.
+
+### Phase 11. A complete editor
+
+**Scope.** What a person expects of any code editor, and colours that match Orca's own:
+
+- **Find and replace** (`Ctrl+F`, `Ctrl+H`): a bar at the top, case and whole word, next and
+  previous, replace one and all, as one undo step; **go to line** (`Ctrl+G`).
+- **Occurrences:** the other places of the word under the caret highlighted; the matching
+  bracket, and the matching ISML or HTML tag, highlighted.
+- **Typing helps:** brackets and quotes closed as they are opened (and typed over); `Ctrl+/`
+  comments and uncomments the lines (`//` in a script, `<iscomment>` in a template); `Alt+Up` and
+  `Alt+Down` move lines, `Shift+Alt+Down` duplicates them; folding of blocks and tags.
+- **Colours:** the token colours of Orca's own editor for each theme (S12), so a file looks the
+  same in the plugin's editor as in Orca's.
+- **Completion:** an empty `${` and the start of an expression offer what is there (`pdict`,
+  `Resource`, `URLUtils`, `dw`, `request`, `session`, `customer`, the template's own names);
+  every ISML tag is offered (checked against the official list) with a description written here
+  and a link to Salesforce's page for it (its text is not copied).
+
+**Out.** Multiple cursors, a minimap, refactoring, a command palette of the editor's own.
+
+**Files.** `src/pieces/editor/` (the surface, the highlighter, the features), the engine's
+`query/complete.ts` and `query/isml-tags.ts` for completion, tests beside each, `CLAUDE.md`,
+`README.md`. No key may take one of Orca's shortcuts.
+
+**Contract.** Every new key is handled in the frame (no manifest keybinding, no new approval);
+find and replace work in the buffer and its history, so undo and the sync with outside writes
+keep working; the colours come from Orca's theme where S12 says it can be read.
+
+**Accepted when.** Tests of each command through the model (no DOM), find and replace on large
+files within a time bound, the folding ranges of the parsers; captures of a template and a script
+side by side with Orca's own editor in both themes; with the owner typing, every new key behaves.
+
+**Spikes.** S12. **Depends on** phase 10's pop-ups.
+
+**Risks.** Keys that collide with Orca's or with AltGr text on a Spanish layout; folding that
+fights the virtualised text layer.
+
+### Phase 12. The panel in Orca's style
+
+**Scope.** Every view of the panel redrawn after Orca's own tabs (sessions, files, source
+control): a header with a title, a subtitle and icon actions; segmented tabs where a view has
+modes; sections with a count that fold; compact rows with a title, a subtitle and pills.
+
+- **Sandbox:** only projects with a configuration file are listed; no *Other projects*.
+- **Debugger:** no *Scripts* section; breakpoints are set in the editor, and the view keeps the
+  session, the threads, the stack, the variables and the breakpoints.
+- **Setup:** the groups and their words read plainly: *Workspace* for what was *dw.json file*;
+  one *Errors* group with *Check every* and the log files; *Read metadata* and
+  *Metadata location* for the ref's switch and field; every other text read again the same way.
+- **Log files:** the service framework's logs (`service-`, the calls to outside services) join
+  the files a read can take.
+- Every text in both languages within `NOTICE_MAX_CHARS`, and *Panel look* in `CLAUDE.md`
+  rewritten for the new style.
+
+**Out.** New features in any view beyond those listed; a second window or a dialog, which Orca
+gives a panel none of.
+
+**Files.** `src/panel/` (the shell, `ui.tsx`, the setup view), every piece's `section.tsx`,
+`i18n.ts` and `scenarios.ts`, `src/core/settings.ts` for the new log files, the errors piece's
+reader where `service-` lines differ, tests beside each, `CLAUDE.md`. It rewrites every view: no
+other phase runs beside it.
+
+**Accepted when.** Every scenario captured at the default width and at 300 px in the new style,
+in both languages; the shared tests (`panel.test.tsx`) and each piece's still pass; the size
+budget and the slow-view guard hold; with the plugin loaded, the owner checks each view.
+
+**Spikes.** S11. **Depends on** phases 10 and 11 (it runs after them).
+
+**Risks.** A style the panel's components cannot reach (S11); the panel's size budget with
+richer rows.
+
 ## 7. Task graph
 
 ```mermaid
@@ -656,6 +758,13 @@ graph TD
   P3 --> P8
   P5 --> P8
   P8 --> P9[9 Settings in the setup view]
+  P73 --> P10[10 Fixes from the live run]
+  P9 --> P10
+  P10 --> P11[11 A complete editor]
+  S12[S12 Editor colours] --> P11
+  P10 --> P12[12 The panel in Orca's style]
+  P11 --> P12
+  S11[S11 Panel components] --> P12
 ```
 
 Every phase node stands for the same chain: implementer, reviewer, fixer until the reviewer
@@ -663,8 +772,10 @@ approves, live check, merge, report.
 
 | Wave | In parallel (at most four workers) | Waits for the owner |
 | --- | --- | --- |
-| Done | 0, 1, 2, 3, 4, 5, 6.1 to 6.5, 7.1 to 7.3, 8, 9 | |
-| Next | the live run of phase 7 | the owner typing, a breakpoint set in the margin, the captures |
+| Done | 0, 1, 2, 3, 4, 5, 6.1 to 6.5, 7.1 to 7.3, 8, 9, the live run of phase 7 | |
+| Next | 10, S11, S12 | |
+| Then | 11 | the owner typing the new keys |
+| Last | 12 | the owner checking each view |
 
 At the end of each phase the owner gets: what went in, the proof (check output and capture),
 what was not verified, the problems found and what comes next.
