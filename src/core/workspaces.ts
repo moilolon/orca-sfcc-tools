@@ -116,7 +116,10 @@ export type CoreWorkspaces = Workspaces & {
    * `focusMoved` at most two lists and a slow check never keeps an older workspace over a newer one.
    * A step whose list fails asks once more at once, then leaves its changes to the next step, or to
    * the next `active()` (which takes them in with its own list before it reads the focus), whichever
-   * comes first; a release of the uploading workspace drops them, being newer. Every
+   * comes first. What is kept is the workspace of the newest event that kept one (a change, a
+   * release, a read of the focus by `active()`), by when each happened, not when its write landed.
+   * A workspace removed before its change is taken in is skipped: the newest still listed with a
+   * file is kept. Every
    * change one drain takes in gets the same promise, which resolves once none is pending: a caller
    * that reacts once per drain (the worker's `workspaceMoved`) reacts once per burst. Never throws.
    */
@@ -168,21 +171,45 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
   }
   /** The focus changes being taken in, one after the other. */
   let moves: Promise<void> = Promise.resolve()
-  /** Keeps `workspaceId`; with `gathered`, only while no release came since its change was gathered. */
-  async function keep(workspaceId: string, gathered?: number): Promise<void> {
+  /**
+   * Every event that may keep a workspace takes the next tick of this clock when it happens: a
+   * focus change when Orca tells it, a release when it is asked, a read of the focus by `active()`
+   * when it starts. What is kept is the workspace of the newest such event that kept one, whatever
+   * order their storage writes come in.
+   */
+  let clock = 0
+  /** The tick of the newest focus change of each workspace. */
+  const seqOf = new Map<string, number>()
+  /** The tick of the event whose workspace was kept last. */
+  let keptAt = 0
+  /**
+   * Keeps `workspaceId` for the event of tick `at`, unless a newer event kept one meanwhile: checked
+   * once storage answered, right before the write, so an older event never replaces a newer one.
+   */
+  async function keepAt(workspaceId: string, at: number): Promise<void> {
     const kept = await store.get<string | null>(KEPT_KEY, null)
-    if (gathered !== undefined && gathered !== releases) return
+    if (at < keptAt) return
+    keptAt = at
     if (kept !== workspaceId) await store.set(KEPT_KEY, workspaceId)
+  }
+  /** Whether `id`'s newest focus change is newer than what was kept last. */
+  const newerThanKept = (id: string) => (seqOf.get(id) ?? 0) > keptAt
+  /** The focused workspace, with the tick of the read. */
+  async function readFocus(): Promise<{ id: string | null; at: number }> {
+    const at = ++clock
+    return { id: await focusedId(), at }
   }
   /** The workspace worked on, with the list it was decided by (none asked when nothing could be one). */
   async function resolveActive(): Promise<{ active: ActiveWorkspace | null; listed: ListedWorkspace[]; complete: boolean }> {
     // A focus change still being taken in is seen first (each is bounded).
     await moves
     // Changes a burst left behind when both its lists failed are taken in with this list, before
-    // the focus is read: the kept workspace is never older than one list per change would keep.
+    // the focus is read. A drain that started while the list was asked, and failed in turn, carried
+    // them again: they are taken in again with the same list, until none is left (each pass's
+    // first step needs no list, so only changes still coming can carry more).
     let fresh: { workspaces: ListedWorkspace[]; complete: boolean } | null = null
-    if (carried.length > 0) {
-      fresh = await listWorkspaces(host)
+    while (carried.length > 0) {
+      fresh ??= await listWorkspaces(host)
       if (!draining) {
         draining = true
         moves = drain(fresh.workspaces)
@@ -190,7 +217,8 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
       await moves
     }
     const uploadId = await store.get<string | null>(UPLOADING_KEY, null)
-    const focusId = uploadId ? null : await focusedId()
+    let read = uploadId ? null : await readFocus()
+    const focusId = read?.id ?? null
     const keptId = await store.get<string | null>(KEPT_KEY, null)
     // Nothing uploads, is focused or is kept: no workspace, and nothing to ask Orca.
     if (!uploadId && !focusId && !keptId) return { active: null, listed: [], complete: true }
@@ -202,9 +230,11 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
     }
     const upload = find(uploadId)
     if (upload) return done({ workspace: upload, reason: 'uploading' })
-    const focus = find(uploadId ? await focusedId() : focusId)
-    if (focus && (await hasConfig(focus))) {
-      await keep(focus.id)
+    if (uploadId) read = await readFocus()
+    const focus = find(read?.id)
+    if (focus && read && (await hasConfig(focus))) {
+      // Not over a workspace an event newer than this read kept (a change or a release meanwhile).
+      await keepAt(focus.id, read.at)
       return done({ workspace: focus, reason: 'focused' })
     }
     if (keptId) {
@@ -289,11 +319,6 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
   let carried: string[] = []
   /** Whether a step is running: `moves` ends only once no change is pending. */
   let draining = false
-  /**
-   * Raised by each release of the uploading workspace, which keeps it: a change gathered before it
-   * is older, and a step that gathered one keeps nothing once it moved.
-   */
-  let releases = 0
   /** `later` after `earlier`, each workspace once, at its newest place. */
   const merged = (earlier: string[], later: string[]) => [...earlier.filter((id) => !later.includes(id)), ...later]
   /**
@@ -301,7 +326,7 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
    * is kept, so the kept workspace is the last focused with one, however many changes one step
    * gathered. A step that finds none keeps what was kept. False when Orca could not list.
    */
-  async function takeIn(ids: string[], gathered: number, given?: ListedWorkspace[]): Promise<boolean> {
+  async function takeIn(ids: string[], given?: ListedWorkspace[]): Promise<boolean> {
     let listed: ListedWorkspace[]
     if (given) listed = given
     else {
@@ -315,8 +340,8 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
       for (const id of [...ids].reverse()) {
         const found = listed.find((workspace) => workspace.id === id)
         if (found && (await hasConfig(strip(found)))) {
-          // A release since these changes came keeps a newer workspace: theirs is older.
-          await keep(id, gathered)
+          // Not over a workspace a newer event kept (a release asked after this change).
+          await keepAt(id, seqOf.get(id) ?? 0)
           break
         }
       }
@@ -333,16 +358,14 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
         const ids = merged(carried, pending)
         pending = []
         carried = []
-        const gathered = releases
-        if (await takeIn(ids, gathered, first ? given : undefined)) continue
+        if (await takeIn(ids, first ? given : undefined)) continue
         // Orca could not list (busy): once more at once, with the changes that came meanwhile, as
-        // the list of the next change would have been asked one at a time. A release meanwhile
-        // dropped what was pending then, and makes these changes older than what it kept.
-        const again = merged(releases === gathered ? ids : [], pending)
+        // the list of the next change would have been asked one at a time. Those older than what
+        // was kept meanwhile (by a release asked after them) go: they could keep nothing.
+        const again = merged(ids, pending).filter(newerThanKept)
         pending = []
         if (again.length === 0) continue
-        const regathered = releases
-        if (!(await takeIn(again, regathered)) && releases === regathered) carried = again
+        if (!(await takeIn(again))) carried = again.filter(newerThanKept)
       }
     } finally {
       draining = false
@@ -354,7 +377,10 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
     // step takes in every one recorded meanwhile, so `active()` waits for at most two lists (four
     // when Orca fails a list). A change while none runs starts a drain of its own, even with no
     // workspace (the focus left every one), so each drain's promise stands for its changes.
-    if (id) pending = merged(pending, [id])
+    if (id) {
+      seqOf.set(id, ++clock)
+      pending = merged(pending, [id])
+    }
     if (!draining) {
       draining = true
       moves = drain()
@@ -377,13 +403,16 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
       // The workspace released stays the one worked on while the focus is on one with no file: it
       // uploaded, so it had one. Read from storage alone, so a release never waits on the host;
       // `active()` checks it is still listed and local before it is used.
+      // The release's tick, taken when it is asked: a focus change made from now on, even while
+      // storage is read below, is newer than it.
+      const askedAt = ++clock
       const released = workspaceId === null ? await store.get<string | null>(UPLOADING_KEY, null) : null
       if (typeof released === 'string' && released) {
-        // The focus changes not yet taken in are older than the release: none replaces it.
-        releases++
-        pending = []
-        carried = []
-        await keep(released)
+        // The focus changes made before the release and not yet taken in could keep nothing over it.
+        const newer = (id: string) => (seqOf.get(id) ?? 0) > askedAt
+        pending = pending.filter(newer)
+        carried = carried.filter(newer)
+        await keepAt(released, askedAt)
       }
       if (workspaceId === null) await store.delete(UPLOADING_KEY)
       else await store.set(UPLOADING_KEY, workspaceId)

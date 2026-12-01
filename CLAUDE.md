@@ -97,10 +97,17 @@ Changing it needs the owner's yes.
       workspace, taken in together by one more step, the newest with a file kept; so `active()`
       waits for at most two lists, however many changes came. A step whose list fails asks once
       more at once, then leaves its changes to the next step (a change to no workspace too) or to
-      the next `active()`, which takes them in with its own list before it reads the focus, so a
-      failed list drops none and the kept one is never older than one list per change would keep.
-      A release of the uploading workspace keeps it over every change not yet taken in, which are
-      older. Every change of one drain gets the same promise, and the worker reads
+      the next `active()`, which takes them in with its own list (again, while a drain that ran
+      meanwhile carried more) before it reads the focus, so a failed list drops none. Every event
+      that may keep a workspace takes a tick when it happens (a focus change when Orca tells it, a
+      release when it is asked, `active()`'s read of the focus when it starts), and only a newer
+      tick replaces what is kept, whatever order their writes land in: a release keeps the
+      workspace released over every change made before it, never over one made after it, even
+      while it reads storage. So the kept one is never older than one list per change would keep,
+      but for a workspace removed before its changes are taken in: whether it had a file cannot be
+      asked any more, so it is skipped and the newest one still listed with a file is kept, where
+      one list per change would have kept it and then let it go. Every change of one drain gets
+      the same promise, and the worker reads
       the settings and the panel's workspace again once per drain (`workspaceMoved`), so a burst of
       60 changes costs the whole worker a few lists. A remote workspace is never asked about nor kept. The setup view says which
       workspace and why (`CoreStatus.workspace`); the status line's tooltips do not, as a name has
