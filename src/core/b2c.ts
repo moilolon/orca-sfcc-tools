@@ -53,20 +53,41 @@ export type B2cErrorCode =
  * Its message is its code and nothing else. `detail` is b2c's own error text when it gave one,
  * with every value read from a dw.json masked. `argument` is the position
  * (from 0) of the argument a `flag_not_allowed` or `unsafe_argument` refused, never its text.
+ * `spawned` is what the runner knows of the process: false when it refused the call before starting
+ * one (every check of `prepare`, an abort before the start) or the process could not start (spawn
+ * threw, or reported an error with no pid, as Node does for a process that never ran); true once a
+ * process ran (a timeout, an abort, an exit other than 0); null when nobody said.
  */
 export class B2cError extends Error {
   readonly code: B2cErrorCode
   readonly exitCode: number | null
   readonly detail: string | null
   readonly argument: number | null
-  constructor(code: B2cErrorCode, extra: { exitCode?: number | null; detail?: string | null; argument?: number | null } = {}) {
+  readonly spawned: boolean | null
+  constructor(code: B2cErrorCode, extra: { exitCode?: number | null; detail?: string | null; argument?: number | null; spawned?: boolean | null } = {}) {
     super(code)
     this.name = 'B2cError'
     this.code = code
     this.exitCode = extra.exitCode ?? null
     this.detail = extra.detail ?? null
     this.argument = extra.argument ?? null
+    this.spawned = extra.spawned ?? null
   }
+}
+
+/**
+ * Whether an error says no process was started for the call: `spawned` false, as the runner sets
+ * it. Read from what the runner reports, never from a list of codes.
+ */
+export function neverStarted(error: unknown): boolean {
+  return !!error && typeof error === 'object' && (error as { spawned?: unknown }).spawned === false
+}
+
+/** What `prepare` threw, said to have started nothing: whatever it is, no process ran. */
+function beforeStart(error: unknown): unknown {
+  if (error instanceof B2cError) return new B2cError(error.code, { exitCode: error.exitCode, detail: error.detail, argument: error.argument, spawned: false })
+  if (error && typeof error === 'object') return Object.assign(error, { spawned: false })
+  return error
 }
 
 type Chunk = string | Uint8Array
@@ -1157,7 +1178,7 @@ export function createB2c(deps: B2cDeps): B2c {
       })
     } catch (error) {
       prepared.say(`could not start (${codeOfThrown(error)})`)
-      throw new B2cError('b2c_failed')
+      throw new B2cError('b2c_failed', { spawned: false })
     }
   }
 
@@ -1169,8 +1190,13 @@ export function createB2c(deps: B2cDeps): B2c {
 
   const api: B2c = {
     async run(args, options = {}) {
-      const prepared = await prepare(args, options, '--json')
-      if (options.signal?.aborted) throw new B2cError('aborted')
+      let prepared: Prepared
+      try {
+        prepared = await prepare(args, options, '--json')
+      } catch (error) {
+        throw beforeStart(error)
+      }
+      if (options.signal?.aborted) throw new B2cError('aborted', { spawned: false })
       const child = launch(prepared, 'ignore')
       let stdout = ''
       let stderr = ''
@@ -1198,7 +1224,7 @@ export function createB2c(deps: B2cDeps): B2c {
           if (settled) return
           killTree(child)
           prepared.say(`stopped (${code})`)
-          finish(() => reject(new B2cError(code)))
+          finish(() => reject(new B2cError(code, { spawned: true })))
         }
         const timer = setTimeout(() => stop('b2c_timeout'), options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
         const onAbort = () => stop('aborted')
@@ -1209,7 +1235,9 @@ export function createB2c(deps: B2cDeps): B2c {
           if (failed) return
           failed = true
           prepared.say(`could not start (${codeOfThrown(error)})`)
-          void startFailure(prepared, error).then((code) => finish(() => reject(new B2cError(code))))
+          // A process that never ran has no pid (Node's own sign of a spawn that failed).
+          const ran = child.pid !== undefined
+          void startFailure(prepared, error).then((code) => finish(() => reject(new B2cError(code, { spawned: ran }))))
         })
         child.on('close', (code) => {
           if (failed) return
@@ -1222,7 +1250,7 @@ export function createB2c(deps: B2cDeps): B2c {
               resolve({ stdout, stderr, json: parseJson(stdout) })
             } else {
               const message = errorMessageOf(stderr)
-              reject(new B2cError('b2c_failed', { exitCode, detail: message === null ? null : prepared.mask(message) }))
+              reject(new B2cError('b2c_failed', { exitCode, detail: message === null ? null : prepared.mask(message), spawned: true }))
             }
           })
         })
@@ -1230,8 +1258,13 @@ export function createB2c(deps: B2cDeps): B2c {
     },
 
     async start(args, options = {}) {
-      const prepared = await prepare(args, options, options.jsonl ? '--jsonl' : null)
-      if (options.signal?.aborted) throw new B2cError('aborted')
+      let prepared: Prepared
+      try {
+        prepared = await prepare(args, options, options.jsonl ? '--jsonl' : null)
+      } catch (error) {
+        throw beforeStart(error)
+      }
+      if (options.signal?.aborted) throw new B2cError('aborted', { spawned: false })
       const child = launch(prepared, 'pipe')
       let done = false
       let stdinOpen = !!child.stdin
