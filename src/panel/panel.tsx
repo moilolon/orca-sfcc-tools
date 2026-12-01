@@ -34,7 +34,7 @@ import {
 import { CORE_MESSAGES, t, wordError, type CoreMessageKey } from '../core/i18n'
 import { ROLES, type ConfigState, type Role, type RoleState } from '../core/instances'
 import type { PanelSection, PieceId } from '../core/piece'
-import { ERRORS_INTERVALS, LOG_FILES, MAX_B2C_PATH, MAX_PREFIX, MAX_REF, MAX_SUFFIX, type ProjectValues } from '../core/settings'
+import { ERRORS_INTERVALS, LOG_FILES, MAX_B2C_PATH, MAX_PREFIX, MAX_REF, MAX_SUFFIX, MAX_TICKET_KEYS_TEXT, type ProjectValues } from '../core/settings'
 import type { CoreStatus } from '../protocol'
 import { plugin } from './bridge'
 import { lastView } from './navigation'
@@ -307,7 +307,7 @@ function Environments({ current, busy }: { current: CoreStatus; busy: boolean })
 }
 
 /** The settings typed in a text field. */
-type TextSettingKey = 'developmentSuffix' | 'stagingSuffix' | 'productionSuffix' | 'metadataRef' | 'codeVersionPrefix' | 'b2cPath'
+type TextSettingKey = 'developmentSuffix' | 'stagingSuffix' | 'productionSuffix' | 'metadataRef' | 'codeVersionPrefix' | 'ticketKeys' | 'b2cPath'
 
 /**
  * A setting typed in a field: what is typed is kept only on Enter or *Save*, never on each key; the
@@ -367,13 +367,18 @@ function Suffixes({ current, busy }: { current: CoreStatus; busy: boolean }) {
   )
 }
 
-/** The prefix of the code version each workspace uploads to. */
+/**
+ * How the code version each workspace uploads to is named: its prefix, and the ticket keys whose
+ * tickets name a version instead (typed separated by commas or spaces, shown separated by commas).
+ */
 function CodeVersions({ current, busy }: { current: CoreStatus; busy: boolean }) {
   const own = current.settings
   if (!own) return null
+  const disabled = settingsDisabled(current, busy)
   return (
     <Group title={text('codeVersionGroup')}>
-      <SettingText name="codeVersionPrefix" label={text('codeVersionPrefix')} kept={own.values.codeVersionPrefix} maxLength={MAX_PREFIX} disabled={settingsDisabled(current, busy)} />
+      <SettingText name="codeVersionPrefix" label={text('codeVersionPrefix')} kept={own.values.codeVersionPrefix} maxLength={MAX_PREFIX} disabled={disabled} />
+      <SettingText name="ticketKeys" label={text('ticketKeys')} kept={own.values.ticketKeys.join(', ')} maxLength={MAX_TICKET_KEYS_TEXT} disabled={disabled} />
     </Group>
   )
 }

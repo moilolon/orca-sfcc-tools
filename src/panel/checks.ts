@@ -59,6 +59,12 @@ const CORE_SCENARIOS: PieceScenarios = {
       })
     }
   },
+  /** A stubbed answer: the project names its code versions after the tickets of two keys. */
+  settingsTicketKeys: {
+    requests: {
+      'core.status': (): CoreStatus => ({ ...READY_STATUS, settings: { ...DEFAULT_SETTINGS_STATUS, values: { ...DEFAULT_SETTINGS_STATUS.values, ticketKeys: ['ABC', 'SHOP'] } } })
+    }
+  },
   /**
    * A stubbed answer: b2c is not on PATH and no path is set, so the setup view offers its field,
    * empty, as a person who set nothing sees it.

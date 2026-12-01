@@ -84,7 +84,8 @@ declare module 'orca' {
      * Sets one setting, of the project the plugin works on (`b2cPath`: of this machine, where a
      * leading `~` is the home folder). Answers the setup after it. Refused, with nothing kept, when
      * the value is not one the setting takes (`suffix_invalid`, `ref_invalid`, `prefix_invalid`,
-     * `interval_invalid`, `log_files_invalid`, `b2c_path_invalid`, `setting_invalid`), the key is
+     * `ticket_keys_invalid` (the ticket keys: a text of keys separated by commas or spaces, or a
+     * list of them), `interval_invalid`, `log_files_invalid`, `b2c_path_invalid`, `setting_invalid`), the key is
      * none (`setting_unknown`), there is nowhere to keep it (`settings_no_project`), the project
      * cannot be told now (`settings_unavailable`), or `token`, the one `core.status` gave with the
      * values, is not the token of the scope it would be kept under (`settings_scope_changed`). A

@@ -563,6 +563,7 @@ test('a value a setting does not take is refused across Orca with its own code, 
     await assert.rejects(setting(worker, { key: 'stagingSuffix', value: '-stg"' }), refusedWith('suffix_invalid'))
     await assert.rejects(setting(worker, { key: 'errorsInterval', value: 7 }), refusedWith('interval_invalid'))
     await assert.rejects(setting(worker, { key: 'errorsFilter', value: ['warn'] }), refusedWith('log_files_invalid'))
+    await assert.rejects(setting(worker, { key: 'ticketKeys', value: 'ABC-1, [A-Z]+' }), refusedWith('ticket_keys_invalid'))
     await assert.rejects(setting(worker, { key: 'configFile', value: 'other.json' }), refusedWith('setting_unknown'))
     await assert.rejects(worker.request('core.setSetting', { key: 42 as never, value: 'x' }), refusedWith('invalid_params'))
     // A project's value with no token.

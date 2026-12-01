@@ -803,7 +803,7 @@ test('every check scenario of the plugin draws the view it names', async () => {
 
 test('the panel’s checks hold core’s scenarios first, then only scenarios named after a piece', () => {
   const names = Object.keys(CHECKS)
-  const core = ['found', 'configured', 'missing', 'invalidConfig', 'settings', 'settingsSuffixes', 'b2cNotFound', 'b2cPathSaved', 'settingsNotKept', 'keptWorkspace', 'uploadingWorkspace', 'selectorPlainKeys', 'selectorPlainNamed', 'selectorEntry', 'selectorNotListed', 'workerTimeout']
+  const core = ['found', 'configured', 'missing', 'invalidConfig', 'settings', 'settingsSuffixes', 'settingsTicketKeys', 'b2cNotFound', 'b2cPathSaved', 'settingsNotKept', 'keptWorkspace', 'uploadingWorkspace', 'selectorPlainKeys', 'selectorPlainNamed', 'selectorEntry', 'selectorNotListed', 'workerTimeout']
   assert.deepEqual(names.slice(0, core.length), core)
   // However many the pieces have added from their folders, each one is a piece's and is drawn
   // over a stubbed setup.
@@ -1337,11 +1337,36 @@ test('the scenarios draw no example path: b2c not found draws its field empty, a
   panel = undefined
 })
 
+test('the ticket keys: a field beside the prefix, typed as text, shown as the list kept; a refusal leaves the keys kept, in both languages', async () => {
+  for (const [locale, label, words] of [
+    ['en', 'Ticket keys', 'Up to 10 keys such as ABC: a letter, then letters or digits.'],
+    ['es', 'Claves de ticket', 'Hasta 10 claves como ABC: una letra y luego letras o dígitos.']
+  ] as const) {
+    const kept = { ...SETTINGS, values: { ...DEFAULT_VALUES, ticketKeys: ['ABC', 'SHOP'] } }
+    const { host, sent } = hostSetting({ ...ALL_READY, settings: kept }, (key, value) => (key === 'ticketKeys' && String(value).includes('-') ? 'ticket_keys_invalid' : null))
+    panel = await mount(CORE, { host, locale })
+    const field = { type: 'Input', label }
+    assert.equal(panel.find(field)?.props.value, 'ABC, SHOP')
+    await panel.type(field, 'ABC-1', { replace: true, submit: true })
+    assert.deepEqual(sent, [{ key: 'ticketKeys', value: 'ABC-1' }], 'the text as typed: the worker reads the keys')
+    assert.equal(panel.find(field)?.props.value, 'ABC, SHOP', 'back on the keys kept')
+    assert.equal(panel.find({ type: 'Field', label })?.props.error, words)
+    assert.ok(words.length <= NOTICE_MAX_CHARS)
+    panel.unmount()
+  }
+  panel = undefined
+  // None kept: an empty field, today's naming.
+  panel = await mount(CORE, { host: hostSetting({ ...ALL_READY, settings: SETTINGS }).host, locale: 'en' })
+  assert.equal(panel.find({ type: 'Input', label: 'Ticket keys' })?.props.value, '')
+  assert.deepEqual(panel.errors, [])
+})
+
 test('with no project and no dw.json, the settings say they are not kept, and cannot be changed', async () => {
   panel = await mount(CORE, { host: hostSetting({ ...ALL_READY, settings: { ...SETTINGS, kept: false } }).host, locale: 'en' })
   assert.ok(panel.find({ text: 'No project or dw.json: these values are not kept.' }))
   for (const query of [
     { type: 'Input', label: 'Code version prefix' },
+    { type: 'Input', label: 'Ticket keys' },
     { type: 'Select', label: 'Read errors' },
     { type: 'Checkbox', label: 'Errors' },
     { type: 'Switch', label: 'Read metadata ref' }

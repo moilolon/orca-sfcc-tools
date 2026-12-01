@@ -68,6 +68,7 @@ const CODES = [
   'setting_invalid',
   'suffix_invalid',
   'prefix_invalid',
+  'ticket_keys_invalid',
   'ref_invalid',
   'interval_invalid',
   'log_files_invalid',

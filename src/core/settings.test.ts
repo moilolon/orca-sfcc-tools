@@ -12,6 +12,9 @@ import {
   folderScope,
   fromHome,
   LOG_FILES,
+  MAX_TICKET_KEY,
+  MAX_TICKET_KEYS,
+  MAX_TICKET_KEYS_TEXT,
   PROJECT_SETTING_KEYS,
   PROJECTS_KEY,
   SETTINGS_RETRY_MS,
@@ -65,7 +68,8 @@ test('a project with nothing kept reads the defaults, today’s', async () => {
     metadataRef: 'origin/data/metadata',
     errorsInterval: 0,
     errorsFilter: ['error', 'customerror'],
-    codeVersionPrefix: 'ws-'
+    codeVersionPrefix: 'ws-',
+    ticketKeys: []
   })
   assert.deepEqual(await settings.suffixes(), { development: '-dev', staging: '-stg', production: '-prd' })
   assert.equal(await settings.b2cPath(), 'b2c')
@@ -80,7 +84,8 @@ test('each value is read per project, with its default for the others', async ()
     ['metadataRef', 'origin/main'],
     ['errorsInterval', 15],
     ['errorsFilter', ['customerror', 'custom-']],
-    ['codeVersionPrefix', 'dev_']
+    ['codeVersionPrefix', 'dev_'],
+    ['ticketKeys', ['ABC', 'SHOP']]
   ] as const) {
     const { settings } = over({ [PROJECTS_KEY]: { [projectScope('p-shop')]: { [key]: value as JsonValue } } })
     assert.deepEqual(await settings.read(), { ...DEFAULT_SETTINGS, [key]: value }, key)
@@ -123,6 +128,22 @@ test('a value a setting does not take is refused with its own code, and nothing 
     ['codeVersionPrefix', '', 'prefix_invalid'],
     ['codeVersionPrefix', 'ws.', 'prefix_invalid'],
     ['codeVersionPrefix', 'x'.repeat(17), 'prefix_invalid'],
+    ['ticketKeys', 'ABC-', 'ticket_keys_invalid'],
+    ['ticketKeys', 'ABC, 1SHOP', 'ticket_keys_invalid'],
+    ['ticketKeys', 'AB_C', 'ticket_keys_invalid'],
+    ['ticketKeys', 'ABC; SHOP', 'ticket_keys_invalid'],
+    ['ticketKeys', 'ABC|SHOP', 'ticket_keys_invalid'],
+    ['ticketKeys', '[A-Z]+', 'ticket_keys_invalid'],
+    ['ticketKeys', '.*', 'ticket_keys_invalid'],
+    ['ticketKeys', 'ÑAB', 'ticket_keys_invalid'],
+    ['ticketKeys', 'straße', 'ticket_keys_invalid'],
+    ['ticketKeys', 'ıd', 'ticket_keys_invalid'],
+    ['ticketKeys', 'X'.repeat(11), 'ticket_keys_invalid'],
+    ['ticketKeys', Array.from({ length: 11 }, (_, i) => `K${i}`).join(' '), 'ticket_keys_invalid'],
+    ['ticketKeys', 'A '.repeat(70), 'ticket_keys_invalid'],
+    ['ticketKeys', ['ABC', 7], 'ticket_keys_invalid'],
+    ['ticketKeys', 7, 'ticket_keys_invalid'],
+    ['ticketKeys', { ABC: true }, 'ticket_keys_invalid'],
     ['errorsInterval', 10, 'interval_invalid'],
     ['errorsInterval', '5', 'interval_invalid'],
     ['errorsFilter', [], 'log_files_invalid'],
@@ -155,6 +176,36 @@ test('a value is kept as the setting takes it: trimmed, the log files in their o
   // What a stored value cannot be is read as the default.
   assert.deepEqual(coerceValues({ codeVersionPrefix: 'a b', errorsInterval: 7, metadataRef: 3, readMetadataRef: false }), { ...coerceValues(null), readMetadataRef: false })
   assert.deepEqual(PROJECT_SETTING_KEYS.slice().sort(), Object.keys(DEFAULT_SETTINGS).filter((key) => key !== 'b2cPath').sort())
+})
+
+test('ticket keys are typed separated by commas or spaces and kept as a list, upper case and once', () => {
+  assert.deepEqual(checkSetting('ticketKeys', 'ABC'), { ok: true, value: ['ABC'] })
+  assert.deepEqual(checkSetting('ticketKeys', ' abc, Shop  ABC,,shop\tx1 '), { ok: true, value: ['ABC', 'SHOP', 'X1'] })
+  assert.deepEqual(checkSetting('ticketKeys', ['SHOP', 'abc']), { ok: true, value: ['SHOP', 'ABC'] }, 'a list, as it is kept, is taken too')
+  // Empty: no ticket names a version, today's behaviour.
+  assert.deepEqual(checkSetting('ticketKeys', ''), { ok: true, value: [] })
+  assert.deepEqual(checkSetting('ticketKeys', ' , '), { ok: true, value: [] })
+  assert.deepEqual(checkSetting('ticketKeys', []), { ok: true, value: [] })
+  // The bounds: a key of MAX_TICKET_KEY, MAX_TICKET_KEYS of them, written out in the field's longest text.
+  const most = Array.from({ length: MAX_TICKET_KEYS }, (_, i) => `K${String(i).padStart(MAX_TICKET_KEY - 1, '0')}`)
+  assert.ok(most.join(', ').length <= MAX_TICKET_KEYS_TEXT, 'the field holds the most keys, each of the longest')
+  assert.deepEqual(checkSetting('ticketKeys', most.join(', ')), { ok: true, value: most })
+  // What a stored value cannot be is read as the default: no keys.
+  assert.deepEqual(coerceValues({ ticketKeys: ['A-B'] }).ticketKeys, [])
+  assert.deepEqual(coerceValues({ ticketKeys: 'ABC' }).ticketKeys, ['ABC'])
+})
+
+test('ticket keys are kept per project: one project with keys, the other with none', async () => {
+  const { settings, where, data } = over()
+  await settings.set('ticketKeys', 'abc shop')
+  assert.deepEqual((await settings.read()).ticketKeys, ['ABC', 'SHOP'])
+  where.scope = projectScope('p-outlet')
+  assert.deepEqual((await settings.read()).ticketKeys, [], 'another project has none')
+  assert.deepEqual(data.get(PROJECTS_KEY), { 'project:p-shop': { ticketKeys: ['ABC', 'SHOP'] } })
+  where.scope = projectScope('p-shop')
+  assert.equal(await settings.set('ticketKeys', 'ABC, SHOP'), false, 'the same keys written another way change nothing')
+  await settings.set('ticketKeys', '')
+  assert.deepEqual((await settings.read()).ticketKeys, [], 'emptied, none again')
 })
 
 test('a change is told once per key, set or another project taken', async () => {

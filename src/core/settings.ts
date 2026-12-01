@@ -27,6 +27,12 @@ export type SettingsValues = {
   errorsFilter: readonly string[]
   /** Put before a workspace's name to make the code version it uploads to. */
   codeVersionPrefix: string
+  /**
+   * The keys of the project's tickets (`ABC` for `ABC-1234`), upper case: a workspace whose name or
+   * branch holds a ticket of one of them uploads to a code version named after that ticket, with no
+   * prefix. None: every version is `<prefix><slug>`.
+   */
+  ticketKeys: readonly string[]
 }
 
 export type SettingKey = keyof SettingsValues
@@ -42,7 +48,8 @@ export const PROJECT_SETTING_KEYS: readonly ProjectSettingKey[] = [
   'metadataRef',
   'errorsInterval',
   'errorsFilter',
-  'codeVersionPrefix'
+  'codeVersionPrefix',
+  'ticketKeys'
 ]
 
 /**
@@ -71,7 +78,8 @@ export const DEFAULT_SETTINGS: Readonly<SettingsValues> = {
   metadataRef: 'origin/data/metadata',
   errorsInterval: 0,
   errorsFilter: ['error', 'customerror'],
-  codeVersionPrefix: 'ws-'
+  codeVersionPrefix: 'ws-',
+  ticketKeys: []
 }
 
 /** The longest prefix: a code version is a folder name on WebDAV (the sandbox piece's `MAX_PREFIX`). */
@@ -79,12 +87,24 @@ export const MAX_PREFIX = 16
 export const MAX_SUFFIX = 16
 export const MAX_REF = 200
 export const MAX_B2C_PATH = 1024
+/**
+ * The longest ticket key and the most keys a project keeps (the sandbox piece's `MAX_TICKET_KEY` and
+ * `MAX_TICKET_KEYS`): a ticket names a code version, a folder name on WebDAV.
+ */
+export const MAX_TICKET_KEY = 10
+export const MAX_TICKET_KEYS = 10
+/** The longest text the ticket keys' field takes: every key, each with a comma and a space. */
+export const MAX_TICKET_KEYS_TEXT = MAX_TICKET_KEYS * (MAX_TICKET_KEY + 2)
 
 /** Letters, digits, `-` and `_`: what a code version name holds, nothing a shell or a URL reads. */
 const PREFIX = /^[A-Za-z0-9_-]+$/
 /** What a key of dw.json is written with (`hostname-dev`, `client-id_stg`); empty turns a role off. */
 const SUFFIX = /^[A-Za-z0-9._-]*$/
 const CONTROL = /[\u0000-\u001f\u007f]/
+/** A ticket key as typed: an ASCII letter, then ASCII letters or digits (kept in upper case). */
+const TICKET_KEY = /^[A-Za-z][A-Za-z0-9]*$/
+/** What separates the keys typed in the field. */
+const KEY_SEPARATORS = /[\s,]+/
 
 /** The ref rule is the one the engine's `git.ts` hands git by (src/core/git-ref.ts): never a copy. */
 export { validRef }
@@ -95,10 +115,31 @@ export type SettingCheck = { ok: true; value: JsonValue } | { ok: false; code: s
 const refused = (code: string): SettingCheck => ({ ok: false, code })
 
 /**
+ * The ticket keys a value gives, in upper case, each once, in the order given: a text of keys
+ * separated by commas or white space (as the setup view's field sends it), or a list of keys (as
+ * they are kept). Null when it is neither, or a key is not an ASCII letter followed by ASCII letters
+ * or digits, is longer than `MAX_TICKET_KEY`, or there are more than `MAX_TICKET_KEYS` (a text longer
+ * than `MAX_TICKET_KEYS_TEXT` is not read). Nothing typed is ever compiled as a pattern: a key is
+ * only compared.
+ */
+function ticketKeysOf(value: unknown): string[] | null {
+  if (typeof value === 'string' && value.length > MAX_TICKET_KEYS_TEXT) return null
+  const typed = typeof value === 'string' ? value.split(KEY_SEPARATORS).filter(Boolean) : Array.isArray(value) ? value : null
+  if (!typed || typed.length > MAX_TICKET_KEYS_TEXT) return null
+  const keys: string[] = []
+  for (const key of typed) {
+    if (typeof key !== 'string' || key.length > MAX_TICKET_KEY || !TICKET_KEY.test(key)) return null
+    const upper = key.toUpperCase()
+    if (!keys.includes(upper)) keys.push(upper)
+  }
+  return keys.length <= MAX_TICKET_KEYS ? keys : null
+}
+
+/**
  * Whether `value` is one `key` takes, and the value as it is kept (a text without the spaces around
  * it; the log files in `LOG_FILES` order, each once). A refusal has a code of its own:
  * `setting_unknown`, `suffix_invalid`, `ref_invalid`, `prefix_invalid`, `interval_invalid`,
- * `log_files_invalid`, `b2c_path_invalid` or `setting_invalid`.
+ * `log_files_invalid`, `ticket_keys_invalid`, `b2c_path_invalid` or `setting_invalid`.
  */
 export function checkSetting(key: string, value: unknown): SettingCheck {
   const text = typeof value === 'string' ? value.trim() : null
@@ -120,6 +161,11 @@ export function checkSetting(key: string, value: unknown): SettingCheck {
     }
     case 'codeVersionPrefix':
       return text !== null && text.length <= MAX_PREFIX && PREFIX.test(text) ? { ok: true, value: text } : refused('prefix_invalid')
+    case 'ticketKeys': {
+      // Empty: no ticket names a version, as before the setting.
+      const keys = ticketKeysOf(value)
+      return keys ? { ok: true, value: keys } : refused('ticket_keys_invalid')
+    }
     case 'b2cPath':
       // Empty: none set, so `b2c` is looked for on PATH.
       return text !== null && text.length <= MAX_B2C_PATH && !CONTROL.test(text) ? { ok: true, value: text } : refused('b2c_path_invalid')
