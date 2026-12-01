@@ -380,14 +380,15 @@ test('a failed list drops none of the changes its step gathered: asked once more
  * `random`, each with probability `failRate`), after a delay of up to `delayMs`. x, a, c and u have
  * a file, n1 and n2 none, r is remote, and g is not listed. x starts focused and kept.
  */
-function flaky(options: { failing?: number[]; random?: () => number; failRate?: number; delayMs?: number; delays?: Record<number, number> } = {}) {
+function flaky(options: { failing?: number[]; random?: () => number; failRate?: number; delayMs?: number; delays?: Record<number, number>; turns?: number; storeMs?: number; storeTurns?: number; kept?: string } = {}) {
   const ids = ['x', 'a', 'c', 'u', 'n1', 'n2', 'r']
   const rows: Listed[] = ids.map((id) => ({ id: `w-${id}`, kind: 'folder', name: id, path: `/work/${id}`, branch: null, hostId: id === 'r' ? 'ssh:build-01' : 'local' }))
   const files = new Set(['/work/x', '/work/a', '/work/c', '/work/u', '/work/r'])
   const random = options.random ?? Math.random
-  const data = new Map<string, unknown>([[KEPT, 'w-x']])
+  const data = new Map<string, unknown>([[KEPT, options.kept ?? 'w-x']])
   const state = { focused: 'w-x' as string | null, lists: 0 }
-  const pause = () => new Promise((resolve) => setTimeout(resolve, Math.floor(random() * ((options.delayMs ?? 10) + 1))))
+  // With `turns`, a list or a check waits up to that many turns of the event loop, not a timer.
+  const pause = () => (options.turns !== undefined ? turns(Math.floor(random() * (options.turns + 1))) : new Promise((resolve) => setTimeout(resolve, Math.floor(random() * ((options.delayMs ?? 10) + 1)))))
   const host = {
     call: async (method: string) => {
       if (method === 'workspace.readContext') return state.focused ? { workspaceId: state.focused, branch: '', displayName: '', terminals: [] } : null
@@ -400,11 +401,25 @@ function flaky(options: { failing?: number[]; random?: () => number; failRate?: 
       return { workspaces: rows, truncated: false }
     }
   } as unknown as OrcaWorkerApi['host']
+  // With `storeMs`, storage is a round trip to the host, as in Orca: its calls are answered one
+  // after the other in the order made, each up to `storeMs` later, with the value as it is then.
+  // With `storeTurns` instead, each waits up to that many turns of the event loop (no timer).
+  let storing: Promise<unknown> = Promise.resolve()
+  const stored = <T,>(call: () => T): Promise<T> => {
+    if (options.storeMs === undefined && options.storeTurns === undefined) return Promise.resolve(call())
+    const turn = storing.then(async () => {
+      if (options.storeTurns !== undefined) await turns(Math.floor(random() * (options.storeTurns + 1)))
+      else await new Promise((resolve) => setTimeout(resolve, Math.floor(random() * (options.storeMs! + 1))))
+      return call()
+    })
+    storing = turn.catch(() => undefined)
+    return turn
+  }
   const storage = {
-    get: async (key: string) => (data.get(key) ?? null) as string | null,
-    set: async (key: string, value: unknown) => void data.set(key, value),
-    delete: async (key: string) => void data.delete(key),
-    keys: async () => [...data.keys()]
+    get: (key: string) => stored(() => (data.get(key) ?? null) as string | null),
+    set: (key: string, value: unknown) => stored(() => void data.set(key, value)),
+    delete: (key: string) => stored(() => void data.delete(key)),
+    keys: () => stored(() => [...data.keys()])
   }
   const workspaces = createWorkspaces(host, createStore(storage, 'core'), { hasConfig: async (root) => (await pause(), files.has(root)) })
   return {
@@ -492,6 +507,38 @@ test('review of #58, 2: a focus change made while a release reads storage is new
   assert.equal((await before.workspaces.active?.())?.workspace.id, 'w-u')
 })
 
+test('review of #58, round 2: over a store that answers later, a release newer than a focus change keeps its workspace, whatever the gap', async () => {
+  for (let gap = 0; gap <= 12; gap++) {
+    // u was released before and is uploading again, so storage already holds it; lists answer at once.
+    const machine = flaky({ kept: 'w-u', delayMs: 0, storeMs: 4, random: seeded(gap + 1) })
+    await machine.workspaces.setUploading('w-u', 'ws-u')
+    const moved = machine.move('w-c')
+    await new Promise((resolve) => setTimeout(resolve, gap))
+    await machine.workspaces.setUploading(null)
+    await moved
+    await machine.move('w-n1')
+    assert.equal((await machine.workspaces.active?.())?.workspace.id, 'w-u', `the release came ${gap} ms after the focus moved to c`)
+    assert.equal(machine.data.get(KEPT), 'w-u')
+  }
+})
+
+test('an active() that reads while a newer change is still being taken in waits for it, and answers with it', async () => {
+  // x kept, the focus on n1. active() is asked; right after, the focus moves to a (with a file),
+  // whose list takes 30 ms, then to n2 (none): active() reads the focus on n2 while a is not kept yet.
+  const machine = flaky({ delays: { 1: 30 } })
+  machine.state.focused = 'w-n1'
+  const asked = machine.workspaces.active?.()
+  const moves = [machine.move('w-a'), machine.move('w-n2')]
+  assert.deepEqual(await asked, { workspace: { id: 'w-a', kind: 'folder', name: 'a', path: '/work/a', branch: null, hostId: 'local' }, reason: 'kept' }, 'a, never the older x')
+  await Promise.all(moves)
+  assert.equal(machine.data.get(KEPT), 'w-a')
+})
+
+/** Waits `count` turns of the event loop. */
+async function turns(count: number): Promise<void> {
+  for (let i = 0; i < count; i++) await new Promise((resolve) => setImmediate(resolve))
+}
+
 /** A seeded generator of numbers in [0, 1) (mulberry32), so a failing run can be replayed. */
 function seeded(seed: number): () => number {
   let state = seed >>> 0
@@ -507,9 +554,13 @@ function seeded(seed: number): () => number {
 test('fuzz: whatever lists fail, active() answers no older than the model, and once answered the workspace kept is the last focused (or released) with a file', async () => {
   const WITH_FILE = new Set(['w-x', 'w-a', 'w-c'])
   const FOCUSABLE = ['w-x', 'w-a', 'w-c', 'w-n1', 'w-n2', 'w-r', 'w-g', null]
-  for (let seed = 1; seed <= 300; seed++) {
+  // Every wait (a list, a check, the gap between two steps, a call to storage) is a number of turns
+  // of the event loop, never a timer: the same seed interleaves the same way, fast. Seeds 1 to 300
+  // over storage that answers at once; 301 to 600 over storage that answers later, one call after
+  // the other (a round trip to the host, as in Orca).
+  for (let seed = 1; seed <= 600; seed++) {
     const random = seeded(seed)
-    const machine = flaky({ random, failRate: 0.4, delayMs: 4 })
+    const machine = flaky({ random, failRate: 0.4, turns: 12, storeTurns: seed > 300 ? 12 : undefined })
     // The reference, by call order: one change at a time, each taken in, none ever lost. A read of
     // the focus by active() that finds a workspace with a file keeps it too, as it always did.
     let kept = 'w-x'
@@ -581,7 +632,7 @@ test('fuzz: whatever lists fail, active() answers no older than the model, and o
         if (id && WITH_FILE.has(id)) keepModel(id)
         history.push(answer())
       }
-      if (random() < 0.5) await new Promise((resolve) => setTimeout(resolve, Math.floor(random() * 7)))
+      if (random() < 0.5) await turns(Math.floor(random() * 20))
     }
     await Promise.all(moves)
     const label = `seed ${seed}: ${steps.join(', ')}`

@@ -183,14 +183,28 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
   /** The tick of the event whose workspace was kept last. */
   let keptAt = 0
   /**
-   * Keeps `workspaceId` for the event of tick `at`, unless a newer event kept one meanwhile: checked
-   * once storage answered, right before the write, so an older event never replaces a newer one.
+   * Every read and write of the kept workspace, one after the other: each one's read, check and
+   * write end before the next one reads, so no write is decided on a read another has made stale.
    */
-  async function keepAt(workspaceId: string, at: number): Promise<void> {
-    const kept = await store.get<string | null>(KEPT_KEY, null)
-    if (at < keptAt) return
-    keptAt = at
-    if (kept !== workspaceId) await store.set(KEPT_KEY, workspaceId)
+  let keeping: Promise<unknown> = Promise.resolve()
+  function inTurn<T>(step: () => Promise<T>): Promise<T> {
+    const turn = keeping.then(step)
+    keeping = turn.catch(() => undefined)
+    return turn
+  }
+  /** Keeps `workspaceId` for the event of tick `at`, unless a newer event kept one: in turn, so an older event never replaces a newer one. */
+  function keepAt(workspaceId: string, at: number): Promise<void> {
+    return inTurn(async () => {
+      if (at < keptAt) return
+      keptAt = at
+      if ((await store.get<string | null>(KEPT_KEY, null)) !== workspaceId) await store.set(KEPT_KEY, workspaceId)
+    })
+  }
+  /** Lets the kept workspace go when it is still `workspaceId`: in turn, so a newer keep landed meanwhile stays. */
+  function letGo(workspaceId: string): Promise<void> {
+    return inTurn(async () => {
+      if ((await store.get<string | null>(KEPT_KEY, null)) === workspaceId) await store.delete(KEPT_KEY)
+    })
   }
   /** Whether `id`'s newest focus change is newer than what was kept last. */
   const newerThanKept = (id: string) => (seqOf.get(id) ?? 0) > keptAt
@@ -201,25 +215,34 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
   }
   /** The workspace worked on, with the list it was decided by (none asked when nothing could be one). */
   async function resolveActive(): Promise<{ active: ActiveWorkspace | null; listed: ListedWorkspace[]; complete: boolean }> {
-    // A focus change still being taken in is seen first (each is bounded).
-    await moves
-    // Changes a burst left behind when both its lists failed are taken in with this list, before
-    // the focus is read. A drain that started while the list was asked, and failed in turn, carried
-    // them again: they are taken in again with the same list, until none is left (each pass's
-    // first step needs no list, so only changes still coming can carry more).
     let fresh: { workspaces: ListedWorkspace[]; complete: boolean } | null = null
-    while (carried.length > 0) {
-      fresh ??= await listWorkspaces(host)
-      if (!draining) {
-        draining = true
-        moves = drain(fresh.workspaces)
-      }
+    let uploadId: string | null
+    let read: { id: string | null; at: number } | null
+    let keptId: string | null
+    for (;;) {
+      // A focus change still being taken in is seen first (each is bounded).
       await moves
+      // Changes a burst left behind when both its lists failed are taken in with this list, before
+      // the focus is read. A drain that started while the list was asked, and failed in turn,
+      // carried them again: they are taken in again with the same list, until none is left (each
+      // pass's first step needs no list, so only changes still coming can carry more).
+      while (carried.length > 0) {
+        fresh ??= await listWorkspaces(host)
+        if (!draining) {
+          draining = true
+          moves = drain(fresh.workspaces)
+        }
+        await moves
+      }
+      uploadId = await store.get<string | null>(UPLOADING_KEY, null)
+      read = uploadId ? null : await readFocus()
+      // Read in turn with the keeps, so it holds every keep decided before it.
+      keptId = await inTurn(() => store.get<string | null>(KEPT_KEY, null))
+      // A change that came while these were read is taken in before they count: the focus read may
+      // be its, and the kept workspace not yet. One that comes after is newer than this answer.
+      if (!draining && carried.length === 0) break
     }
-    const uploadId = await store.get<string | null>(UPLOADING_KEY, null)
-    let read = uploadId ? null : await readFocus()
     const focusId = read?.id ?? null
-    const keptId = await store.get<string | null>(KEPT_KEY, null)
     // Nothing uploads, is focused or is kept: no workspace, and nothing to ask Orca.
     if (!uploadId && !focusId && !keptId) return { active: null, listed: [], complete: true }
     const { workspaces: listed, complete } = fresh ?? (await listWorkspaces(host))
@@ -242,7 +265,7 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
       // Still listed, local and with a file (the focused one was just found to have none).
       if (kept && kept.id !== focus?.id && (await hasConfig(kept))) return done({ workspace: kept, reason: 'kept' })
       // Removed (only a whole list can say so), no longer on this machine, or its file gone: let go.
-      if (kept || complete) await store.delete(KEPT_KEY)
+      if (kept || complete) await letGo(keptId)
     }
     return done(focus ? { workspace: focus, reason: 'focused' } : null)
   }
