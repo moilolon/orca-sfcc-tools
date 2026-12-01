@@ -54,15 +54,9 @@ const CORE_SCENARIOS: PieceScenarios = {
         ...READY_STATUS,
         settings: {
           ...DEFAULT_SETTINGS_STATUS,
-          values: { ...DEFAULT_SETTINGS_STATUS.values, developmentSuffix: '.dev', errorsInterval: 15, errorsFilter: ['error', 'customerror', 'custom-'], codeVersionPrefix: 'dev_' }
+          values: { ...DEFAULT_SETTINGS_STATUS.values, developmentSuffix: '.dev', errorsInterval: 15, errorsFilter: ['error', 'customerror', 'custom-'] }
         }
       })
-    }
-  },
-  /** A stubbed answer: the project names its code versions after the tickets of two keys. */
-  settingsTicketKeys: {
-    requests: {
-      'core.status': (): CoreStatus => ({ ...READY_STATUS, settings: { ...DEFAULT_SETTINGS_STATUS, values: { ...DEFAULT_SETTINGS_STATUS.values, ticketKeys: ['ABC', 'SHOP'] } } })
     }
   },
   /**

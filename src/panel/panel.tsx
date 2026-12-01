@@ -34,7 +34,7 @@ import {
 import { CORE_MESSAGES, t, wordError, type CoreMessageKey } from '../core/i18n'
 import { ROLES, type ConfigState, type Role, type RoleState } from '../core/instances'
 import type { PanelSection, PieceId } from '../core/piece'
-import { ERRORS_INTERVALS, LOG_FILES, MAX_B2C_PATH, MAX_PREFIX, MAX_REF, MAX_SUFFIX, MAX_TICKET_KEYS_TEXT, type ProjectValues } from '../core/settings'
+import { ERRORS_INTERVALS, LOG_FILES, MAX_B2C_PATH, MAX_REF, MAX_SUFFIX, type ProjectValues } from '../core/settings'
 import type { CoreStatus } from '../protocol'
 import { plugin } from './bridge'
 import { lastView } from './navigation'
@@ -307,7 +307,7 @@ function Environments({ current, busy }: { current: CoreStatus; busy: boolean })
 }
 
 /** The settings typed in a text field. */
-type TextSettingKey = 'developmentSuffix' | 'stagingSuffix' | 'productionSuffix' | 'metadataRef' | 'codeVersionPrefix' | 'ticketKeys' | 'b2cPath'
+type TextSettingKey = 'developmentSuffix' | 'stagingSuffix' | 'productionSuffix' | 'metadataRef' | 'b2cPath'
 
 /**
  * A setting typed in a field: what is typed is kept only on Enter or *Save*, never on each key; the
@@ -364,22 +364,6 @@ function Suffixes({ current, busy }: { current: CoreStatus; busy: boolean }) {
         ))}
       </Stack>
     </Collapsible>
-  )
-}
-
-/**
- * How the code version each workspace uploads to is named: its prefix, and the ticket keys whose
- * tickets name a version instead (typed separated by commas or spaces, shown separated by commas).
- */
-function CodeVersions({ current, busy }: { current: CoreStatus; busy: boolean }) {
-  const own = current.settings
-  if (!own) return null
-  const disabled = settingsDisabled(current, busy)
-  return (
-    <Group title={text('codeVersionGroup')}>
-      <SettingText name="codeVersionPrefix" label={text('codeVersionPrefix')} kept={own.values.codeVersionPrefix} maxLength={MAX_PREFIX} disabled={disabled} />
-      <SettingText name="ticketKeys" label={text('ticketKeys')} kept={own.values.ticketKeys.join(', ')} maxLength={MAX_TICKET_KEYS_TEXT} disabled={disabled} />
-    </Group>
   )
 }
 
@@ -606,7 +590,6 @@ function SetupView({ sections, failed, locale, busy }: { sections: readonly Pane
           <SandboxChoice current={current} busy={busy} />
           <ConfigFile config={current.config} busy={busy} workspace={current.workspace} kept={current.settings?.kept ?? true} unknown={current.settings?.unknown === true} stale={current.settings?.stale === true} />
           <B2cState value={current.b2c} busy={busy} path={current.settings?.b2cPath ?? null} />
-          <CodeVersions current={current} busy={busy} />
           <ErrorReads current={current} busy={busy} />
           <Metadata current={current} busy={busy} />
           <Pieces sections={sections} failed={failed} locale={locale} />
