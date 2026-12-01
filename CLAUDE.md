@@ -242,15 +242,25 @@ Changing it needs the owner's yes.
       copy already its own), whose copy is known to be there: the deploy ended well, or it failed
       and a `code list` of that sandbox taken after it (its id expected, bounded, `uploadedBy`) shows
       the name, which was free when it began, so the upload made it. A failed deploy whose list
-      shows no such name uploaded nothing and leaves no proof. Each deploy is marked begun before it
-      starts (`begunDeploys`: per workspace, the name per sandbox id, stored so it holds across a
-      restart), and the mark goes when the deploy lands, or when a list of that sandbox shows the
-      name absent; one cut by a restart, or whose list after a failure could not answer, keeps it,
-      and the next list of that sandbox tells by the same rule: `nameOn` finding the name there
-      keeps it and deploys over it, and a removal or rename queues the marked copy, deleted only if
-      the deletion pass's list shows it. A mark is for its own sandbox: elsewhere a listed name is
-      a person's. The window left is the one any list after our own deploy has: a name made by
-      hand while that deploy runs, or after it was cut and before the next list, is read as ours.
+      shows no such name uploaded nothing and leaves no proof, and so does one that provably started
+      no process: never called, or refused by the runner before a spawn, or whose process could not
+      start, as the runner's error says (`spawned` false, `neverStarted` of `b2c.ts`, never a list
+      of codes); such a deploy lands as having uploaded nothing whatever a list could say. Each
+      deploy is marked begun before it starts (`begunDeploys`: per workspace, per sandbox id, the
+      name and the time it began, stored so it holds across a restart; its writes chained one after
+      the other, as `unsettledCopies`'), and the mark goes when the deploy lands, or when a list of
+      that sandbox shows the name absent; one cut by a restart, or whose list after a failure could
+      not answer, keeps it, and the next list of that sandbox tells: the copy is that deploy's only
+      when its `lastModificationTime` (which b2c 2.11's `code list --json` gives on every backend,
+      optionally) falls while the deploy could have run, from its start to `DEPLOY_TIMEOUT_MS`
+      after, `MARK_CLOCK_SLACK_MS` (15 minutes) either side for the two clocks; one modified at any
+      other time, or with no time, is a person's. `nameOn` finding the name so keeps it and deploys
+      over it, else takes a new name; a removal or rename queues the marked copy with its deploy's
+      start (`pendingMarks`), and the deletion pass deletes it only if its list shows it modified in
+      that span, and otherwise takes it off the queue undeleted; a copy queued on a mark alone is no
+      proof for `ownCopy`. A mark is for its own sandbox: elsewhere a listed name is a person's. The
+      window left is a name a person makes by hand on that sandbox while our deploy could have run
+      (that span), read as ours, however long the workspace stays away from that sandbox.
       The sandboxes a workspace's name is its own on are kept
       (`ownedCopies`, per workspace, emptied when it takes a new name); a deploy still running in
       this worker counts on its sandbox until it ends (`flights`, in memory), and a copy it left on a
@@ -870,8 +880,11 @@ Changing it needs the owner's yes.
       hands over stderr line by line and stdout in raw chunks, takes `write()` and `end()` for
       stdin, always reads both streams, and adds `--jsonl` only with `jsonl: true`; its `exited`
       carries a `reason` (`b2c_not_found`, `cwd_not_found`, `b2c_failed`) when the process could
-      not be started. Output is decoded as a stream, so a character cut between two chunks
-      arrives whole.
+      not be started. A `B2cError` says whether a process was started (`spawned`): false for every
+      refusal of `prepare`, an abort before the start and a process that could not start (spawn
+      threw, or reported an error with no pid, Node's sign of a spawn that failed); true once one
+      ran; `neverStarted(error)` reads it. Output is decoded as a stream, so a character cut between
+      two chunks arrives whole.
     - Masking is by exact value, never by shape: guessing what looks like a host destroys
       ordinary names (`jquery.min.js`, `dw.order.calculate`, a Java package in a stack trace).
       What is masked is every value the runner has read from a `dw.json` since the worker
