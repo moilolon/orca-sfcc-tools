@@ -375,6 +375,133 @@ test('a failed list drops none of the changes its step gathered: asked once more
   assert.equal(twice.lists(), 5)
 })
 
+/**
+ * Workspaces over a host whose `workspace.list` calls numbered in `failing` fail (or, with
+ * `random`, each with probability `failRate`), after a delay of up to `delayMs`. x, a, c and u have
+ * a file, n1 and n2 none, r is remote, and g is not listed. x starts focused and kept.
+ */
+function flaky(options: { failing?: number[]; random?: () => number; failRate?: number; delayMs?: number } = {}) {
+  const ids = ['x', 'a', 'c', 'u', 'n1', 'n2', 'r']
+  const rows: Listed[] = ids.map((id) => ({ id: `w-${id}`, kind: 'folder', name: id, path: `/work/${id}`, branch: null, hostId: id === 'r' ? 'ssh:build-01' : 'local' }))
+  const files = new Set(['/work/x', '/work/a', '/work/c', '/work/u', '/work/r'])
+  const random = options.random ?? Math.random
+  const data = new Map<string, unknown>([[KEPT, 'w-x']])
+  const state = { focused: 'w-x' as string | null, lists: 0 }
+  const pause = () => new Promise((resolve) => setTimeout(resolve, Math.floor(random() * ((options.delayMs ?? 10) + 1))))
+  const host = {
+    call: async (method: string) => {
+      if (method === 'workspace.readContext') return state.focused ? { workspaceId: state.focused, branch: '', displayName: '', terminals: [] } : null
+      if (method !== 'workspace.list') throw new Error(`unexpected host call: ${method}`)
+      const number = ++state.lists
+      const fails = options.failing ? options.failing.includes(number) : random() < (options.failRate ?? 0)
+      await pause()
+      if (fails) throw Object.assign(new Error('busy'), { code: 'busy' })
+      return { workspaces: rows, truncated: false }
+    }
+  } as unknown as OrcaWorkerApi['host']
+  const storage = {
+    get: async (key: string) => (data.get(key) ?? null) as string | null,
+    set: async (key: string, value: unknown) => void data.set(key, value),
+    delete: async (key: string) => void data.delete(key),
+    keys: async () => [...data.keys()]
+  }
+  const workspaces = createWorkspaces(host, createStore(storage, 'core'), { hasConfig: async (root) => (await pause(), files.has(root)) })
+  return {
+    workspaces,
+    data,
+    state,
+    /** The focus moves and Orca says so, without waiting for it to be taken in. */
+    move(id: string | null) {
+      state.focused = id
+      return workspaces.focusMoved(id)
+    },
+    /** `active()` asked until Orca answers its list. */
+    async settled() {
+      for (let attempt = 0; attempt < 200; attempt++) {
+        try {
+          return await workspaces.active?.()
+        } catch {
+          // Orca could not list: asked again, as the worker's next read would.
+        }
+      }
+      throw new Error('Orca never answered')
+    }
+  }
+}
+
+test('review round 2: a burst a, n1, c, n2 whose two lists fail keeps c, as one list per change would, once active() is asked', async () => {
+  // x's list answers; a, n1, c and n2 come while it runs, and their step's list and its retry fail.
+  const machine = flaky({ failing: [2, 3] })
+  const moves = [machine.move('w-x'), machine.move('w-a'), machine.move('w-n1'), machine.move('w-c'), machine.move('w-n2')]
+  await Promise.all(moves)
+  assert.equal(machine.data.get(KEPT), 'w-x', 'nothing could be listed for them yet')
+  assert.equal(machine.state.lists, 3)
+  // The worker's own read after the drain: its list takes the changes in before the focus is read.
+  assert.deepEqual(await machine.workspaces.active?.(), { workspace: { id: 'w-c', kind: 'folder', name: 'c', path: '/work/c', branch: null, hostId: 'local' }, reason: 'kept' })
+  assert.equal(machine.data.get(KEPT), 'w-c')
+  assert.equal(machine.state.lists, 4, 'with the one list active() asks anyway')
+  // Taken in once: the next change does not bring them back.
+  await machine.move(null)
+  assert.equal(machine.data.get(KEPT), 'w-c')
+})
+
+test('a release keeps the workspace released over the changes a failed burst left behind, which are older', async () => {
+  const machine = flaky({ failing: [2, 3] })
+  await Promise.all([machine.move('w-x'), machine.move('w-a'), machine.move('w-c'), machine.move('w-n2')])
+  await machine.workspaces.setUploading('w-u', 'ws-u')
+  await machine.workspaces.setUploading(null)
+  assert.equal((await machine.workspaces.active?.())?.workspace.id, 'w-u')
+  await machine.move(null)
+  assert.equal(machine.data.get(KEPT), 'w-u', 'the next change does not bring c back either')
+})
+
+/** A seeded generator of numbers in [0, 1) (mulberry32), so a failing run can be replayed. */
+function seeded(seed: number): () => number {
+  let state = seed >>> 0
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0
+    let t = state
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+test('fuzz: whatever lists fail, once active() is answered the workspace kept is the last focused (or released) with a file', async () => {
+  const WITH_FILE = new Set(['w-x', 'w-a', 'w-c'])
+  const FOCUSABLE = ['w-x', 'w-a', 'w-c', 'w-n1', 'w-n2', 'w-r', 'w-g', null]
+  for (let seed = 1; seed <= 300; seed++) {
+    const random = seeded(seed)
+    const machine = flaky({ random, failRate: 0.4, delayMs: 4 })
+    // The reference: one change at a time, each taken in, none ever lost.
+    let kept = 'w-x'
+    const steps: string[] = []
+    const moves: Promise<void>[] = []
+    const length = 2 + Math.floor(random() * 10)
+    for (let i = 0; i < length; i++) {
+      if (random() < 0.1) {
+        steps.push('release u')
+        await machine.workspaces.setUploading('w-u', 'ws-u')
+        await machine.workspaces.setUploading(null)
+        kept = 'w-u'
+      } else {
+        const id = FOCUSABLE[Math.floor(random() * FOCUSABLE.length)]
+        steps.push(String(id))
+        moves.push(machine.move(id))
+        if (id && WITH_FILE.has(id)) kept = id
+      }
+      if (random() < 0.5) await new Promise((resolve) => setTimeout(resolve, Math.floor(random() * 7)))
+    }
+    await Promise.all(moves)
+    const focused = machine.state.focused
+    const expected = focused && WITH_FILE.has(focused) ? { id: focused, reason: 'focused' } : { id: kept, reason: 'kept' }
+    const active = await machine.settled()
+    const label = `seed ${seed}: ${steps.join(', ')}`
+    assert.deepEqual({ id: active?.workspace.id, reason: active?.reason }, expected, label)
+    assert.equal(machine.data.get(KEPT), focused && WITH_FILE.has(focused) ? focused : kept, label)
+  }
+})
+
 test('a kept workspace whose file is gone is let go: the focused one, labelled as such, instead', async () => {
   const files = new Set(['/work/shop'])
   const machine = moving([SHOP, NOTES], files)
