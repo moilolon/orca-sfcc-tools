@@ -82,6 +82,8 @@ export function createActivate(overrides: WorkerOverrides = {}) {
     const t = translator(() => locale)
     /** Whether a `core.changed` for a change of the settings is already on its way. */
     let changePosted = false
+    /** The drain of focus changes the last `workspaceMoved` waits for (`focusMoved`'s promise). */
+    let lastMoves: Promise<void> | null = null
 
     const handlers: Disposable[] = [
       // Its retry, while no project was told yet.
@@ -127,8 +129,15 @@ export function createActivate(overrides: WorkerOverrides = {}) {
         })
       }),
       // Each focus change, as it happens: a workspace with a file focused is the one kept, even
-      // when nothing asks which workspace the plugin is on before the focus moves again.
-      orca.events.on('workspace.changed', (event) => void workspaces.focusMoved(event?.context?.workspaceId).then(workspaceMoved))
+      // when nothing asks which workspace the plugin is on before the focus moves again. Every
+      // change a drain takes in gets the same promise, which ends once none is pending: the
+      // settings and the panel are read again once per drain, never once per change of a burst.
+      orca.events.on('workspace.changed', (event) => {
+        const moves = workspaces.focusMoved(event?.context?.workspaceId)
+        if (moves === lastMoves) return
+        lastMoves = moves
+        void moves.then(workspaceMoved)
+      })
     ]
 
     /** The workspace the plugin works on, as the panel was last told it; undefined before it was. */
