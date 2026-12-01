@@ -1319,3 +1319,33 @@ test('a change of every key told while the start’s own read of the interval ru
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('review: an interval changed while the start’s first read waits keeps that read, then follows the new interval; off lets it go', async () => {
+  const root = makeWorkspace()
+  try {
+    // Changed to 30: the first read still comes at its time, then every 30 minutes.
+    const { worker, live, settings, logsCalls } = await mountPiece(hostFor(root, { errorsInterval: 15 }), b2cAnswering())
+    await until(() => live().length === 1, 'the start’s first read')
+    assert.deepEqual(live().map((timer) => timer.ms), [START_DELAY_MS])
+    await settings().set('errorsInterval', 30)
+    await settle()
+    assert.deepEqual(live().map((timer) => timer.ms), [START_DELAY_MS], 'still owed, at its time (the clock did not move)')
+    live()[0].run()
+    await until(() => logsCalls().length === 1 && live().length === 1, 'the first read, then the next one')
+    assert.deepEqual(live().map((timer) => timer.ms), [30 * 60_000], 'then the new interval')
+    await worker.deactivate()
+
+    // Turned off while it waits: no read on its own; on again, a whole interval, as after any start.
+    const off = await mountPiece(hostFor(root, { errorsInterval: 15 }), b2cAnswering())
+    await until(() => off.live().length === 1, 'the start’s first read')
+    await off.settings().set('errorsInterval', 0)
+    await until(() => off.live().length === 0, 'off: none')
+    await off.settings().set('errorsInterval', 5)
+    await until(() => off.live().length === 1, 'on again')
+    assert.deepEqual(off.live().map((timer) => timer.ms), [5 * 60_000])
+    assert.equal(off.logsCalls().length, 0)
+    await off.worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

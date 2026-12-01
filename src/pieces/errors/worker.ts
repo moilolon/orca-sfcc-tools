@@ -538,10 +538,14 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
   // (its every key told as changed). Before this, an unknown interval was read as off, so the start
   // set no timer, and the change told later scheduled a whole interval ahead (15 minutes for 15);
   // a change told while the start's own read was running dropped the start's delay the same way.
+  // It stays owed until it runs: an interval changed while it waits keeps it at its time, and the
+  // new interval follows it; turned off, it is let go.
   let timer: unknown = null
   let generation = 0
-  /** The start's first read, owed until the interval of the project is first known. */
+  /** The start's first read, owed until it runs, or until the interval is known to be off. */
   let firstOwed = true
+  /** When the first read is due, set once the interval is first known. */
+  let firstDue: number | null = null
   async function schedule(): Promise<void> {
     const mine = ++generation
     if (timer !== null) {
@@ -551,14 +555,18 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
     const minutes = await readInterval()
     // Unknown: the first read waits for the project to be told (`onDidChange`), never at a default.
     if (stopped || mine !== generation || minutes === null) return
-    const first = firstOwed
-    firstOwed = false
-    if (minutes === 0) return
-    timer = setTimer(() => void tick(mine), first ? START_DELAY_MS : minutes * 60_000)
+    if (minutes === 0) {
+      firstOwed = false
+      return
+    }
+    if (firstOwed) firstDue ??= now() + START_DELAY_MS
+    const delay = firstOwed && firstDue !== null ? Math.max(0, firstDue - now()) : minutes * 60_000
+    timer = setTimer(() => void tick(mine), delay)
   }
   async function tick(mine: number): Promise<void> {
     timer = null
     if (stopped || mine !== generation) return
+    firstOwed = false
     await refreshRole('sandbox').catch(() => undefined)
     if (!stopped && mine === generation) await schedule()
   }
