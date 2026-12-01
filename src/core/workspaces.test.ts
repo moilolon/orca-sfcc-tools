@@ -293,6 +293,42 @@ test('focus changes are taken in order: a slow check never keeps an older worksp
   assert.equal(machine.data.get(KEPT), 'w-fix')
 })
 
+test('a burst of 60 focus changes over a slow host lists the workspaces at most twice and keeps the last focused with a file', async () => {
+  const data = new Map<string, unknown>()
+  const order = [SHOP, FIX, NOTES]
+  let focused: string | null = null
+  let lists = 0
+  const host = {
+    call: async (method: string) => {
+      if (method === 'workspace.readContext') return focused ? { workspaceId: focused, branch: '', displayName: '', terminals: [] } : null
+      if (method !== 'workspace.list') throw new Error(`unexpected host call: ${method}`)
+      lists++
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      return { workspaces: order, truncated: false }
+    }
+  } as unknown as OrcaWorkerApi['host']
+  const storage = {
+    get: async (key: string) => (data.get(key) ?? null) as string | null,
+    set: async (key: string, value: unknown) => void data.set(key, value),
+    delete: async (key: string) => void data.delete(key),
+    keys: async () => [...data.keys()]
+  }
+  const workspaces = createWorkspaces(host, createStore(storage, 'core'), { hasConfig: async (root) => root !== '/home/notes' })
+  // shop, fix, notes, shop, fix, notes…: the last one with a file is fix, though shop comes first in Orca's list.
+  const moves: Promise<void>[] = []
+  for (let i = 0; i < 60; i++) {
+    focused = order[i % 3].id
+    moves.push(workspaces.focusMoved(focused))
+  }
+  const started = Date.now()
+  // `active()` waits for the newest focus to be taken in, not for one step per event.
+  assert.deepEqual(await workspaces.active?.(), { workspace: FIX, reason: 'kept' })
+  assert.ok(Date.now() - started < 1_000, 'two lists of 50 ms and its own, never sixty')
+  assert.equal(lists, 3, 'one list for the first change, one for the 59 that came while it ran, one for active()')
+  await Promise.all(moves)
+  assert.equal(data.get(KEPT), 'w-fix')
+})
+
 test('a kept workspace whose file is gone is let go: the focused one, labelled as such, instead', async () => {
   const files = new Set(['/work/shop'])
   const machine = moving([SHOP, NOTES], files)

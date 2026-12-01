@@ -111,8 +111,10 @@ export type CoreWorkspaces = Workspaces & {
   /**
    * The focus moved to `workspaceId` (Orca's `workspace.changed`): when it is a local workspace
    * with a configuration file, it is the one kept from now on, whether or not anything asks
-   * `active()` before the focus moves again. Changes are taken one at a time, in the order they
-   * came, so a slow check never keeps an older workspace over a newer one. Never throws.
+   * `active()` before the focus moves again. One step runs at a time, with one list; the changes
+   * that come while it runs are taken in together by the next one, newest first, so a burst costs
+   * at most two lists and a slow check never keeps an older workspace over a newer one. Resolves
+   * once every change made so far is taken in. Never throws.
    */
   focusMoved(workspaceId: string | null | undefined): Promise<void>
   /**
@@ -257,18 +259,52 @@ export function createWorkspaces(host: OrcaWorkerApi['host'], store: Store, opti
       return { kind: 'unknown' }
     }
   }
+  /**
+   * The workspaces focused since the step running began, oldest first, each once (a burst between
+   * a few workspaces holds a few). The next step takes them all in with one list.
+   */
+  let pending: string[] = []
+  /** Whether a step is running: `moves` ends only once no change is pending. */
+  let draining = false
+  /**
+   * Takes in every focus change pending with one list: the newest of them with a configuration file
+   * is kept, so the kept workspace is the last focused with one, however many changes one step
+   * gathered. A step that finds none keeps what was kept.
+   */
+  async function takeIn(ids: string[]): Promise<void> {
+    try {
+      const { workspaces: listed } = await listWorkspaces(host, { signal: AbortSignal.timeout(FOCUS_LIST_BOUND_MS) })
+      for (const id of [...ids].reverse()) {
+        const found = listed.find((workspace) => workspace.id === id)
+        if (found && (await hasConfig(strip(found)))) {
+          await keep(id)
+          return
+        }
+      }
+    } catch {
+      // Orca could not list: `active()` looks again when it is asked.
+    }
+  }
+  async function drain(): Promise<void> {
+    try {
+      while (pending.length > 0) {
+        const ids = pending
+        pending = []
+        await takeIn(ids)
+      }
+    } finally {
+      draining = false
+    }
+  }
   function focusMoved(workspaceId: string | null | undefined): Promise<void> {
     const id = typeof workspaceId === 'string' && workspaceId ? workspaceId : null
-    moves = moves.then(async () => {
-      if (!id) return
-      try {
-        const { workspaces: listed } = await listWorkspaces(host, { signal: AbortSignal.timeout(FOCUS_LIST_BOUND_MS) })
-        const found = listed.find((workspace) => workspace.id === id)
-        if (found && (await hasConfig(strip(found)))) await keep(id)
-      } catch {
-        // Orca could not list: `active()` looks again when it is asked.
-      }
-    })
+    // A burst is coalesced: while a step runs, a change only records its workspace, and one more
+    // step takes in every one recorded meanwhile, so `active()` waits for at most two lists.
+    if (id) pending = [...pending.filter((each) => each !== id), id]
+    if (!draining && pending.length > 0) {
+      draining = true
+      moves = drain()
+    }
     return moves
   }
   return {
