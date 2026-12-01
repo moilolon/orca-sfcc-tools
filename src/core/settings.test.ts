@@ -64,8 +64,7 @@ test('a project with nothing kept reads the defaults, todayâ€™s', async () => {
     readMetadataRef: true,
     metadataRef: 'origin/data/metadata',
     errorsInterval: 0,
-    errorsFilter: ['error', 'customerror'],
-    codeVersionPrefix: 'ws-'
+    errorsFilter: ['error', 'customerror']
   })
   assert.deepEqual(await settings.suffixes(), { development: '-dev', staging: '-stg', production: '-prd' })
   assert.equal(await settings.b2cPath(), 'b2c')
@@ -79,8 +78,7 @@ test('each value is read per project, with its default for the others', async ()
     ['readMetadataRef', false],
     ['metadataRef', 'origin/main'],
     ['errorsInterval', 15],
-    ['errorsFilter', ['customerror', 'custom-']],
-    ['codeVersionPrefix', 'dev_']
+    ['errorsFilter', ['customerror', 'custom-']]
   ] as const) {
     const { settings } = over({ [PROJECTS_KEY]: { [projectScope('p-shop')]: { [key]: value as JsonValue } } })
     assert.deepEqual(await settings.read(), { ...DEFAULT_SETTINGS, [key]: value }, key)
@@ -89,18 +87,18 @@ test('each value is read per project, with its default for the others', async ()
 
 test('two projects keep their own values; the b2c path is the machineâ€™s', async () => {
   const { settings, where, data } = over()
-  await settings.set('codeVersionPrefix', 'shop-')
+  await settings.set('stagingSuffix', 'shop-')
   await settings.set('errorsInterval', 5)
   await settings.set('b2cPath', 'C:\\tools\\b2c.cmd')
   where.scope = projectScope('p-outlet')
-  assert.equal((await settings.read()).codeVersionPrefix, 'ws-', 'another project reads its defaults')
-  await settings.set('codeVersionPrefix', 'outlet-')
+  assert.equal((await settings.read()).stagingSuffix, '-stg', 'another project reads its defaults')
+  await settings.set('stagingSuffix', 'outlet-')
   assert.equal(await settings.b2cPath(), 'C:\\tools\\b2c.cmd', 'one b2c for the machine')
   where.scope = projectScope('p-shop')
   const shop = await settings.read()
-  assert.equal(shop.codeVersionPrefix, 'shop-')
+  assert.equal(shop.stagingSuffix, 'shop-')
   assert.equal(shop.errorsInterval, 5)
-  assert.deepEqual(data.get(PROJECTS_KEY), { 'project:p-shop': { codeVersionPrefix: 'shop-', errorsInterval: 5 }, 'project:p-outlet': { codeVersionPrefix: 'outlet-' } })
+  assert.deepEqual(data.get(PROJECTS_KEY), { 'project:p-shop': { stagingSuffix: 'shop-', errorsInterval: 5 }, 'project:p-outlet': { stagingSuffix: 'outlet-' } })
   assert.equal(data.get(B2C_PATH_KEY), 'C:\\tools\\b2c.cmd')
   // Emptied, the b2c path is none again: `b2c` on PATH.
   await settings.set('b2cPath', '  ')
@@ -120,9 +118,6 @@ test('a value a setting does not take is refused with its own code, and nothing 
     ['metadataRef', 'origin/a..b', 'ref_invalid'],
     ['metadataRef', 'HEAD@{1}', 'ref_invalid'],
     ['metadataRef', 'origin/a b', 'ref_invalid'],
-    ['codeVersionPrefix', '', 'prefix_invalid'],
-    ['codeVersionPrefix', 'ws.', 'prefix_invalid'],
-    ['codeVersionPrefix', 'x'.repeat(17), 'prefix_invalid'],
     ['errorsInterval', 10, 'interval_invalid'],
     ['errorsInterval', '5', 'interval_invalid'],
     ['errorsFilter', [], 'log_files_invalid'],
@@ -147,14 +142,35 @@ test('a value a setting does not take is refused with its own code, and nothing 
 })
 
 test('a value is kept as the setting takes it: trimmed, the log files in their order and once', () => {
-  assert.deepEqual(checkSetting('codeVersionPrefix', '  dev_ '), { ok: true, value: 'dev_' })
+  assert.deepEqual(checkSetting('stagingSuffix', '  _qa '), { ok: true, value: '_qa' })
   assert.deepEqual(checkSetting('errorsFilter', ['custom-', 'error', 'custom-']), { ok: true, value: ['error', 'custom-'] })
   assert.deepEqual(checkSetting('developmentSuffix', ''), { ok: true, value: '' }, 'an empty suffix turns the environment off, as before')
   for (const minutes of ERRORS_INTERVALS) assert.deepEqual(checkSetting('errorsInterval', minutes), { ok: true, value: minutes })
   for (const file of LOG_FILES) assert.ok(checkSetting('errorsFilter', [file]).ok, file)
   // What a stored value cannot be is read as the default.
-  assert.deepEqual(coerceValues({ codeVersionPrefix: 'a b', errorsInterval: 7, metadataRef: 3, readMetadataRef: false }), { ...coerceValues(null), readMetadataRef: false })
+  assert.deepEqual(coerceValues({ stagingSuffix: 'a b', errorsInterval: 7, metadataRef: 3, readMetadataRef: false }), { ...coerceValues(null), readMetadataRef: false })
   assert.deepEqual(PROJECT_SETTING_KEYS.slice().sort(), Object.keys(DEFAULT_SETTINGS).filter((key) => key !== 'b2cPath').sort())
+})
+
+test('a code version prefix or ticket keys an earlier version kept are never read: no setting names a code version', async () => {
+  // As an earlier version of the plugin left a project's values in storage.
+  const kept = { codeVersionPrefix: 'shop_', ticketKeys: ['ABC'], errorsInterval: 15 }
+  const { settings, data } = over({ [PROJECTS_KEY]: { [projectScope('p-shop')]: kept } })
+  const values = await settings.read()
+  assert.deepEqual(values, { ...DEFAULT_SETTINGS, errorsInterval: 15 }, 'the others are read; those two are no value at all')
+  assert.ok(!('codeVersionPrefix' in values) && !('ticketKeys' in values))
+  // Setting another value keeps working, and writes nothing of them anew.
+  await settings.set('errorsInterval', 30)
+  assert.equal((await settings.read()).errorsInterval, 30)
+  assert.deepEqual(data.get(PROJECTS_KEY), { [projectScope('p-shop')]: { ...kept, errorsInterval: 30 } })
+  // Neither can be set any more.
+  for (const [key, value] of [
+    ['codeVersionPrefix', 'dev_'],
+    ['ticketKeys', 'ABC']
+  ] as const) {
+    assert.deepEqual(checkSetting(key, value), { ok: false, code: 'setting_unknown' })
+    await assert.rejects(settings.set(key, value), (error: unknown) => (error as { code?: string }).code === 'setting_unknown')
+  }
 })
 
 test('a change is told once per key, set or another project taken', async () => {
@@ -205,7 +221,7 @@ test('a workspace with no project keeps its values under its configuration fileâ
   // Nowhere: the defaults are read and a project's value cannot be set; the b2c path still can.
   const { settings } = over({}, null)
   assert.deepEqual(await settings.read(), { ...DEFAULT_SETTINGS })
-  await assert.rejects(settings.set('codeVersionPrefix', 'dev_'), (error: unknown) => (error as { code?: string }).code === 'settings_no_project')
+  await assert.rejects(settings.set('stagingSuffix', 'dev_'), (error: unknown) => (error as { code?: string }).code === 'settings_no_project')
   await settings.set('b2cPath', 'b2c-next')
   assert.equal(await settings.b2cPath(), 'b2c-next')
   assert.equal((await settings.state()).scope, null)
@@ -213,7 +229,7 @@ test('a workspace with no project keeps its values under its configuration fileâ
 
 test('review fault 1: a failed, cut or silent list never moves a project to another scope: the last one told is kept, nothing is told, nothing is written', async () => {
   let located: Located | 'throw' = { kind: 'project', projectId: 'p-shop', workspaceId: 'w-shop', root: 'C:\\work\\shop' }
-  const memory = memoryStore({ [PROJECTS_KEY]: { 'project:p-shop': { codeVersionPrefix: 'shop_', developmentSuffix: '_qa' } } })
+  const memory = memoryStore({ [PROJECTS_KEY]: { 'project:p-shop': { stagingSuffix: 'shop_', developmentSuffix: '_qa' } } })
   const settings = createSettings({
     store: memory.store,
     scope: createSettingsScope({
@@ -228,18 +244,18 @@ test('review fault 1: a failed, cut or silent list never moves a project to anot
   })
   const heard: SettingKey[] = []
   settings.onDidChange((key) => heard.push(key))
-  assert.equal((await settings.read()).codeVersionPrefix, 'shop_')
+  assert.equal((await settings.read()).stagingSuffix, 'shop_')
   for (const failure of ['throw', { kind: 'unknown' }] as const) {
     located = failure
     const values = await settings.read()
-    assert.deepEqual([values.codeVersionPrefix, values.developmentSuffix], ['shop_', '_qa'], `the project's values, not the defaults (${JSON.stringify(failure)})`)
-    assert.deepEqual(await settings.suffixes({ configRoot: 'C:\\work\\shop' }), { development: '_qa', staging: '-stg', production: '-prd' }, 'its folder too')
+    assert.deepEqual([values.stagingSuffix, values.developmentSuffix], ['shop_', '_qa'], `the project's values, not the defaults (${JSON.stringify(failure)})`)
+    assert.deepEqual(await settings.suffixes({ configRoot: 'C:\\work\\shop' }), { development: '_qa', staging: 'shop_', production: '-prd' }, 'its folder too')
     const state = await settings.state()
     assert.deepEqual([state.scope, state.sure, state.token], ['project:p-shop', false, null])
-    await assert.rejects(settings.set('codeVersionPrefix', 'typed_'), (error: unknown) => (error as { code?: string }).code === 'settings_unavailable')
+    await assert.rejects(settings.set('stagingSuffix', 'typed_'), (error: unknown) => (error as { code?: string }).code === 'settings_unavailable')
   }
   assert.deepEqual(heard, [], 'no change was told')
-  assert.deepEqual(memory.data.get(PROJECTS_KEY), { 'project:p-shop': { codeVersionPrefix: 'shop_', developmentSuffix: '_qa' } }, 'nothing kept under another key')
+  assert.deepEqual(memory.data.get(PROJECTS_KEY), { 'project:p-shop': { stagingSuffix: 'shop_', developmentSuffix: '_qa' } }, 'nothing kept under another key')
 
   // Never told at all: the read is refused rather than answered with the defaults.
   const fresh = createSettings({ store: memoryStore().store, scope: createSettingsScope({ locate: async () => ({ kind: 'unknown' }), configFolder: async () => null, platform: 'linux' }) })
@@ -252,14 +268,14 @@ test('review fault 3: a write carries the token of the scope the view showed, an
   const { settings, where, data } = over()
   const shown = await settings.state()
   assert.equal(typeof shown.token, 'string')
-  await settings.set('codeVersionPrefix', 'shop_', { token: shown.token as string })
+  await settings.set('stagingSuffix', 'shop_', { token: shown.token as string })
   where.scope = projectScope('p-outlet')
-  await assert.rejects(settings.set('codeVersionPrefix', 'late_', { token: shown.token as string }), (error: unknown) => (error as { code?: string }).code === 'settings_scope_changed')
-  assert.deepEqual(data.get(PROJECTS_KEY), { 'project:p-shop': { codeVersionPrefix: 'shop_' } }, 'nothing written to the other project')
+  await assert.rejects(settings.set('stagingSuffix', 'late_', { token: shown.token as string }), (error: unknown) => (error as { code?: string }).code === 'settings_scope_changed')
+  assert.deepEqual(data.get(PROJECTS_KEY), { 'project:p-shop': { stagingSuffix: 'shop_' } }, 'nothing written to the other project')
   const now = await settings.state()
   assert.notEqual(now.token, shown.token)
-  await settings.set('codeVersionPrefix', 'outlet_', { token: now.token as string })
-  assert.equal((await settings.read()).codeVersionPrefix, 'outlet_')
+  await settings.set('stagingSuffix', 'outlet_', { token: now.token as string })
+  assert.equal((await settings.read()).stagingSuffix, 'outlet_')
 })
 
 test('review fault 2: a read for a folder or a workspace takes that projectâ€™s values, whatever project is worked on', async () => {

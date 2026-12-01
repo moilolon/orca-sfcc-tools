@@ -25,8 +25,6 @@ export type SettingsValues = {
   errorsInterval: number
   /** The log files the errors piece reads, by prefix: some of `LOG_FILES`, in its order. */
   errorsFilter: readonly string[]
-  /** Put before a workspace's name to make the code version it uploads to. */
-  codeVersionPrefix: string
 }
 
 export type SettingKey = keyof SettingsValues
@@ -41,14 +39,14 @@ export const PROJECT_SETTING_KEYS: readonly ProjectSettingKey[] = [
   'readMetadataRef',
   'metadataRef',
   'errorsInterval',
-  'errorsFilter',
-  'codeVersionPrefix'
+  'errorsFilter'
 ]
 
 /**
  * How often the sandbox's log may be read on its own, in minutes; 0 is never. The engine's
- * `DEFAULT_METADATA_REF`, the errors piece's `intervalOf` and `filtersOf` and the sandbox piece's
- * `prefixOf` take every value offered here as it is: each piece's tests hold it.
+ * `DEFAULT_METADATA_REF` and the errors piece's `intervalOf` and `filtersOf` take every value
+ * offered here as it is: each piece's tests hold it. No setting names a code version: a
+ * `codeVersionPrefix` or `ticketKeys` an earlier version kept in storage is never read.
  */
 export const ERRORS_INTERVALS: readonly number[] = [0, 5, 15, 30, 60]
 
@@ -70,18 +68,13 @@ export const DEFAULT_SETTINGS: Readonly<SettingsValues> = {
   readMetadataRef: true,
   metadataRef: 'origin/data/metadata',
   errorsInterval: 0,
-  errorsFilter: ['error', 'customerror'],
-  codeVersionPrefix: 'ws-'
+  errorsFilter: ['error', 'customerror']
 }
 
-/** The longest prefix: a code version is a folder name on WebDAV (the sandbox piece's `MAX_PREFIX`). */
-export const MAX_PREFIX = 16
 export const MAX_SUFFIX = 16
 export const MAX_REF = 200
 export const MAX_B2C_PATH = 1024
 
-/** Letters, digits, `-` and `_`: what a code version name holds, nothing a shell or a URL reads. */
-const PREFIX = /^[A-Za-z0-9_-]+$/
 /** What a key of dw.json is written with (`hostname-dev`, `client-id_stg`); empty turns a role off. */
 const SUFFIX = /^[A-Za-z0-9._-]*$/
 const CONTROL = /[\u0000-\u001f\u007f]/
@@ -97,8 +90,8 @@ const refused = (code: string): SettingCheck => ({ ok: false, code })
 /**
  * Whether `value` is one `key` takes, and the value as it is kept (a text without the spaces around
  * it; the log files in `LOG_FILES` order, each once). A refusal has a code of its own:
- * `setting_unknown`, `suffix_invalid`, `ref_invalid`, `prefix_invalid`, `interval_invalid`,
- * `log_files_invalid`, `b2c_path_invalid` or `setting_invalid`.
+ * `setting_unknown`, `suffix_invalid`, `ref_invalid`, `interval_invalid`, `log_files_invalid`,
+ * `b2c_path_invalid` or `setting_invalid`.
  */
 export function checkSetting(key: string, value: unknown): SettingCheck {
   const text = typeof value === 'string' ? value.trim() : null
@@ -118,8 +111,6 @@ export function checkSetting(key: string, value: unknown): SettingCheck {
       if (!Array.isArray(value) || value.length === 0 || value.some((file) => typeof file !== 'string' || !LOG_FILES.includes(file))) return refused('log_files_invalid')
       return { ok: true, value: LOG_FILES.filter((file) => value.includes(file)) }
     }
-    case 'codeVersionPrefix':
-      return text !== null && text.length <= MAX_PREFIX && PREFIX.test(text) ? { ok: true, value: text } : refused('prefix_invalid')
     case 'b2cPath':
       // Empty: none set, so `b2c` is looked for on PATH.
       return text !== null && text.length <= MAX_B2C_PATH && !CONTROL.test(text) ? { ok: true, value: text } : refused('b2c_path_invalid')

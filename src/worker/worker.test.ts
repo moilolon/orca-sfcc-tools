@@ -528,12 +528,12 @@ async function until(done: () => boolean): Promise<void> {
 
 test('core.setSetting keeps a value for the project worked on, and the pieces that read it hear it', () =>
   twoProjects(async ({ worker, heard, read }) => {
-    const set = await setting(worker, { key: 'codeVersionPrefix', value: 'shop_' })
-    assert.equal(set.settings?.values.codeVersionPrefix, 'shop_')
+    const set = await setting(worker, { key: 'stagingSuffix', value: 'shop_' })
+    assert.equal(set.settings?.values.stagingSuffix, 'shop_')
     assert.equal(set.settings?.kept, true)
-    assert.equal((await read()).codeVersionPrefix, 'shop_', 'a piece reads it through its settings')
-    assert.ok(heard.includes('codeVersionPrefix'), 'and hears that it changed')
-    assert.deepEqual(worker.host.data().storage['core.settings'], { 'project:p-shop': { codeVersionPrefix: 'shop_' } })
+    assert.equal((await read()).stagingSuffix, 'shop_', 'a piece reads it through its settings')
+    assert.ok(heard.includes('stagingSuffix'), 'and hears that it changed')
+    assert.deepEqual(worker.host.data().storage['core.settings'], { 'project:p-shop': { stagingSuffix: 'shop_' } })
     // Orca's own settings are neither read nor written.
     assert.deepEqual(worker.host.data().settings, {})
     assert.ok(worker.posts.some((post) => post.event === 'core.changed'), 'the panel reads the setup again')
@@ -559,14 +559,16 @@ test('two projects keep their own values: moving to the other tells the pieces w
 test('a value a setting does not take is refused across Orca with its own code, and nothing is kept', () =>
   twoProjects(async ({ worker }) => {
     await assert.rejects(setting(worker, { key: 'metadataRef', value: 'origin/a..b' }), refusedWith('ref_invalid'))
-    await assert.rejects(setting(worker, { key: 'codeVersionPrefix', value: '' }), refusedWith('prefix_invalid'))
     await assert.rejects(setting(worker, { key: 'stagingSuffix', value: '-stg"' }), refusedWith('suffix_invalid'))
     await assert.rejects(setting(worker, { key: 'errorsInterval', value: 7 }), refusedWith('interval_invalid'))
     await assert.rejects(setting(worker, { key: 'errorsFilter', value: ['warn'] }), refusedWith('log_files_invalid'))
+    // A code version's prefix and ticket keys are settings no more.
+    await assert.rejects(setting(worker, { key: 'codeVersionPrefix', value: 'dev_' }), refusedWith('setting_unknown'))
+    await assert.rejects(setting(worker, { key: 'ticketKeys', value: 'ABC' }), refusedWith('setting_unknown'))
     await assert.rejects(setting(worker, { key: 'configFile', value: 'other.json' }), refusedWith('setting_unknown'))
     await assert.rejects(worker.request('core.setSetting', { key: 42 as never, value: 'x' }), refusedWith('invalid_params'))
     // A project's value with no token.
-    await assert.rejects(worker.request('core.setSetting', { key: 'codeVersionPrefix', value: 'dev_' }), refusedWith('invalid_params'))
+    await assert.rejects(worker.request('core.setSetting', { key: 'stagingSuffix', value: 'dev_' }), refusedWith('invalid_params'))
     assert.equal(worker.host.data().storage['core.settings'], undefined)
     assert.deepEqual((await worker.request('core.status', {})).settings?.values, DEFAULT_VALUES)
   }))
@@ -586,7 +588,7 @@ test('a workspace with no project keeps its values by its dw.json folder; one wi
   const { worker } = await mount(null, (call) => call.child.finish(0, VERSION))
   const status = await worker.request('core.status', {})
   assert.deepEqual([status.settings?.kept, status.settings?.values], [false, DEFAULT_VALUES])
-  await assert.rejects(setting(worker, { key: 'codeVersionPrefix', value: 'dev_' }), refusedWith('settings_no_project'))
+  await assert.rejects(setting(worker, { key: 'stagingSuffix', value: 'dev_' }), refusedWith('settings_no_project'))
   await worker.deactivate()
 })
 
@@ -625,31 +627,31 @@ test('review fault 3: a value set for the project the view showed is refused onc
     host.respond('workspace.readContext', focusOn('w-outlet'))
     await worker.emit('workspace.changed', { context: focusOn('w-outlet') })
     // Enter pressed before the view read the outlet's setup: the shop's token comes with it.
-    await assert.rejects(worker.request('core.setSetting', { key: 'codeVersionPrefix', value: 'shop_', token: shown.settings?.token ?? '' }), refusedWith('settings_scope_changed'))
+    await assert.rejects(worker.request('core.setSetting', { key: 'stagingSuffix', value: 'shop_', token: shown.settings?.token ?? '' }), refusedWith('settings_scope_changed'))
     assert.equal(worker.host.data().storage['core.settings'], undefined, 'kept for neither project')
     const outlet = await worker.request('core.status', {})
     assert.notEqual(outlet.settings?.token, shown.settings?.token)
-    await worker.request('core.setSetting', { key: 'codeVersionPrefix', value: 'outlet_', token: outlet.settings?.token ?? '' })
-    assert.deepEqual(worker.host.data().storage['core.settings'], { 'project:p-outlet': { codeVersionPrefix: 'outlet_' } })
+    await worker.request('core.setSetting', { key: 'stagingSuffix', value: 'outlet_', token: outlet.settings?.token ?? '' })
+    assert.deepEqual(worker.host.data().storage['core.settings'], { 'project:p-outlet': { stagingSuffix: 'outlet_' } })
   }))
 
 test('review fault 1: a list cut short keeps the project’s values: no defaults, no change told, no write under another key', () =>
   twoProjects(async ({ worker, host, heard, read }) => {
-    await setting(worker, { key: 'codeVersionPrefix', value: 'shop_' })
-    assert.equal((await read()).codeVersionPrefix, 'shop_')
+    await setting(worker, { key: 'stagingSuffix', value: 'shop_' })
+    assert.equal((await read()).stagingSuffix, 'shop_')
     heard.length = 0
     // Orca's list comes back cut short, without the shop: it says nothing of its project.
     host.respond('workspace.list', { workspaces: [], truncated: true })
-    assert.equal((await read()).codeVersionPrefix, 'shop_', 'the last project told, not the defaults')
-    await assert.rejects(worker.request('core.setSetting', { key: 'codeVersionPrefix', value: 'typed_', token: 'any' }), refusedWith('settings_unavailable'))
+    assert.equal((await read()).stagingSuffix, 'shop_', 'the last project told, not the defaults')
+    await assert.rejects(worker.request('core.setSetting', { key: 'stagingSuffix', value: 'typed_', token: 'any' }), refusedWith('settings_unavailable'))
     assert.deepEqual(heard, [], 'no change was told')
-    assert.deepEqual(worker.host.data().storage['core.settings'], { 'project:p-shop': { codeVersionPrefix: 'shop_' } }, 'nothing kept under another key')
+    assert.deepEqual(worker.host.data().storage['core.settings'], { 'project:p-shop': { stagingSuffix: 'shop_' } }, 'nothing kept under another key')
   }))
 
 test('review round 2: a list cut short after the project was told says so: the last values, stale, nothing to set', () =>
   twoProjects(async ({ worker, host }) => {
-    await setting(worker, { key: 'codeVersionPrefix', value: 'shop_' })
+    await setting(worker, { key: 'stagingSuffix', value: 'shop_' })
     host.respond('workspace.list', { workspaces: [], truncated: true })
     const status = await worker.request('core.status', {})
-    assert.deepEqual([status.settings?.values.codeVersionPrefix, status.settings?.stale, status.settings?.token, status.settings?.unknown], ['shop_', true, null, undefined])
+    assert.deepEqual([status.settings?.values.stagingSuffix, status.settings?.stale, status.settings?.token, status.settings?.unknown], ['shop_', true, null, undefined])
   }))

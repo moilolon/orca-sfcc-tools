@@ -25,7 +25,7 @@ time.
 | | Piece | What it does |
 |---|---|---|
 | 🧩 | **ISML** | Colours `.isml` templates in Orca's editor: HTML, `<is…>` tags, `${…}` expressions, `<isscript>` and both kinds of comment |
-| ⬆️ | **Upload** | Deploys the workspace you pick to a code version of its own, activates it and uploads every change after that; removing the workspace deletes its version |
+| ⬆️ | **Upload** | Deploys the workspace you pick to a code version of its own, named after the ticket its branch or name holds (`ABC-1234`), else `ws-` and its name; activates it and uploads every change after that; removing the workspace deletes its version |
 | 🚦 | **Sandbox** | Started, stopped or busy, with start and stop, and which workspace uploads to which code version, in the status bar |
 | 🪵 | **Errors** | The new errors of each environment's log, one row per error however often it repeats, until marked as seen; each with its detail, its stack trace and a breakpoint on any of its frames; the sandbox's count in the status bar |
 | 🐞 | **Debugger** | Breakpoints on the sandbox, set by clicking a line of a script, and the threads, call stack and variables of a request halted on one, with continue and step |
@@ -92,7 +92,6 @@ above.
 | Setting or requirement | Default | What it does |
 |---|---|---|
 | Key suffixes | `-dev`, `-stg`, `-prd` | Suffix of the keys of the development, staging and production instances in `dw.json` (folded away) |
-| Code version prefix | `ws-` | Put before the workspace name to make the code version it uploads to |
 | Error reads | only when asked | How often the sandbox's log is read on its own: every 5, 15, 30 or 60 minutes |
 | Log files read | `error`, `customerror` | Which log files are read for errors: also `fatal`, `customfatal` and the named loggers' `custom-` |
 | Metadata git ref | on, `origin/data/metadata` | A git ref whose site archives and metadata the analysis reads when the checkout has none; the default is read only when it exists |

@@ -2538,3 +2538,43 @@ test('review round 2: the runner reads nothing while a folder’s project cannot
     rmSync(shop, { recursive: true, force: true })
   }
 })
+
+// ---------------------------------------------------------------------------------------------
+// Whether a process was started
+
+test('the runner says whether a process started: every refusal before one, and a spawn that failed, start nothing; a process that ran is said so', () =>
+  withWorkspace(async (root) => {
+    const spawnedOf = async (promise: Promise<unknown>): Promise<string> => {
+      const failure = await failureOf(promise)
+      return failure instanceof B2cError ? `${failure.code}:${failure.spawned}` : failure
+    }
+    const { b2c, calls } = runner(root)
+    assert.equal(await spawnedOf(b2c.run(['code', 'list'])), 'role_required:false')
+    assert.equal(await spawnedOf(b2c.run(['code', 'list', '--server', 'x'], { role: 'sandbox' })), 'flag_not_allowed:false')
+    assert.equal(await spawnedOf(b2c.run(['code', 'list'], { role: 'sandbox', sandboxId: 'another sandbox' })), 'sandbox_changed:false')
+    assert.equal(await spawnedOf(b2c.start(['code', 'watch'], { role: 'sandbox', sandboxId: 'another sandbox' })), 'sandbox_changed:false')
+    const aborted = new AbortController()
+    aborted.abort()
+    assert.equal(await spawnedOf(b2c.run(['code', 'list'], { role: 'sandbox', signal: aborted.signal })), 'aborted:false')
+    assert.equal(calls.length, 0, 'none of them started a process')
+    const noB2c = runner(root, fakeSpawner(), { isFile: async () => false })
+    assert.equal(await spawnedOf(noB2c.b2c.run(['code', 'list'], { role: 'sandbox' })), 'b2c_not_found:false')
+    const noFolder = runner(root, fakeSpawner(), { isDirectory: async () => false })
+    assert.equal(await spawnedOf(noFolder.b2c.run(['code', 'list'], { role: 'sandbox' })), 'cwd_not_found:false')
+    const throwing: Spawner = () => {
+      throw Object.assign(new Error('spawn EPERM'), { code: 'EPERM' })
+    }
+    assert.equal(await spawnedOf(runner(root, { spawn: throwing, calls: [] }).b2c.run(['code', 'list'], { role: 'sandbox' })), 'b2c_failed:false')
+    // As Node does for a process that never ran: no pid, an error, a close.
+    const enoent = fakeSpawner((call) => {
+      call.child.pid = undefined
+      call.child.emit('error', Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }))
+      call.child.emit('close', -4058)
+    })
+    assert.equal(await spawnedOf(runner(root, enoent).b2c.run(['code', 'list'], { role: 'sandbox' })), 'b2c_not_found:false')
+    // A process that ran: an exit other than 0, a timeout.
+    const failing = fakeSpawner((call) => call.child.finish(1, '', 'ERROR: invented failure'))
+    assert.equal(await spawnedOf(runner(root, failing).b2c.run(['code', 'list'], { role: 'sandbox' })), 'b2c_failed:true')
+    const stuck = fakeSpawner(() => {})
+    assert.equal(await spawnedOf(runner(root, stuck).b2c.run(['code', 'list'], { role: 'sandbox', timeoutMs: 10 })), 'b2c_timeout:true')
+  }))

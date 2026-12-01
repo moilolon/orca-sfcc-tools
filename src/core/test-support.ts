@@ -112,7 +112,8 @@ export class FakeStdin extends EventEmitter {
 }
 
 export class FakeChild extends EventEmitter implements ChildLike {
-  readonly pid = 4242
+  /** As Node's: none for a process that never started (a script sets it so to fake one). */
+  pid: number | undefined = 4242
   readonly stdin = new FakeStdin()
   readonly stdout = new EventEmitter()
   readonly stderr = new EventEmitter()

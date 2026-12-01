@@ -67,7 +67,6 @@ const CODES = [
   'setting_unknown',
   'setting_invalid',
   'suffix_invalid',
-  'prefix_invalid',
   'ref_invalid',
   'interval_invalid',
   'log_files_invalid',

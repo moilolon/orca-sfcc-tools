@@ -311,9 +311,10 @@ More than one SFCC project at a time.
 
 **Contract.** `sandbox.status`, `sandbox.pick { workspaceId }`, `sandbox.release`,
 `sandbox.deploy`, `sandbox.reload`; event `sandbox.changed`. `core/workspaces.ts` exposes the
-uploading workspace and its code version to other pieces. Code version names are
-`<prefix><workspace slug>`, the prefix a setting; the name is stored per workspace so a rename
-does not orphan it.
+uploading workspace and its code version to other pieces. Code version names are the ticket the
+workspace's branch, or else its name, holds (an upper-case key, a hyphen and digits, such as
+`ABC-1234`, with no prefix), else `ws-<workspace slug>`; no setting names them; the name is stored
+per workspace so a rename does not orphan it.
 
 **Accepted when.**
 - Unit tests cover the ownership state machine (none, deploying, watching, uploading, failed),
@@ -582,7 +583,8 @@ The manifest declares no setting any more.
 - **Metadata ref:** a switch to read it and a field for the ref, which keeps its default.
 - **Error reads:** how often, as a select (off, 5, 15, 30 or 60 minutes), and which log files,
   as checkboxes.
-- **Code version prefix:** a text field.
+- **Code version prefix:** none. (It was removed after this phase: a code version is named after
+  its workspace's ticket, else `ws-` and its slug.)
 
 **Out.** New settings. A settings page of the plugin's own outside the panel. Editing
 `dw.json`. Values per workspace: a project's worktrees share its values.
@@ -603,8 +605,8 @@ workers where they read a setting, tests beside each, `CLAUDE.md`, `README.md`. 
   again, which gets a new id.
 - `core.status` gives the values of the project the plugin works on;
   `core.setSetting { key, value }` sets one, refused through the common bridge when the value is
-  not one the setting takes (a ref `git.ts` would refuse, an empty prefix, a suffix with a
-  character a key cannot hold).
+  not one the setting takes (a ref `git.ts` would refuse, a suffix with a character a key
+  cannot hold).
 - Nothing is carried over from Orca's settings and the plugin stops reading them: nobody had a
   value stored there when this phase was planned, and a stored value cannot be removed (S10).
   `settings:own` stays in the access list.
@@ -622,8 +624,8 @@ workers where they read a setting, tests beside each, `CLAUDE.md`, `README.md`. 
 - Captures of the setup view at the default width and at 300 px: the settings as they come,
   the folded group open, and `b2c` not found.
 - With the plugin loaded: a value changed in the setup view takes effect (the metadata ref
-  switched off empties the storefronts; the prefix changes the next code version's name) and
-  another project keeps its own.
+  switched off empties the storefronts; a key suffix changed to one `dw.json` does not hold
+  shows its environment as not configured) and another project keeps its own.
 
 **Spikes.** S10, answered. **Depends on** phase 8.
 

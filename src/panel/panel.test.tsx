@@ -1184,7 +1184,6 @@ const sentOf = (target: TestPanel) => target.host.calls.filter((call) => call.me
 
 test('the settings as they come: a control that fits each, with today’s defaults, the suffixes folded away', async () => {
   panel = await mount(CORE, { host: hostSetting({ ...ALL_READY, settings: SETTINGS }).host, locale: 'en' })
-  assert.equal(panel.find({ type: 'Input', label: 'Code version prefix' })?.props.value, 'ws-')
   assert.equal(panel.find({ type: 'Select', label: 'Read errors' })?.props.value, '0')
   const options = panel.find({ type: 'Select', label: 'Read errors' })?.props.options as { value: string; label: string }[]
   assert.deepEqual(options.map((option) => [option.value, option.label]), [
@@ -1229,34 +1228,34 @@ test('the folded key suffixes open to three fields, and the open state is kept',
 test('a text field keeps its value on Enter or Save, never on each key', async () => {
   const { host, sent } = hostSetting({ ...ALL_READY, settings: SETTINGS })
   panel = await mount(CORE, { host, locale: 'en' })
-  const field = { type: 'Input', label: 'Code version prefix' }
-  await panel.type(field, 'dev_', { replace: true })
+  const field = { type: 'Input', label: 'Metadata git ref' }
+  await panel.type(field, 'origin/dev', { replace: true })
   assert.deepEqual(sent, [], 'typing sends nothing')
-  assert.equal(panel.find(field)?.props.value, 'dev_')
+  assert.equal(panel.find(field)?.props.value, 'origin/dev')
   await panel.submit(field)
-  assert.deepEqual(sent, [{ key: 'codeVersionPrefix', value: 'dev_' }])
-  assert.equal(panel.find(field)?.props.value, 'dev_')
+  assert.deepEqual(sent, [{ key: 'metadataRef', value: 'origin/dev' }])
+  assert.equal(panel.find(field)?.props.value, 'origin/dev')
   // The button beside the field does the same; it is off while nothing differs from the value kept.
   const save = () => panel?.findAll({ type: 'Button', text: 'Save' })[0]
   assert.equal(save()?.disabled, true)
-  await panel.type(field, 'qa-', { replace: true })
+  await panel.type(field, 'origin/qa', { replace: true })
   assert.equal(save()?.disabled, false)
   await panel.press({ type: 'Button', text: 'Save' })
-  assert.deepEqual(sent.at(-1), { key: 'codeVersionPrefix', value: 'qa-' })
+  assert.deepEqual(sent.at(-1), { key: 'metadataRef', value: 'origin/qa' })
   assert.deepEqual(panel.errors, [])
 })
 
 test('a refused value leaves the control on the value kept, and says why under it, in both languages', async () => {
   for (const [locale, words] of [
-    ['en', 'From 1 to 16 letters, digits, - or _.'],
-    ['es', 'De 1 a 16 letras, dígitos, - o _.']
+    ['en', 'Not a git ref git can be given: letters, digits, / . _ -'],
+    ['es', 'No es una ref válida para git: letras, dígitos, / . _ -']
   ] as const) {
-    const { host, sent } = hostSetting({ ...ALL_READY, settings: SETTINGS }, (key) => (key === 'codeVersionPrefix' ? 'prefix_invalid' : key === 'errorsInterval' ? 'interval_invalid' : null))
+    const { host, sent } = hostSetting({ ...ALL_READY, settings: SETTINGS }, (key) => (key === 'metadataRef' ? 'ref_invalid' : key === 'errorsInterval' ? 'interval_invalid' : null))
     panel = await mount(CORE, { host, locale })
-    const field = { type: 'Input', label: locale === 'es' ? 'Prefijo de versión' : 'Code version prefix' }
+    const field = { type: 'Input', label: locale === 'es' ? 'Ref git de metadatos' : 'Metadata git ref' }
     await panel.type(field, 'no good', { replace: true, submit: true })
-    assert.deepEqual(sent, [{ key: 'codeVersionPrefix', value: 'no good' }])
-    assert.equal(panel.find(field)?.props.value, 'ws-', 'back on the value kept')
+    assert.deepEqual(sent, [{ key: 'metadataRef', value: 'no good' }])
+    assert.equal(panel.find(field)?.props.value, 'origin/data/metadata', 'back on the value kept')
     assert.equal(panel.find({ type: 'Field', label: field.label })?.props.error, words)
     // A choice refused goes back too, its refusal said in one line under it.
     await panel.select({ type: 'Select', label: locale === 'es' ? 'Leer errores' : 'Read errors' }, '5')
@@ -1341,7 +1340,7 @@ test('with no project and no dw.json, the settings say they are not kept, and ca
   panel = await mount(CORE, { host: hostSetting({ ...ALL_READY, settings: { ...SETTINGS, kept: false } }).host, locale: 'en' })
   assert.ok(panel.find({ text: 'No project or dw.json: these values are not kept.' }))
   for (const query of [
-    { type: 'Input', label: 'Code version prefix' },
+    { type: 'Input', label: 'Metadata git ref' },
     { type: 'Select', label: 'Read errors' },
     { type: 'Checkbox', label: 'Errors' },
     { type: 'Switch', label: 'Read metadata ref' }
@@ -1379,17 +1378,17 @@ test('review fault 3: a write carries the token of the project shown; refused fo
     }
   })
   panel = await mount(CORE, { host, locale: 'en' })
-  const field = { type: 'Input', label: 'Code version prefix' }
-  await panel.type(field, 'shop_', { replace: true })
+  const field = { type: 'Input', label: 'Metadata git ref' }
+  await panel.type(field, 'origin/shop', { replace: true })
   // Another project is worked on now, its worktree also called `main`.
-  current = { ...current, settings: { ...SETTINGS, token: 'token-outlet', values: { ...DEFAULT_VALUES, codeVersionPrefix: 'out-' } } }
+  current = { ...current, settings: { ...SETTINGS, token: 'token-outlet', values: { ...DEFAULT_VALUES, metadataRef: 'origin/outlet' } } }
   const before = statusReads
   await panel.submit(field)
   const sent = host.calls.filter((call) => call.method === 'plugin.request' && (call.params as { name?: string }).name === 'core.setSetting')
-  assert.deepEqual((sent[0].params as { input: unknown }).input, { key: 'codeVersionPrefix', value: 'shop_', token: 'token-shop' })
+  assert.deepEqual((sent[0].params as { input: unknown }).input, { key: 'metadataRef', value: 'origin/shop', token: 'token-shop' })
   assert.equal(statusReads, before + 1, 'the setup is read again')
-  assert.equal(panel.find(field)?.props.value, 'out-', 'the outlet’s own value, nothing typed for the shop')
-  assert.equal(panel.find({ type: 'Field', label: 'Code version prefix' })?.props.error, undefined)
+  assert.equal(panel.find(field)?.props.value, 'origin/outlet', 'the outlet’s own value, nothing typed for the shop')
+  assert.equal(panel.find({ type: 'Field', label: 'Metadata git ref' })?.props.error, undefined)
   assert.deepEqual(panel.errors, [])
 })
 
@@ -1397,11 +1396,11 @@ test('review fault 3: what was typed belongs to the scope shown: a setup of anot
   let current: CoreStatus = { ...ALL_READY, workspace: { name: 'main', reason: 'focused' }, settings: SETTINGS }
   const host = orcaHost({ capabilities: CAPABILITIES, requests: { 'core.status': () => current } })
   panel = await mount(CORE, { host, locale: 'en' })
-  const field = { type: 'Input', label: 'Code version prefix' }
-  await panel.type(field, 'typed_', { replace: true })
+  const field = { type: 'Input', label: 'Metadata git ref' }
+  await panel.type(field, 'origin/typed', { replace: true })
   current = { ...current, settings: { ...SETTINGS, token: 'token-outlet' } }
   await panel.press({ role: 'button', label: 'Refresh' })
-  assert.equal(panel.find(field)?.props.value, 'ws-')
+  assert.equal(panel.find(field)?.props.value, 'origin/data/metadata')
 })
 
 test('review fault 5: every label of the settings fits a label, 24 characters, in both languages', async () => {
@@ -1442,7 +1441,7 @@ test('review round 2: settings that cannot be changed now say why in one line, w
     panel = await mount(CORE, { host, locale })
     assert.ok(panel.find({ text: line }), locale)
     assert.ok(line.length <= NOTICE_MAX_CHARS)
-    assert.equal(panel.find({ type: 'Input', label: locale === 'es' ? 'Prefijo de versión' : 'Code version prefix' })?.disabled, true)
+    assert.equal(panel.find({ type: 'Input', label: locale === 'es' ? 'Ref git de metadatos' : 'Metadata git ref' })?.disabled, true)
     const before = reads
     await panel.press({ type: 'Button', text: recheck })
     assert.equal(reads, before + 1, 'asked again')

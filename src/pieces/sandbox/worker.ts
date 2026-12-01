@@ -5,15 +5,11 @@
 // nothing.
 import type { Disposable, PieceContext, WorkerPiece } from '../../core/piece'
 import { activeWorkspace, hiddenProjects, isLocal, listWorkspaces } from '../../core/workspaces'
-import { prefixOf } from './code-version'
 import { messages } from './i18n'
 import { checkable, HOST_TIMEOUT_MS, Ownership, type Listing, type Notice } from './ownership'
 import type { SandboxAction, SandboxStatus } from './protocol'
 import { codeOf, REAL_TIMERS, SandboxError, SandboxWatch, type Timers } from './status'
 import { sandboxWord, statusBarUpdates, wordCode } from './status-bar'
-
-/** The setting that holds the prefix of code version names (src/core/settings.ts). */
-export const PREFIX_SETTING = 'codeVersionPrefix'
 
 /** The palette commands, as `contributes.commands` in manifest.json names them. */
 export const COMMANDS = {
@@ -93,11 +89,8 @@ export function startSandbox(ctx: PieceContext, timers: Timers = REAL_TIMERS, li
     workspaces,
     listing: list,
     timers,
-    // The prefix of the project the workspace named belongs to, never of the one worked on now. A
-    // project that cannot be told names nothing (`settings_unavailable`): never a guessed prefix.
-    async prefix(workspace) {
-      return prefixOf((await ctx.settings.read({ workspaceId: workspace.id })).codeVersionPrefix)
-    },
+    // No setting names a code version: the ticket of the branch Orca's workspace list gives, else of
+    // the name, else `ws-` and the name's slug (code-version.ts).
     onChange: () => changed(),
     onProblem,
     onNotice,

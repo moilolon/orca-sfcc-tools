@@ -29,8 +29,10 @@ Changing it needs the owner's yes.
       `PieceContext.settings`: the key suffixes of development, staging and production, whether
       the engine reads the metadata ref (`readMetadataRef`) and which (`metadataRef`), how often
       the sandbox's errors are read (`errorsInterval`, one of `ERRORS_INTERVALS`: off, 5, 15, 30 or
-      60 minutes) and which log files (`errorsFilter`, some of `LOG_FILES`), the code version
-      prefix (`codeVersionPrefix`), and the b2c to run (`b2cPath`). The manifest declares none and
+      60 minutes) and which log files (`errorsFilter`, some of `LOG_FILES`), and the b2c to run
+      (`b2cPath`). No setting names a code version: a `codeVersionPrefix` or `ticketKeys` an earlier
+      version kept is never read (`coerceValues` takes only `PROJECT_SETTING_KEYS`) and is refused
+      as `setting_unknown`. The manifest declares none and
       Orca's settings are never read, nor anything carried over from them (spike S10: a value
       stored there cannot be removed); `settings:own` stays in the access list. Each value but the
       b2c path is kept per project in core's storage, `settings` (scope to values): under
@@ -43,8 +45,8 @@ Changing it needs the owner's yes.
       the workspace the plugin works on. An operation that names its folder in each call (a log
       read, a deletion) so reads one project's values throughout, whatever the focus does: the
       runner reads the suffixes of the folder whose `dw.json` it reads, the errors piece a read's
-      log files from its folder's project, the sandbox piece a new version's prefix from the
-      picked workspace's project, the engine each index's ref from its own workspace's project.
+      log files from its folder's project, the engine each index's ref from its own workspace's
+      project.
       Where a target's values are kept is told by `CoreWorkspaces.locate` from one list
       (`createSettingsScope`): for the workspace worked on, the very list `active()` decided it
       by; a row naming its project is enough; no project is told only by a whole list that shows
@@ -54,7 +56,7 @@ Changing it needs the owner's yes.
       scope told for that target (per workspace, per folder, and for the workspace worked on, in
       memory) is read, no change is told, and a write is refused (`settings_unavailable`); a
       target never told is refused too (`settings_unavailable`), never read as the defaults: the
-      runner then starts nothing, an errors read reads nothing, and the sandbox names no version.
+      runner then starts nothing and an errors read reads nothing.
       A read refused before any state was told (the worker started while Orca could not say) leaves
       its reader on what it had; the first state of the project worked on told for sure is then
       told as a change of every key, once, and until it is, that project is asked again on every
@@ -62,13 +64,12 @@ Changing it needs the owner's yes.
       engine configures its index with its project's ref, the sandbox posts its state again and the
       panel reads the setup, whichever came first, the worker's start or the first good list. A project with nothing kept, or removed from Orca and added
       again (a new id), reads the defaults, today's: `-dev`, `-stg`, `-prd`, the ref read and
-      `origin/data/metadata`, off, `error` and `customerror`, `ws-`. The b2c path is the machine's,
+      `origin/data/metadata`, off, `error` and `customerror`. The b2c path is the machine's,
       `b2cPath` in core's storage: empty is `b2c`, looked for on PATH. `checkSetting` decides
       whether a value is one its setting takes, and the code of a refusal: `suffix_invalid` (up to
       16 letters, digits, `.`, `-` or `_`; empty turns the environment off as before),
       `ref_invalid` (`validRef` of `src/core/git-ref.ts`, the one rule, which the engine's
-      `git.ts` takes too, never a copy; the empty one too, the switch being what turns the ref off), `prefix_invalid` (1 to 16 letters,
-      digits, `-` or `_`, what the sandbox piece's `prefixOf` keeps whole), `interval_invalid`,
+      `git.ts` takes too, never a copy; the empty one too, the switch being what turns the ref off), `interval_invalid`,
       `log_files_invalid` (none, or one not offered), `b2c_path_invalid` (a control character, or
       past 1,024 characters), `setting_invalid`, `setting_unknown`. A write carries the token of the
       scope the view showed (`core.status`, a salted hash of the scope, never the scope) and is
@@ -171,7 +172,7 @@ Changing it needs the owner's yes.
       `<name> (dw.json keys)` when an entry of `configs` has the same name, and the notice's button
       goes back to it by that name, `sandboxPlainLabel`; and the plugin's settings: the key
       suffixes as three text fields in a `Collapsible` of the environments, folded away, its state
-      a persisted atom (`SUFFIXES_OPEN_KEY`); the code version prefix as a text field; the errors'
+      a persisted atom (`SUFFIXES_OPEN_KEY`); the errors'
       interval as a `Select` and their log files as `Checkbox`es; the metadata ref as a `Switch`
       and a text field that keeps the ref while it is off; under b2c, while it is not found or a
       path is set, a text field for its path: empty with no example path until one is saved, then
@@ -204,9 +205,9 @@ Changing it needs the owner's yes.
       deploy record keeps the `b2c.sandboxId()` it went to, and each version queued for deletion the
       ids of every sandbox a copy of it is left on (`pendingSandboxes`, a list per version; one id
       as the previous shape kept it is read as a list of one), each copy deleted on its own sandbox
-      only; a pick or redeploy on a sandbox other than the one its record names queues the copy
-      left there (a failed deploy's too: the record names its sandbox from the deploy's start), and
-      takes out of the queue a copy of the name on the sandbox it now deploys to; a deletion
+      only; a pick or redeploy on a sandbox other than one its copy is its own on queues the copy
+      left there, and takes out of the queue a copy of the name on the sandbox it now deploys to;
+      only a copy shown to be the workspace's own is ever queued (below); a deletion
       pass and a deploy of one version on one sandbox never overlap: the pass looks again at the
       queue as it is (and at the owner's version and sandbox) right before each `code delete` and
       marks the copy unsettled at once (`unsettledCopies`, stored before the delete starts, so it
@@ -230,14 +231,70 @@ Changing it needs the owner's yes.
       fails it `sandbox_changed`, shown as a deploy needed, its record left as it is; the sandbox of
       a whole deploy chosen again watches it again, with no deploy; a restart watches a version only
       when its record is complete and its id is the role's now, else `deploy_needed` (no id: an
-      older worker's) or `sandbox_changed`. A version name is used on a sandbox only once that
-      sandbox's `code list` showed it free, or the workspace's record says it went there; the ids it
-      was checked on are kept (`checkedSandboxes`); a name taken there is replaced by a new one, and
-      the old one queued for deletion on its record's sandbox (not deletable without an id),
-      `nameOn()`; a deletion pass drops its lists when a change comes),
-      `code-version.ts` (`<prefix><slug>`, the prefix the settings' `codeVersionPrefix` of the
-      named workspace's project, read when a name is made, kept per workspace id; a project that
-      cannot be told names nothing, `settings_unavailable`), `uploader.ts` (reads
+      older worker's) or `sandbox_changed`. **A copy is deployed over, activated or deleted only
+      when it is shown to be the workspace's own there:** a deploy of that name by the workspace on
+      that sandbox, begun right after that sandbox's `code list` showed the name free (or over a
+      copy already its own), whose copy is known to be there: the deploy ended well, or it failed
+      and a `code list` of that sandbox taken after it (its id expected, bounded, `uploadedBy`) shows
+      the name, which was free when it began, so the upload made it. A failed deploy whose list
+      shows no such name uploaded nothing and leaves no proof, and so does one that provably started
+      no process: never called, or refused by the runner before a spawn, or whose process could not
+      start, as the runner's error says (`spawned` false, `neverStarted` of `b2c.ts`, never a list
+      of codes); such a deploy lands as having uploaded nothing whatever a list could say. Each
+      deploy is marked begun before it starts (`begunDeploys`: per workspace, per sandbox id, the
+      name and the time it began, stored so it holds across a restart; its writes chained one after
+      the other, as `unsettledCopies`'), and the mark goes when the deploy lands, or when a list of
+      that sandbox shows the name absent; one cut by a restart, or whose list after a failure could
+      not answer, keeps it, and the next list of that sandbox tells: the copy is that deploy's only
+      when its `lastModificationTime` (which b2c 2.11's `code list --json` gives on every backend,
+      optionally) falls while the deploy could have run, from its start to `DEPLOY_TIMEOUT_MS`
+      after, `MARK_CLOCK_SLACK_MS` (15 minutes) either side for the two clocks; one modified at any
+      other time, or with no time, is a person's. `nameOn` finding the name so keeps it and deploys
+      over it, else takes a new name; a removal or rename queues the marked copy with its deploy's
+      start (`pendingMarks`), and the deletion pass deletes it only if its list shows it modified in
+      that span, and otherwise takes it off the queue undeleted; a copy queued on a mark alone is no
+      proof for `ownCopy`. A mark is for its own sandbox: elsewhere a listed name is a person's. The
+      window left is a name a person makes by hand on that sandbox while our deploy could have run
+      (that span), read as ours, however long the workspace stays away from that sandbox.
+      The sandboxes a workspace's name is its own on are kept
+      (`ownedCopies`, per workspace, emptied when it takes a new name); a deploy still running in
+      this worker counts on its sandbox until it ends (`flights`, in memory), and a copy it left on a
+      sandbox it moved from counts while queued (a queued name is never given to another
+      workspace). A copy it began whose workspace has another name, was removed or moved meanwhile
+      is queued once its list shows it. A name with no such proof on a sandbox is listed there again
+      before each use (`nameOn`): free, it is used; listed, it is taken, whoever made it, and the
+      workspace gets a new name from its branch and name now (`renameOn`: a workspace kept as
+      `ws-…` whose name is taken on a sandbox it moves to may so take its ticket), the copy there
+      neither deployed over nor queued, and the old name's own copies queued, each on its sandbox (an
+      older worker's version with no sandbox id queued with none, not deletable). After an upgrade
+      a whole deploy an older worker recorded is the copy's proof there; its `checkedSandboxes`
+      (a name once free) proves nothing and is not read. Every comparison of two version names
+      (taken names, a listed copy, the active one, the `.deleted_` renames, the queue,
+      `unsettledCopies`, `deletesInFlight`, the owner's) is `sameVersion` of `code-version.ts`, and
+      a command about a copy a list shows (a deploy, the watcher, a delete) names it as the list
+      spells it (`listedEntry`), and the reload and a watcher restored after a restart or a change
+      of sandbox as the list spelled it at the last whole deploy (the record's `version`), the
+      workspace's own name otherwise; a deletion pass drops its lists
+      when a change comes),
+      `code-version.ts` (no setting names a version: the ticket the workspace's branch holds, as
+      Orca's workspace list gives it, else the one its name holds, exactly as it stands, with no
+      prefix; else `ws-` (`DEFAULT_PREFIX`, fixed) and the slug of its name. A ticket, `ticketOf`,
+      is an upper-case key (a capital letter, then capital letters or digits, 2 to
+      `MAX_TICKET_KEY` (10) characters), one hyphen and 1 to `MAX_TICKET_DIGITS` (10) digits, not
+      part of a longer run of letters or digits on either side (a letter or digit of any script
+      breaks it), the first found; lower case never counts (`feature/abc-1234-fix` holds none and
+      gets `ws-feature-abc-1234-fix`). The text is cut into words with one fixed pattern, `_`, `.`,
+      `/`, spaces and combining marks being no part of a word, so `fix_ABC-1234_cart` holds
+      `ABC-1234` and `ABC-12.5` holds `ABC-12`; any upper-case word before a hyphen and digits
+      reads as one (`UTF-8`, `V2-3`). The branch first: the work is started under it and a
+      ticket's tools link to it, where the name in the sidebar is often reworded; a workspace whose
+      branch and name hold different tickets gets the branch's. Derived when a name is made, kept
+      per workspace id, so a ticket taken later renames a workspace that has a version only when
+      its name is taken on a sandbox it moves to (`renameOn`); a name another workspace holds, or
+      one queued, gets `-2`, `-3`, …; the one rule every comparison of two names in the piece
+      follows, `sameVersion` (in any letter case, as Salesforce compares names: `ABC-1234` and a
+      listed `abc-1234` are one version), and `listedEntry`, the entry of a `code list` for a
+      name), `uploader.ts` (reads
       `code watch --jsonl` lines), `status.ts` (the sandbox state from `sandbox list`, start and
       stop followed on it: each takes the configuration in force when it is asked, the folder
       whose `dw.json` is read and the id the list gives under it, and every call of its follow
@@ -822,8 +879,11 @@ Changing it needs the owner's yes.
       hands over stderr line by line and stdout in raw chunks, takes `write()` and `end()` for
       stdin, always reads both streams, and adds `--jsonl` only with `jsonl: true`; its `exited`
       carries a `reason` (`b2c_not_found`, `cwd_not_found`, `b2c_failed`) when the process could
-      not be started. Output is decoded as a stream, so a character cut between two chunks
-      arrives whole.
+      not be started. A `B2cError` says whether a process was started (`spawned`): false for every
+      refusal of `prepare`, an abort before the start and a process that could not start (spawn
+      threw, or reported an error with no pid, Node's sign of a spawn that failed); true once one
+      ran; `neverStarted(error)` reads it. Output is decoded as a stream, so a character cut between
+      two chunks arrives whole.
     - Masking is by exact value, never by shape: guessing what looks like a host destroys
       ordinary names (`jquery.min.js`, `dw.order.calculate`, a Java package in a stack trace).
       What is masked is every value the runner has read from a `dw.json` since the worker
