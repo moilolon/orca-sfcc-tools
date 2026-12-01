@@ -605,8 +605,8 @@ workers where they read a setting, tests beside each, `CLAUDE.md`, `README.md`. 
   again, which gets a new id.
 - `core.status` gives the values of the project the plugin works on;
   `core.setSetting { key, value }` sets one, refused through the common bridge when the value is
-  not one the setting takes (a ref `git.ts` would refuse, an empty prefix, a suffix with a
-  character a key cannot hold).
+  not one the setting takes (a ref `git.ts` would refuse, a suffix with a character a key
+  cannot hold).
 - Nothing is carried over from Orca's settings and the plugin stops reading them: nobody had a
   value stored there when this phase was planned, and a stored value cannot be removed (S10).
   `settings:own` stays in the access list.
@@ -624,8 +624,8 @@ workers where they read a setting, tests beside each, `CLAUDE.md`, `README.md`. 
 - Captures of the setup view at the default width and at 300 px: the settings as they come,
   the folded group open, and `b2c` not found.
 - With the plugin loaded: a value changed in the setup view takes effect (the metadata ref
-  switched off empties the storefronts; the prefix changes the next code version's name) and
-  another project keeps its own.
+  switched off empties the storefronts; a key suffix changed to one `dw.json` does not hold
+  shows its environment as not configured) and another project keeps its own.
 
 **Spikes.** S10, answered. **Depends on** phase 8.
 
