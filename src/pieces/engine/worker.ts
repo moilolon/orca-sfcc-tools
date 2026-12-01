@@ -264,6 +264,8 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
       let posted = ''
       /** The indexes kept, the current one first. */
       const entries: Entry[] = []
+      /** The git reader of every index made and not stopped yet, whether or not it is in `entries` now. */
+      const readers = new Set<RefReader>()
       let current: Entry | null = null
       let watcher: Watcher | null = null
       let pending = new Set<string>()
@@ -468,6 +470,7 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
         for (const entry of entries.splice(KEPT_INDEXES)) {
           entry.dropped = true
           // Its git, if one runs, is stopped: none is left with that folder as its working directory.
+          readers.delete(entry.git)
           void stopGit(entry.git)
         }
       }
@@ -636,6 +639,7 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
           const checkout = files(workspace.path)
           const applied = await settingsFor(workspace)
           const reader = git(workspace.path)
+          readers.add(reader)
           entry = newEntry(workspace, new CheckoutIndex(checkout, { ...applied, git: reader, dw: lookup }), checkout, applied, reader)
         }
         entries.unshift(entry)
@@ -1004,15 +1008,17 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
           stopWatching()
           stopLooking()
           current = null
-          const dropped = entries.splice(0)
-          for (const entry of dropped) entry.dropped = true
+          for (const entry of entries.splice(0)) entry.dropped = true
           analyses.length = 0
           described.clear()
           failed.clear()
           for (const disposable of disposables) disposable.dispose()
           // Every git still running is killed and waited for (bounded), so the worker's
-          // deactivation ends with no git holding a workspace's folder.
-          return Promise.all(dropped.map((entry) => stopGit(entry.git))).then(() => undefined)
+          // deactivation ends with no git holding a workspace's folder: the reader of every index
+          // ever made and not stopped yet, a kept one taken out of the list by a retarget included.
+          const stopping = [...readers].map(stopGit)
+          readers.clear()
+          return Promise.all(stopping).then(() => undefined)
         }
       }
     }

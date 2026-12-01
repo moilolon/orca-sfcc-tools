@@ -10,6 +10,7 @@ import type { PieceContext, Workspaces } from '../../core/piece'
 import { createStore } from '../../core/store'
 import { createWorkspaces } from '../../core/workspaces'
 import type { RefReader } from './checkout/checkout'
+import type { ScopeTarget } from '../../core/settings'
 import { MemoryFiles } from './checkout/memory'
 import { fixtureFiles, FakeRef } from './checkout/testing'
 import type { EngineIndexStatus, ProblemsList } from './protocol'
@@ -34,7 +35,8 @@ async function settle(): Promise<void> {
 /** Every read of a checkout, whatever the file. */
 const readsOf = (files: MemoryFiles) => [...files.reads.values()].reduce((sum, count) => sum + count, 0)
 
-async function mount(roots: Record<string, MemoryFiles>, storage: Record<string, string> = {}, git: (root: string) => RefReader = () => new FakeRef({}, {})) {
+/** `beforeRead`: awaited before each read of a target's settings, so a test can hold one open. */
+async function mount(roots: Record<string, MemoryFiles>, storage: Record<string, string> = {}, git: (root: string) => RefReader = () => new FakeRef({}, {}), beforeRead?: (target: ScopeTarget) => Promise<void>) {
   const host: MockHost = mockHost({
     capabilities: CAPABILITIES,
     storage,
@@ -78,7 +80,16 @@ async function mount(roots: Record<string, MemoryFiles>, storage: Record<string,
         const ctx: PieceContext = {
           orca: bridgedOrca(orca),
           b2c: { mask: async (text: string) => text } as unknown as B2c,
-          settings: storedSettings(orca.storage),
+          settings: (() => {
+            const settings = storedSettings(orca.storage)
+            if (!beforeRead) return settings
+            return Object.assign(Object.create(settings) as typeof settings, {
+              read: async (target: ScopeTarget = {}) => {
+                await beforeRead(target)
+                return settings.read(target)
+              }
+            })
+          })(),
           store: createStore(orca.storage, 'engine'),
           workspaces,
           t: translator(() => 'en'),
@@ -140,6 +151,32 @@ test('an index dropped from the two kept stops its git, so none is left running 
   assert.deepEqual(stopped, [], 'both kept')
   await focus('w-hotfix')
   assert.deepEqual(stopped, ['C:/work/shop'], 'the oldest dropped, its git stopped')
+})
+
+test('a dispose while a retarget holds a kept index out of the list still stops that index’s git', async () => {
+  const stopped: string[] = []
+  const git = (root: string) => Object.assign(new FakeRef({}, {}), { stop: async () => void stopped.push(root) })
+  let hold: Promise<void> | null = null
+  let release: () => void = () => {}
+  let held = false
+  const { host, focus, status, dispose } = await mount({ 'C:/work/shop': fixtureFiles(), 'C:/work/fix': fixtureFiles() }, {}, git, async (target) => {
+    if (hold && target.workspaceId === 'w-shop') {
+      held = true
+      await hold
+    }
+  })
+  await focus('w-shop')
+  await focus('w-fix')
+  // Back to shop: its kept index is taken out of the list, and its settings are read (held here).
+  hold = new Promise<void>((resolve) => (release = resolve))
+  host.respond('workspace.readContext', { workspaceId: 'w-shop', branch: 'main', displayName: 'w-shop', terminals: [] })
+  void status()
+  for (let i = 0; i < 2000 && !held; i++) await settle()
+  assert.ok(held, 'the retarget reads shop’s settings')
+  const disposing = dispose()
+  release()
+  await disposing
+  assert.deepEqual([...stopped].sort(), ['C:/work/fix', 'C:/work/shop'], 'both readers stopped, the one held out of the list included')
 })
 
 test('focus moves to a workspace with no file, to none, or to a remote one: the index stays on the last SFCC one', async () => {
