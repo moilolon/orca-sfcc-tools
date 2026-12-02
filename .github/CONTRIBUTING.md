@@ -4,7 +4,8 @@ Thanks for taking a look.
 
 ## Issues
 
-Anyone with a GitHub account can open an issue: a bug, a question or an idea.
+Anyone with a GitHub account can open an issue, with one of the two forms: **Something is
+broken** or **Proposal**.
 
 Say what you did in Orca, what you expected and what happened instead, and name the piece
 involved (ISML, upload, sandbox, errors, debugger, problems or editor) with your Orca and `b2c`
@@ -13,5 +14,10 @@ anything from a real `dw.json` or log: describe the error, not the project it ca
 
 ## Pull requests
 
-Pull requests are limited to the owner (and Dependabot's updates), so please open an issue
-first and say what you would change; the change is made from there.
+Only the owner (and Dependabot) opens them, so that no change arrives that nobody discussed.
+Serious work is welcome, but it starts as an issue:
+
+1. Open a **Proposal** with what you would change and say that you would make it.
+2. If it goes ahead, make the change on a branch of your fork, following
+   `.claude/rules/git-workflow.md`, and link it in the issue.
+3. The owner brings it into a pull request here, where it goes through the checks and a review.
