@@ -1124,6 +1124,13 @@ control, ASCII boxes).
   (`orca plugin check .`), `npm run validate` (`orca plugin validate .`) and
   `npm run manifest -- --check`: all five must exit 0 before a pull request, with their output
   in it. There is no hosted CI: the checks need Orca.
+- `npm run docs` builds the project site into `site/` (ignored; `scripts/build-site.ts`): the
+  home page of `pages/` and the API reference TypeDoc makes of `src/` (`typedoc.json`), each
+  module summed up by the first sentence of its `//` header (`scripts/typedoc-plugin.ts`), each
+  source link at the commit built. TypeDoc reads TypeScript 6 (`typedoc-typescript`, an alias:
+  7 has no compiler API) and stand-ins for the `orca` modules' names (`pages/types/orca.d.ts`).
+  `npm run docs:check` fails on a local path, a host not allowed or a `dw.json` value in it.
+  `.github/workflows/pages.yml` runs both on every push to `main` and publishes to GitHub Pages.
 - `orca plugin inspect . --json` shows the access list. It is fixed: `storage:own`,
   `settings:own`, `workspace:read`, `workspace:write`, `notifications:show`. A change to it, or
   to the commands, needs the owner's approval in Orca again; a phase that needs more stops.
