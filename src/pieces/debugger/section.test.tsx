@@ -147,6 +147,22 @@ test('a script’s lines can be filtered by words or opened at a line', async ()
   assert.ok(target.rowsOf({ type: 'Table' }).includes('24'))
 })
 
+test('live run: Open in editor with no line typed sends the script alone, never line: undefined', async () => {
+  const target = await open({ ...scenarios.debuggerSource.requests, 'debugger.open': () => ({ opened: true }) }, 'en', { debuggerScript: PAGE })
+  await target.press({ role: 'button', label: 'Open in editor' })
+  const sent = requested(target, 'debugger.open')
+  assert.equal(sent.length, 1, 'the request is sent (the bridge refuses one that holds undefined)')
+  assert.deepEqual(Object.keys(sent[0] as object), ['path'])
+  // Words in the filter are no line either; a line number is sent as one.
+  await target.type({ type: 'Input', label: 'Find text or line' }, 'pageHelpers')
+  await target.press({ role: 'button', label: 'Open in editor' })
+  assert.deepEqual(Object.keys(requested(target, 'debugger.open').at(-1) as object), ['path'])
+  await target.type({ type: 'Input', label: 'Find text or line' }, '24', { replace: true })
+  await target.press({ role: 'button', label: 'Open in editor' })
+  assert.deepEqual(requested(target, 'debugger.open').at(-1), { path: PAGE, line: 24 })
+  assert.deepEqual(target.errors, [])
+})
+
 test('a long script: a window of lines moved by page, by a line number, or by a search, never growing', async () => {
   const lines = Array.from({ length: 1000 }, (_, i) => `line ${i + 1}`)
   const target = await open({ ...scenarios.debuggerSource.requests, 'debugger.source': () => ({ path: PAGE, truncated: false, lines }) }, 'en', { debuggerScript: PAGE })
@@ -339,6 +355,9 @@ test('in Spanish', async () => {
   assert.ok(target.find({ type: 'Text', text: 'Detenido' }))
   assert.equal(wordReason('es', 'launch_failed'), 'El sandbox ha rechazado el depurador.')
   assert.equal(wordReason('es', 'credentials_missing'), 'dw.json no tiene client id y secret para ese entorno.')
+  // The sandbox turning its debugger off is said in the plugin's words, in both languages.
+  assert.equal(wordReason('en', 'debugger_disabled'), 'The sandbox turned its script debugger off. Start again.')
+  assert.equal(wordReason('es', 'debugger_disabled'), 'El sandbox ha desactivado su depurador de scripts. Vuelve a iniciar.')
   panel?.unmount()
   const source = await open(scenarios.debuggerSource.requests, 'es-ES', { debuggerScript: PAGE })
   assert.ok(source.find({ text: 'Pulsa una línea para poner o quitar un punto.' }))

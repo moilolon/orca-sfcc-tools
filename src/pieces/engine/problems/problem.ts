@@ -34,6 +34,7 @@ export const PROBLEM_SEVERITY = {
   template_partial: 'info',
   resource_missing: 'warning',
   resource_partial: 'info',
+  resource_unconfirmed: 'info',
   bundle_missing: 'warning',
   // Route chains (`routes.ts`).
   route_redefined: 'error',

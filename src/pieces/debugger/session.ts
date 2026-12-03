@@ -29,7 +29,7 @@ export type SessionSnapshot = {
   /**
    * Why the session failed or ended, as a code the panel words: a runner code
    * (`credentials_missing`, `b2c_not_found`, …), `launch_failed`, `adapter_exited`, `timeout`,
-   * `terminated`. Null otherwise.
+   * `terminated`, `debugger_disabled` (the sandbox turned the script debugger off). Null otherwise.
    */
   reason: string | null
   /** The adapter's own words for it, masked. */
@@ -66,6 +66,11 @@ const DEFAULT_TIMEOUTS: Timeouts = { requestMs: 30_000, launchMs: 60_000, discon
 const MAX_TEXT = 2_000
 const MAX_FRAMES = 64
 const MAX_THREADS = 50
+/**
+ * The line b2c's adapter writes when the sandbox turned the script debugger off under it (its
+ * thread poll answered 412), just before `terminated`.
+ */
+const DEBUGGER_DISABLED = /\bdebugger was disabled\b/i
 const MAX_VARIABLES = 200
 const MAX_EXPRESSION = 2_000
 
@@ -98,6 +103,13 @@ type Connection = {
   lastStderr: string | null
   /** The last `important` or `stderr` output event of the adapter, masked. */
   lastOutput: string | null
+  /** The masking of the last such output, still running: an end waits for it, so its words are kept. */
+  outputMasked: Promise<void>
+  /**
+   * Whether the adapter said the sandbox turned the script debugger off (`DEBUGGER_DISABLED`): read
+   * from its own line when it comes, before masking, as a flag only; the line is never kept raw.
+   */
+  disabled: boolean
   alive: boolean
   waitEvent(name: string, timeoutMs: number): Promise<void>
 }
@@ -234,6 +246,8 @@ export function createSession(deps: SessionDeps) {
       closing: null,
       lastStderr: null,
       lastOutput: null,
+      outputMasked: Promise.resolve(),
+      disabled: false,
       alive: true,
       waitEvent(name, timeoutMs) {
         return new Promise((resolve, reject) => {
@@ -378,15 +392,23 @@ export function createSession(deps: SessionDeps) {
         const category = asText(body.category)
         const output = asText(body.output).trim()
         if (!output || !['important', 'stderr'].includes(category)) return
-        void mask(output).then((masked) => {
-          connection.lastOutput = masked
-        })
+        if (category === 'important' && DEBUGGER_DISABLED.test(output)) connection.disabled = true
+        connection.outputMasked = mask(output).then(
+          (masked) => {
+            connection.lastOutput = masked
+          },
+          () => undefined
+        )
         return
       }
       case 'terminated': {
         if (stopping || !running()) return
-        // The instance ended it: the script debugger was turned off, or the client expired.
-        void endedByAdapter(connection, 'terminated')
+        // The instance ended it: the script debugger was turned off, or the client expired. b2c's
+        // adapter ends so when the sandbox answers its thread poll with 412 (b2c 2.11:
+        // `debug-session.js` says "Debugger was disabled externally", then `terminated`), which
+        // the plugin's requests never cause: removing the last breakpoint sends a `setBreakpoints`
+        // with none, which b2c turns into a `DELETE /breakpoints` and nothing else.
+        void endedByAdapter(connection, connection.disabled ? 'debugger_disabled' : 'terminated')
         return
       }
       default:
@@ -423,6 +445,8 @@ export function createSession(deps: SessionDeps) {
     conn = null
     halted.clear()
     framePaths = new Map()
+    // The adapter writes its last words and `terminated` together: wait for their masking.
+    await connection.outputMasked
     const message = connection.lastOutput
     await close(connection)
     update({ ...empty('ended'), reason, message })

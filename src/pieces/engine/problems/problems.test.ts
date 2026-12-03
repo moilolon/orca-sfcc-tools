@@ -5,6 +5,7 @@ import { assert, test } from 'orca/testing'
 import { fixtureEntries } from '../checkout/testing'
 import { brief, BASE, checked, CORE, OUTLET, outletWithMissingCartridge, type Checked } from './testing'
 import { newProblems, type Problem } from './problem'
+import { problemMessage } from '../i18n'
 
 type Brief = { code: string; line: number; at: string; args?: Record<string, string> }
 
@@ -153,6 +154,39 @@ test('a name some storefronts lack is the weaker warning naming them; a storefro
   assert.deepEqual(
     (await briefs(check, `${BASE}/cartridge/scripts/checks/attributes.js`)).map((each) => each.code),
     ['unknown_attribute', 'unknown_attribute', 'unknown_preference', 'unknown_preference', 'unknown_attribute']
+  )
+})
+
+test('live run: a key in no bundle of the checkout, on paths that each name a cartridge it lacks, is told at the weakest severity', async () => {
+  // The live run's shape: every storefront's path names one cartridge the checkout does not hold,
+  // so every storefront was in doubt and no missing key of the project was ever underlined.
+  const shop = fixtureEntries()['sites/site_template/sites/GardenShop/site.xml'] ?? ''
+  const withWishlist = shop.replace(/(<custom-cartridges>[^<]*)(<\/custom-cartridges>)/, '$1:int_garden_wishlist$2')
+  assert.notEqual(withWishlist, shop)
+  const check = await checked({ 'sites/site_template/sites/GardenOutlet/site.xml': outletWithMissingCartridge(), 'sites/site_template/sites/GardenShop/site.xml': withWishlist })
+  const path = `${BASE}/cartridge/scripts/checks/names.js`
+  // Found on a storefront (label.price, label.sale): nothing. In no cartridge here: told.
+  assert.deepEqual(await briefs(check, path), [
+    { code: 'resource_unconfirmed', line: 16, at: 'label.nowhere', args: { key: 'label.nowhere', bundle: 'product' } },
+    { code: 'resource_unconfirmed', line: 19, at: 'label.any', args: { key: 'label.any', bundle: 'gardenNotes' } }
+  ])
+  // Where it may be instead: the cartridges of the paths the checkout lacks (the outlet's and the shop's).
+  assert.deepEqual(check.problems.lookup().presence(path, () => false), { kind: 'unconfirmed', cartridges: ['int_garden_payments', 'int_garden_wishlist'] })
+  const [told] = check.problems.problemsOf(path)
+  assert.equal(told?.severity, 'info')
+  assert.equal(problemMessage('en', told!), 'Key label.nowhere of product is in no cartridge of this checkout')
+  assert.equal(problemMessage('es', told!), 'La clave label.nowhere de product no está en ningún cartridge local')
+  // The same text not yet saved, as the editor asks for it, is told the same.
+  const text = (await check.files.read(path)) ?? ''
+  assert.deepEqual(
+    check.problems.analyseText(path, text).map((each) => each.code),
+    ['resource_unconfirmed', 'resource_unconfirmed']
+  )
+  // A storefront that holds every cartridge of its path still decides: missing there is the weaker warning.
+  const partial = await checked({ 'sites/site_template/sites/GardenOutlet/site.xml': outletWithMissingCartridge() })
+  assert.deepEqual(
+    (await briefs(partial, path)).filter((each) => each.at === 'label.nowhere').map((each) => each.code),
+    ['resource_partial']
   )
 })
 

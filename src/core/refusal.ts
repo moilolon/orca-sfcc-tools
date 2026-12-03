@@ -119,6 +119,37 @@ export function acrossOrca(error: unknown): Error & { code: string } {
   return Object.assign(new Error(kept), { code: kept })
 }
 
+/** How deep `undefinedIn` looks into a request's input: deeper than any request the plugin sends. */
+const UNDEFINED_DEPTH = 32
+
+/**
+ * Where a request's input holds `undefined` (`line`, `items[2]`), or null when it holds none. Orca
+ * refuses such a request (`invalid_params`), so an optional key is left out, never sent as
+ * `undefined`: every request of a panel or a frame is checked here, and the tests' stand-ins of the
+ * worker check theirs too, so the slip fails a test before Orca refuses it.
+ */
+export function undefinedIn(value: unknown, where = '', depth = 0): string | null {
+  if (value === undefined) return where || '(input)'
+  if (!value || typeof value !== 'object' || depth >= UNDEFINED_DEPTH) return null
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index++) {
+      const found = undefinedIn(value[index], `${where}[${index}]`, depth + 1)
+      if (found) return found
+    }
+    return null
+  }
+  for (const key of Object.keys(value)) {
+    const found = undefinedIn((value as Record<string, unknown>)[key], where ? `${where}.${key}` : key, depth + 1)
+    if (found) return found
+  }
+  return null
+}
+
+/** The error a request whose input holds `undefined` is refused with, as Orca refuses it. */
+export function undefinedRefusal(name: unknown, where: string): Error & { code: string; detail: string } {
+  return Object.assign(new Error('invalid_params'), { code: 'invalid_params', detail: `${String(name)}: ${where} is undefined` })
+}
+
 /** What a caller's bridge to the worker offers: `plugin` of a panel, `api.plugin` of a frame. */
 type PluginBridge = { request: (...args: never[]) => Promise<unknown> }
 
@@ -148,7 +179,14 @@ function over<T extends object>(source: T, own: Record<string, unknown>): T {
 export function bridgedPlugin<P extends PluginBridge>(source: P): P {
   if ((source as unknown as Record<symbol, unknown>)[BRIDGED]) return source
   const send = source.request as (...args: unknown[]) => Promise<unknown>
-  return over(source, { request: (...args: unknown[]) => answered(send.apply(source, args)) })
+  return over(source, {
+    request: (...args: unknown[]) => {
+      // An `undefined` in the input is refused here, as Orca would, so the slip shows in every test.
+      const where = args.length > 1 ? undefinedIn(args[1]) : null
+      if (where) return Promise.reject(undefinedRefusal(args[0], where))
+      return answered(send.apply(source, args))
+    }
+  })
 }
 
 /**
