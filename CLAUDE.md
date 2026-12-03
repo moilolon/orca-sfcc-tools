@@ -3,8 +3,9 @@
 Orca plugin for working on a Salesforce Commerce Cloud (SFCC) project: ISML, cartridge
 upload, sandbox status and the new errors of its log. One plugin holds everything.
 
-`README.md` is the cover for visitors, laid out like every moilolon repo: *What this is*, *How
-it works*, *Getting started* and the shared footer, with no folder tree, long code or roadmap.
+`README.md` is the cover for visitors, laid out like every moilolon repo: *What this is*, *What
+it includes* (the pieces), *How it works*, *Configuration*, *Getting started* and the shared
+footer, with no folder tree, long code or roadmap.
 The details below are for Claude. `docs/plan.md` is the build plan: phases, contracts, spikes.
 Changing it needs the owner's yes.
 

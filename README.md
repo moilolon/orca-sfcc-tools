@@ -21,6 +21,10 @@ What it takes to work on a Salesforce Commerce Cloud project from
 piece, a line with whether each environment of the workspace's `dw.json` is ready, and a setup
 view that says what is missing and how to fix it.
 
+---
+
+## 📦 What it includes
+
 | | Piece | What it does |
 |---|---|---|
 | 🧩 | **ISML** | Colours `.isml` templates in Orca's own Source view: HTML, `<is…>` tags, `${…}` expressions, `<isscript>` and both kinds of comment |
@@ -29,14 +33,15 @@ view that says what is missing and how to fix it.
 | 🪵 | **Errors** | The new errors of each environment's log, one row per error however often it repeats, until marked as seen; each with its detail, its stack trace and a breakpoint on any of its frames; the sandbox's count in the status bar |
 | 🐞 | **Debugger** | Breakpoints on the sandbox, set by clicking a line of a script, and the threads, call stack and variables of a request halted on one, with continue and step |
 | 🔎 | **Problems** | Reads the workspace's cartridges and lists what would fail: custom attributes and site preferences the metadata lacks, templates and resource keys missing on a storefront, SFRA route chains the platform refuses, broken form definitions and `steptypes.json`; each opens at its line, and a save or an agent's edit that adds some is notified, never with what |
-| ✏️ | **Editor** | An editor of its own for templates, scripts, bundles and site XML: opens `.isml` by default and the rest from the view toggle or `Alt+Shift+E`; every file the plugin opens goes to it. It completes tags, `dw.*` members, templates, resource keys and modules, explains what the pointer rests on, underlines the problems of the file as you type, and goes to a definition (`F12`) or the references (`Shift+F12`) on each storefront. In a script, breakpoints in the margin (a click or `F9`), the line where a request is halted, and the value of a name under the pointer while it is, above what the editor says of it |
+| ✏️ | **Editor** | An editor of its own for templates, scripts, bundles and site XML: opens `.isml` by default and `.js`, `.xml` and `.properties` from the view toggle; `Alt+Shift+E` opens in it the file last saved in the focused workspace. The plugin's jumps (an error's frame, a problem, a breakpoint) open those types in it, any other (`steptypes.json`) in Orca's editor. It completes tags, `dw.*` members, templates, resource keys and modules, explains what the pointer rests on, underlines the problems of the file as you type, and goes to a definition (`F12`) or the references (`Shift+F12`) on each storefront. In a script, breakpoints in the margin (a click or `F9`), the line where a request is halted, and the value of a name under the pointer while it is, above what the editor says of it |
 
 ---
 
 ## 🧭 How it works
 
-- **On the official CLI.** Upload, logs, the sandbox, debugging and the `dw.*` documentation go
-  through `b2c`, Salesforce's CLI. The plugin ships no binaries of its own.
+- **On the official CLI.** Upload, logs, the sandbox and debugging go through `b2c`,
+  Salesforce's CLI, which also reads the `dw.*` descriptions the editor shows. The plugin ships
+  no binaries of its own.
 - **Four environments.** The sandbox reads the plain keys of `dw.json`, or one of the other
   sandboxes it lists under `configs`, chosen in the setup view; development, staging
   and production read the same keys with a suffix (`-dev`, `-stg`, `-prd`, set in the setup view).
@@ -45,8 +50,9 @@ view that says what is missing and how to fix it.
 - **One workspace uploads.** With several worktrees and one sandbox, the workspace that
   uploads is picked by hand; switching tabs never changes what the sandbox runs.
 - **The analysis reads your checkout.** Completion, hover, navigation and the problems read the
-  workspace's cartridges on this machine and, when the checkout has no site archive, a git ref
-  of your metadata; only the `dw.*` descriptions are read through `b2c`.
+  workspace's cartridges on this machine, with no `b2c`. A git ref of your metadata, while it
+  is on, adds its `meta/*.xml` (the checkout's definition wins per attribute), and gives the
+  storefronts' cartridge paths when the checkout holds no site archive.
 - **No build.** Orca loads the `.ts` and `.tsx` files as written.
 
 ### 🔐 Credentials
@@ -62,25 +68,31 @@ view that says what is missing and how to fix it.
 
 ---
 
-## ⚙️ What it needs
+## ⚙️ Configuration
 
 - **Orca 1.4.259 or later**, the desktop app (the editor runs in its isolated frame).
 - **`b2c`**, Salesforce's CLI ([`@salesforce/b2c-cli`](https://www.npmjs.com/package/@salesforce/b2c-cli)),
   on `PATH`; when it is somewhere else, its path is set in the setup view, for this machine.
-- **A `dw.json`** in the workspace, or in its main checkout, with the sandbox's plain keys:
-  `hostname`, and `client-id` and `client-secret` (or, for the sandbox only, `username` and
-  `password`). Development, staging and production use the same keys with their suffix
+  Tested with b2c 2.11.0, the version the plugin's list of allowed commands was checked against.
+- **A `dw.json`** in the workspace, or in its main checkout. The sandbox reads the plain keys:
+  `hostname`, and two pairs of credentials to do everything:
+    - `client-id` and `client-secret`, an API client: needed to activate a code version, delete
+      one, and list, start or stop the sandbox;
+    - `username` and `password`, a Business Manager user: needed by the debugger.
+
+  Either pair is enough to upload, list code versions and read logs. Development, staging and
+  production read logs only, with `client-id` and `client-secret` under their suffix
   (`hostname-dev`, `client-id-dev`, …); an environment without its `hostname` is simply off.
 
-There are no environment variables, and nothing in Orca's settings page. The settings are
-chosen in the panel's setup view and kept per project (all its worktrees share them).
+Nothing goes in Orca's settings page: the settings are chosen in the panel's setup view and kept
+per project (all its worktrees share them).
 
 | Setting or requirement | Default | What it does |
 |---|---|---|
 | Key suffixes | `-dev`, `-stg`, `-prd` | Suffix of the keys of the development, staging and production instances in `dw.json` (folded away) |
 | Error reads | only when asked | How often the sandbox's log is read on its own: every 5, 15, 30 or 60 minutes |
 | Log files read | `error`, `customerror` | Which log files are read for errors: also `fatal`, `customfatal` and the named loggers' `custom-` |
-| Metadata git ref | on, `origin/data/metadata` | A git ref whose site archives and metadata the analysis reads when the checkout has none; the default is read only when it exists |
+| Metadata git ref | on, `origin/data/metadata` | A git ref the analysis reads while on: its metadata merged with the checkout's, and its site archives when the checkout has none; the default is read only when it exists |
 | Orca | `>=1.4.259` | The host the plugin runs in |
 | `b2c` | on `PATH` | Salesforce's CLI; when it is not found, the setup view takes its path, for this machine |
 
