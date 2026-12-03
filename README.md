@@ -63,8 +63,9 @@ view that says what is missing and how to fix it.
   arguments.
 - They are never stored, logged or shown: whatever the panel shows of `b2c`'s output has every
   value of `dw.json` masked first.
-- `b2c` only runs the commands each environment needs: the sandbox uploads, starts, stops,
-  debugs and reads logs; development, staging and production read logs and nothing else.
+- `b2c` only runs the commands each environment needs: the sandbox uploads, activates and
+  deletes code versions, starts, stops, debugs and reads logs; development, staging and
+  production read logs and nothing else.
 
 ---
 
@@ -76,13 +77,15 @@ view that says what is missing and how to fix it.
   Tested with b2c 2.11.0, the version the plugin's list of allowed commands was checked against.
 - **A `dw.json`** in the workspace, or in its main checkout. The sandbox reads the plain keys:
   `hostname`, and two pairs of credentials to do everything:
-    - `client-id` and `client-secret`, an API client: needed to activate a code version, delete
-      one, and list, start or stop the sandbox;
+    - `client-id` and `client-secret`, an API client: needed to upload, since a workspace's
+      first deploy activates its code version, and to delete a version and list, start or stop
+      the sandbox;
     - `username` and `password`, a Business Manager user: needed by the debugger.
 
-  Either pair is enough to upload, list code versions and read logs. Development, staging and
-  production read logs only, with `client-id` and `client-secret` under their suffix
-  (`hostname-dev`, `client-id-dev`, …); an environment without its `hostname` is simply off.
+  Either pair covers the watcher's later uploads, the list of code versions and log reads.
+  Development, staging and production read logs only, with `client-id` and `client-secret`
+  under their suffix (`hostname-dev`, `client-id-dev`, …); an environment without its
+  `hostname` is simply off.
 
 Nothing goes in Orca's settings page: the settings are chosen in the panel's setup view and kept
 per project (all its worktrees share them).
