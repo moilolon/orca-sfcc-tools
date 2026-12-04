@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>SFCC Tools for Orca</title>
+  <meta name="description" content="An Orca plugin for Salesforce Commerce Cloud work: cartridge upload, sandbox errors, a debugger and an editor that reads SFRA.">
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="hero">
+    <img src="icon.png" alt="" width="64" height="64">
+    <h1>SFCC Tools for Orca</h1>
+    <p class="lead">One Orca plugin for Salesforce Commerce Cloud work: upload your cartridges, watch the
+      sandbox's new errors, debug a request and edit templates and scripts with an editor that knows SFRA.</p>
+    <nav class="links" aria-label="Links">
+      <a class="button primary" href="reference/">API reference</a>
+      <a class="button" href="https://github.com/moilolon/orca-sfcc-tools">Repository</a>
+      <a class="button" href="https://orca.dev/plugins/moilolon/orca-sfcc-tools">In the Orca catalog</a>
+    </nav>
+  </header>
+
+  <main>
+    <section>
+      <h2>What it is</h2>
+      <p>An <strong>SFCC</strong> panel in Orca's sidebar, with views for the sandbox and its uploads,
+        the errors, the debugger and the problems, a line that says whether each environment of the
+        workspace's <code>dw.json</code> is ready, and a setup view that says what is missing.</p>
+      <ul class="pieces">
+        <li><strong>ISML</strong> colours <code>.isml</code> templates in Orca's own Source view.</li>
+        <li><strong>Upload</strong> deploys the workspace you pick to a code version of its own and keeps
+          uploading every change.</li>
+        <li><strong>Sandbox</strong> shows whether it runs, starts and stops it.</li>
+        <li><strong>Errors</strong> lists each environment's new log errors, one row per error, until
+          they are marked as seen.</li>
+        <li><strong>Debugger</strong> sets breakpoints on the sandbox and steps through a halted
+          request.</li>
+        <li><strong>Problems</strong> reads the cartridges and lists what would fail on a storefront.</li>
+        <li><strong>Editor</strong> completes, explains and navigates templates, scripts, bundles and site
+          XML.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>How it works</h2>
+      <ul>
+        <li>Everything that talks to an instance (upload, logs, the sandbox, debugging) goes through
+          <code>b2c</code>, Salesforce's own CLI. The plugin ships no binaries.</li>
+        <li>The sandbox reads the plain keys of <code>dw.json</code>, or one of the other sandboxes it
+          lists under <code>configs</code>, chosen in the setup view; development, staging and production
+          read the same keys with a suffix, for their logs only.</li>
+        <li>One workspace uploads, the one you pick: switching tabs never changes what the sandbox
+          runs.</li>
+        <li>Completion, hover, navigation and the problems read the cartridges on your machine, with no
+          call to an instance.</li>
+        <li>Credentials are read only from <code>dw.json</code>, reach <code>b2c</code> only through its
+          environment, and are never stored, logged or shown.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Getting started</h2>
+      <ol>
+        <li>In Orca 1.4.259 or later, install <strong>SFCC Tools</strong> (<code>moilolon.sfcc-tools</code>)
+          from the plugin catalog and approve the access it asks for.</li>
+        <li>Install the CLI: <code>npm install -g @salesforce/b2c-cli</code>.</li>
+        <li>Open a workspace whose folder, or main checkout, holds a <code>dw.json</code> with the
+          sandbox's <code>hostname</code> and its credentials: <code>client-id</code> and
+          <code>client-secret</code> of an API client, which the first upload needs to activate its code
+          version, and <code>username</code> and <code>password</code> of a Business Manager user, which
+          the debugger needs.</li>
+        <li>Open the <strong>SFCC</strong> panel and go to <strong>Setup</strong>: it says which
+          environments are ready and what the others lack.</li>
+      </ol>
+    </section>
+
+    <section>
+      <h2>API reference</h2>
+      <p>The <a href="reference/">reference</a> lists every module of the plugin, grouped by the part it
+        belongs to, with its exports and a link to its source on GitHub.</p>
+    </section>
+  </main>
+
+  <footer>
+    <a href="https://github.com/moilolon">@moilolon</a> · MIT licence
+  </footer>
+</body>
+</html>
