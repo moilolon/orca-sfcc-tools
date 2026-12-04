@@ -421,12 +421,14 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
         void ctx.orca.host.call('notifications.show', { title: ctx.t(messages, 'noticeTitle'), body }).catch(() => undefined)
       }
 
-      /** Posts the counts when they, or the files with problems, changed since the last post. */
+      /** Posts the counts when they, the files with problems or the storefront paths unchecked changed since the last post. */
       function postChanged(entry: Entry): void {
         if (entry !== current || disposed) return
         const answer = { workspaceId: entry.workspace.id, counts: entry.problems.counts(), files: entry.problems.fileCount(), version: entry.version }
         const state = problemsState(entry)
-        const key = JSON.stringify([answer.workspaceId, answer.counts, answer.files, state, entry.problems.signature()])
+        // The storefront paths that name an absent cartridge too: a site archive or a cartridge can
+        // change them, and the view's notice with them, while every problem stays the same.
+        const key = JSON.stringify([answer.workspaceId, answer.counts, answer.files, state, entry.problems.signature(), entry.problems.uncheckedPaths()])
         if (key === posted) return
         posted = key
         void Promise.resolve(ctx.orca.panels.post('engine.problems.changed', answer)).catch(() => undefined)

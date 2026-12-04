@@ -116,8 +116,8 @@ test('storefront paths naming cartridges the checkout lacks: one notice says why
     return count
   }
   for (const [locale, title, detail, clean] of [
-    ['en', 'Some names not checked', 'Storefront paths naming cartridges this checkout lacks: 2 of 2', 'No problems'],
-    ['es', 'Algunos nombres sin comprobar', 'Rutas de tienda con cartridges que este checkout no tiene: 2 de 2', 'Sin problemas']
+    ['en', 'Missing names not reported', '2 of 2 storefronts use cartridges not in this checkout', 'No problems'],
+    ['es', 'No se avisa de los nombres que faltan', '2 de 2 tiendas usan cartridges que no están en este checkout', 'Sin problemas']
   ] as const) {
     const { panel } = await open('engineUnchecked', { locale })
     assert.deepEqual(panel.errors, [], locale)
@@ -132,7 +132,7 @@ test('storefront paths naming cartridges the checkout lacks: one notice says why
   // No storefront affected: no notice, with problems or without.
   for (const name of ['engine', 'engineClean'] as const) {
     const { panel } = await open(name)
-    assert.equal(panel.findAll({ type: 'Callout', label: 'Some names not checked' }).length, 0, name)
+    assert.equal(panel.findAll({ type: 'Callout', label: 'Missing names not reported' }).length, 0, name)
     panel.unmount()
   }
 })

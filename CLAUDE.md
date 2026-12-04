@@ -711,12 +711,15 @@ Changing it needs the owner's yes.
       comparison with `undefined` or `null`) is not warned after that test, in the same function
       (the whole file for a test outside every function); a truthiness test (`if`, `!`, `?:`,
       `&&`) and a fallback (`|| ''`) are no existence test.
-      Why the view may be quiet is said, never guessed at: `uncheckedPaths` (`Lookup`, read by
-      `CheckoutProblems`) counts the storefronts whose path names a cartridge the checkout lacks,
-      of all of them, and `engine.problems.list` carries it (`unchecked`). While one does, the
-      **Problems** view shows one `Notice` (tone `off`, no button): some names are not checked,
-      and how many storefronts of how many. It names no cartridge, path or host, is in no count,
-      is no problem of a file (no squiggle) and is never notified.
+      Why the view may be quiet is said, never guessed at: `uncheckedPaths` (`lookup.ts`, read by
+      `CheckoutProblems` off the index, with no `Lookup` built) counts the storefronts whose path
+      names a cartridge the checkout lacks, of all of them, and `engine.problems.list` carries it
+      (`unchecked`); a change of it posts
+      `engine.problems.changed` as a change of the problems does. While one does, the
+      **Problems** view shows one `Notice` (tone `off`, no button): missing names are not
+      reported, and how many storefronts of how many use cartridges not in the checkout. It names
+      no cartridge, path or host, is in no count, is no problem of a file (no squiggle) and is
+      never notified.
       `analyse.ts` splits a file in two steps: `readUses` (what the text names, parsed once per
       change) and `checkUses` (against `Lookup`, read once per state of the index, its
       `generation`). `checkout.ts` (`CheckoutProblems`) keeps them per file: a pass reads every
@@ -1049,7 +1052,9 @@ control, ASCII boxes).
 - **Problems, the notice pattern:** `Notice` for a problem the status line does not say: an
   icon by its tone (`NOTICE_ICONS`), a title of a few words (`Upload stopped`), at most one line
   on why, and one button that fixes it or leads to the fix (`Retry`, `Deploy all`, `Open setup`,
-  `Dismiss` when nothing can change it). `ErrorState` is a `Notice` for a request that failed,
+  `Dismiss` when nothing can change it), except a notice of a fact of the project that nothing in
+  the plugin can change and that stays true until the project changes, which has none (the
+  Problems view's names not reported). `ErrorState` is a `Notice` for a request that failed,
   worded with `wordError`, with a retry when trying again can help. When the status line already
   says the problem (an environment not set up), a view shows only a `NoticeLine`: one line with a
   mark and at most one small button, usually *Open setup* (`openSetup()` of

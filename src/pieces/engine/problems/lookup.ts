@@ -25,6 +25,11 @@ export type Presence = { kind: 'found' } | { kind: 'doubt' } | { kind: 'missing'
 /** Of the storefronts with a path (`storefronts`), how many name a cartridge the checkout does not hold (`affected`). */
 export type UncheckedPaths = { affected: number; storefronts: number }
 
+/** Of these storefronts, how many name a cartridge the checkout does not hold in their path. */
+export function uncheckedPaths(storefronts: readonly Storefront[]): UncheckedPaths {
+  return { affected: storefronts.filter((storefront) => storefront.missing.length > 0).length, storefronts: storefronts.length }
+}
+
 export { bundleBase }
 
 function add<K, V>(map: Map<K, Set<V>>, key: K, value: V): void {
@@ -127,7 +132,7 @@ export class Lookup {
 
   /** How many storefronts' paths name a cartridge the checkout does not hold: along them no name is told missing. */
   uncheckedPaths(): UncheckedPaths {
-    return { affected: this.storefronts.filter((storefront) => storefront.missing.length > 0).length, storefronts: this.storefronts.length }
+    return uncheckedPaths(this.storefronts)
   }
 
   hasTemplate(cartridge: string, name: string): boolean {

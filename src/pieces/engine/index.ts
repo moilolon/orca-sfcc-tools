@@ -182,7 +182,7 @@ export { GUESSED_NAMES, guessedClass, metadataTypeOf, Types, type QType, type Ty
 export { checkUses, MAX_FILE_PROBLEMS, problemFileKind, readUses, type FileUses, type ProblemFileKind } from './problems/analyse'
 export { CheckoutProblems, SLICE_MS, type ProblemsOptions } from './problems/checkout'
 export { DEFAULT_LISTED_PROBLEMS, FILE_PROBLEMS_SHOWN, listPage, listQuery, matchProblems, MAX_LISTED_PROBLEMS, type ListedFile, type ListPage, type ListQuery, type SeverityFilter } from './problems/list'
-export { Lookup, type Presence, type UncheckedPaths } from './problems/lookup'
+export { Lookup, uncheckedPaths, type Presence, type UncheckedPaths } from './problems/lookup'
 export { bundleBase, isBundleOf, isLocaleSuffix, LANGUAGE_CODES } from './checkout/locales'
 export {
   countProblems,
