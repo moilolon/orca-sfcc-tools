@@ -4,7 +4,8 @@
 //   pr       on a pull request: its version and size labels, and whether its branch needs a bump
 //   bump     writes that bump on the branch of the pull request, as the release app
 //   plan     on a push to main: the tag the merged pull request releases, if any
-//   publish  creates that tag and its release, and brings the open pull requests up to date
+//   publish  creates that tag and its release, thanks whoever else wrote its commits, and brings
+//            the open pull requests up to date
 //
 // The version lives in package.json, and in its mirrors where they exist. A pull request whose
 // title asks for a release carries the next version in its own branch, so the squash commit
@@ -129,6 +130,21 @@ export function releasePlan(message, version, tags) {
   if (version === UNRELEASED) throw new Error(`#${squash.pr} asks for a ${level} release, but ${VERSION_FILE} is still at ${UNRELEASED}: its branch did not get the bump`);
   if (tags.includes(`v${version}`)) throw new Error(`#${squash.pr} asks for a ${level} release, but v${version} is already tagged: its branch did not get the bump`);
   return { tag: `v${version}`, pr: squash.pr, level };
+}
+
+// Who wrote a commit of the pull request besides its author, once each and in order. GitHub's
+// notes name only the author of each pull request, and the owner opens the one that brings in a
+// fork's branch. Bots, and commits GitHub could not tie to an account, are left out.
+export function contributors(commits, author) {
+  const logins = commits.map((c) => c.author).filter((a) => a?.login && a.type !== 'Bot' && !a.login.endsWith('[bot]') && a.login !== author);
+  return [...new Set(logins.map((a) => a.login))];
+}
+
+// The line that thanks them at the end of the notes, which also lists them as contributors.
+export function thanks(logins) {
+  const names = logins.map((login) => `@${login}`);
+  if (names.length < 2) return names.length ? `Thanks to ${names[0]} for their work in this release.` : '';
+  return `Thanks to ${names.slice(0, -1).join(', ')} and ${names.at(-1)} for their work in this release.`;
 }
 
 // --- GitHub ---------------------------------------------------------------------------------
@@ -267,6 +283,17 @@ async function commandPublish() {
   await api('POST', '/git/refs', { token: APP_TOKEN, body: { ref: `refs/tags/${tag}`, sha: object.sha } });
   const release = await api('POST', '/releases', { token: APP_TOKEN, body: { tag_name: tag, name: tag, generate_release_notes: true } });
   console.log(`Released ${tag}: ${release.html_url}`);
+  // The thanks come after: the release is out even if they fail.
+  try {
+    const merged = await api('GET', `/pulls/${pr}`);
+    const line = thanks(contributors(await listAll(`/pulls/${pr}/commits`), merged.user.login));
+    if (line) {
+      await api('PATCH', `/releases/${release.id}`, { token: APP_TOKEN, body: { body: `${release.body}\n\n${line}\n` } });
+      console.log(line);
+    }
+  } catch (error) {
+    console.log(`No thanks added: ${error.message}`);
+  }
   // The pull requests still open were counting from the previous tag.
   const tags = await tagNames();
   for (const open of (await listAll('/pulls?state=open')).filter(ours)) {
