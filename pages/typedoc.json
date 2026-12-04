@@ -1,0 +1,65 @@
+{
+  "name": "SFCC Tools for Orca",
+  "tsconfig": "./tsconfig.typedoc.json",
+  "entryPointStrategy": "expand",
+  "entryPoints": ["../src"],
+  "exclude": [
+    "**/*.test.ts",
+    "**/*.test.tsx",
+    "**/*.check.ts",
+    "**/fixtures/**",
+    "**/testing.ts",
+    "**/scenarios.ts",
+    "**/core/test-support.ts",
+    "**/core/b2c-commands-fixture.ts",
+    "**/panel/checks.ts",
+    "**/debugger/fake-adapter.ts"
+  ],
+  "plugin": ["./typedoc-plugin.ts"],
+  "skipErrorChecking": true,
+  "readme": "none",
+  "useFirstParagraphOfCommentAsSummary": true,
+  "excludeExternals": true,
+  "externalPattern": ["**/node_modules/**", "**/pages/types/**"],
+  "excludePrivate": true,
+  "hideGenerator": true,
+  "githubPages": false,
+  "cleanOutputDir": true,
+  "basePath": "..",
+  "displayBasePath": "..",
+  "disableGit": true,
+  "sourceLinkTemplate": "https://github.com/moilolon/orca-sfcc-tools/blob/{gitRevision}/{path}#L{line}",
+  "groupOrder": [
+    "Core",
+    "Sandbox",
+    "Errors",
+    "Debugger",
+    "Engine",
+    "Engine: js",
+    "Engine: isml",
+    "Engine: checkout",
+    "Engine: query",
+    "Engine: problems",
+    "Engine: dw",
+    "Editor",
+    "ISML",
+    "Panel and worker",
+    "*"
+  ],
+  "navigation": {
+    "includeGroups": true,
+    "includeCategories": false,
+    "includeFolders": false
+  },
+  "navigationLinks": {
+    "Home": "@home",
+    "GitHub": "https://github.com/moilolon/orca-sfcc-tools"
+  },
+  "validation": {
+    "notExported": false,
+    "invalidLink": true,
+    "rewrittenLink": true,
+    "notDocumented": false,
+    "unusedMergeModuleWith": true
+  }
+}
