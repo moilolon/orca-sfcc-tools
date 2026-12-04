@@ -2,9 +2,9 @@
   "manifestVersion": 2,
   "id": "sfcc-tools",
   "name": "SFCC Tools",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "license": "MIT",
-  "description": "Salesforce Commerce Cloud work in Orca: ISML, cartridge upload, sandbox status and the new errors of its log, over the official b2c CLI.",
+  "description": "Salesforce Commerce Cloud work in Orca: cartridge upload, sandbox status, the new errors of each log and a debugger, over the official b2c CLI. An editor for ISML and scripts that completes and explains as you type, and a list of what would fail: missing attributes, templates and keys, and refused route chains.",
   "repository": "https://github.com/moilolon/orca-sfcc-tools",
   "author": {
     "name": "moilolon"
@@ -15,7 +15,7 @@
     "alt": "The plugin name beside a panel with the sandbox status, the upload of each cartridge, the new errors of the log and a line of ISML"
   },
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.259"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
