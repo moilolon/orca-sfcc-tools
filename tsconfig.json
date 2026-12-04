@@ -14,10 +14,7 @@
       "orca-testing",
       "node"
     ],
-    "resolveJsonModule": true,
-    "paths": {
-      "typescript": ["./node_modules/typedoc-typescript"]
-    }
+    "resolveJsonModule": true
   },
   "include": [
     "src",

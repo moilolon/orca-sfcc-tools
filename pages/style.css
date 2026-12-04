@@ -8,6 +8,8 @@
   --accent: #c2335b;
   --accent-fg: #ffffff;
   --button-bg: #ffffff;
+  /* At least 3:1 against the button and the page: a control's edge must be seen. */
+  --button-border: #858b98;
   color-scheme: light dark;
 }
 
@@ -21,6 +23,7 @@
     --accent: #ec6a8f;
     --accent-fg: #15171c;
     --button-bg: #1d2027;
+    --button-border: #6e7584;
   }
 }
 
@@ -84,7 +87,7 @@ h1 {
 .button {
   display: inline-block;
   padding: 0.5rem 1rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--button-border);
   border-radius: 8px;
   background: var(--button-bg);
   color: var(--fg);

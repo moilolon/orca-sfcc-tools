@@ -3,5 +3,3 @@ node_modules/
 .orca/
 # Worktrees of agent sessions and Orca workspaces
 .claude/worktrees/
-# The project site, built by npm run docs
-site/

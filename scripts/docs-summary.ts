@@ -86,8 +86,9 @@ const ABBREVIATIONS = /(?:^|[\s(])(?:e\.g|i\.e|etc|vs|cf)$/i
 /**
  * The first sentence of a paragraph: up to the first `.`, `?` or `!` outside backticks that ends
  * the paragraph or is followed by a space and a word that starts a sentence (a capital, a quote,
- * a backtick, a parenthesis, or a file name such as `app.ts`, which the headers write in lower
- * case at the start of a sentence). A period inside a name (`dw.json`, `6.3`) or after an
+ * a backtick, a parenthesis, or a file's name or path such as `app.ts` or `src/protocol.ts`, which
+ * the headers write in lower case at the start of a sentence). A period inside a name or a path
+ * (`dw.json`, `6.3`, `src/protocol.ts`) or after an
  * abbreviation (`e.g.`) ends nothing. The whole paragraph when no sentence ends in it.
  */
 export function firstSentence(paragraph: string): string {
@@ -99,7 +100,7 @@ export function firstSentence(paragraph: string): string {
     if (inCode || (char !== '.' && char !== '?' && char !== '!')) continue
     const rest = text.slice(i + 1)
     if (rest.length === 0) return text
-    if (!/^\s+(?:[A-Z"'`(]|[\w-]+\.(?:tsx?|jsx?|json)\b)/.test(rest)) continue
+    if (!/^\s+(?:[A-Z"'`(]|[\w.-]*(?:\/[\w.-]+)*\.(?:tsx?|jsx?|json)\b)/.test(rest)) continue
     if (char === '.' && ABBREVIATIONS.test(text.slice(0, i))) continue
     return text.slice(0, i + 1)
   }

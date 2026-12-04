@@ -25,10 +25,11 @@
   <main>
     <section>
       <h2>What it is</h2>
-      <p>An <strong>SFCC</strong> panel in Orca's sidebar, with a view for each part of the plugin, a line
-        that says whether each environment of the workspace's <code>dw.json</code> is ready, and a setup
-        view that says what is missing.</p>
+      <p>An <strong>SFCC</strong> panel in Orca's sidebar, with views for the sandbox and its uploads,
+        the errors, the debugger and the problems, a line that says whether each environment of the
+        workspace's <code>dw.json</code> is ready, and a setup view that says what is missing.</p>
       <ul class="pieces">
+        <li><strong>ISML</strong> colours <code>.isml</code> templates in Orca's own Source view.</li>
         <li><strong>Upload</strong> deploys the workspace you pick to a code version of its own and keeps
           uploading every change.</li>
         <li><strong>Sandbox</strong> shows whether it runs, starts and stops it.</li>
@@ -47,7 +48,8 @@
       <ul>
         <li>Everything that talks to an instance (upload, logs, the sandbox, debugging) goes through
           <code>b2c</code>, Salesforce's own CLI. The plugin ships no binaries.</li>
-        <li>The sandbox reads the plain keys of <code>dw.json</code>; development, staging and production
+        <li>The sandbox reads the plain keys of <code>dw.json</code>, or one of the other sandboxes it
+          lists under <code>configs</code>, chosen in the setup view; development, staging and production
           read the same keys with a suffix, for their logs only.</li>
         <li>One workspace uploads, the one you pick: switching tabs never changes what the sandbox
           runs.</li>
@@ -61,10 +63,14 @@
     <section>
       <h2>Getting started</h2>
       <ol>
-        <li>In Orca, install <strong>SFCC Tools</strong> (<code>moilolon.sfcc-tools</code>) from the plugin
-          catalog and approve the access it asks for.</li>
+        <li>In Orca 1.4.259 or later, install <strong>SFCC Tools</strong> (<code>moilolon.sfcc-tools</code>)
+          from the plugin catalog and approve the access it asks for.</li>
         <li>Install the CLI: <code>npm install -g @salesforce/b2c-cli</code>.</li>
-        <li>Open a workspace whose folder, or main checkout, holds a <code>dw.json</code>.</li>
+        <li>Open a workspace whose folder, or main checkout, holds a <code>dw.json</code> with the
+          sandbox's <code>hostname</code> and its credentials: <code>client-id</code> and
+          <code>client-secret</code> of an API client, which the first upload needs to activate its code
+          version, and <code>username</code> and <code>password</code> of a Business Manager user, which
+          the debugger needs.</li>
         <li>Open the <strong>SFCC</strong> panel and go to <strong>Setup</strong>: it says which
           environments are ready and what the others lack.</li>
       </ol>

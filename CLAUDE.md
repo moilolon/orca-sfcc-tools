@@ -1124,13 +1124,21 @@ control, ASCII boxes).
   (`orca plugin check .`), `npm run validate` (`orca plugin validate .`) and
   `npm run manifest -- --check`: all five must exit 0 before a pull request, with their output
   in it. There is no hosted CI: the checks need Orca.
-- `npm run docs` builds the project site into `site/` (ignored; `scripts/build-site.ts`): the
-  home page of `pages/` and the API reference TypeDoc makes of `src/` (`typedoc.json`), each
-  module summed up by the first sentence of its `//` header (`scripts/typedoc-plugin.ts`), each
-  source link at the commit built. TypeDoc reads TypeScript 6 (`typedoc-typescript`, an alias:
-  7 has no compiler API) and stand-ins for the `orca` modules' names (`pages/types/orca.d.ts`).
-  `npm run docs:check` fails on a local path, a host not allowed or a `dw.json` value in it.
-  `.github/workflows/pages.yml` runs both on every push to `main` and publishes to GitHub Pages.
+- `npm run docs` builds the project site **outside the repository**, in
+  `orca-sfcc-tools-docs/site/` of the temporary folder (`$RUNNER_TEMP` in the workflow), and
+  prints where (`scripts/build-site.ts`, `scripts/docs-paths.ts`): the home page of `pages/` and
+  the API reference TypeDoc makes of `src/` (`pages/typedoc.json`), each module summed up by the
+  first sentence of its `//` header (`pages/typedoc-plugin.ts`, `scripts/docs-summary.ts`), each
+  source link at the commit built. TypeDoc and the TypeScript 6 it reads (7 has no compiler API)
+  are a package of their own, `pages/toolchain/` (pinned, with its lockfile), installed by the
+  build with `npm ci` into `orca-sfcc-tools-docs/toolchain/` of the same temporary folder, never
+  into the plugin's `node_modules`: Orca counts that folder, and the plugin must stay under its
+  size limit (`orca plugin inspect`). Nothing of the build lands in the repository. The
+  `orca` modules are stood in for by their names (`pages/types/orca.d.ts`). `npm run docs:check`
+  fails on a local path, a host not allowed, or a path or name of the machine that built it
+  (its user, home folder, temporary folder, the checkout's path and the names of the folders it
+  sits in, plus `CHECK_SITE_FORBIDDEN`). `.github/workflows/pages.yml` runs both on every push to
+  `main` and publishes to GitHub Pages.
 - `orca plugin inspect . --json` shows the access list. It is fixed: `storage:own`,
   `settings:own`, `workspace:read`, `workspace:write`, `notifications:show`. A change to it, or
   to the commands, needs the owner's approval in Orca again; a phase that needs more stops.

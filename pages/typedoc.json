@@ -1,9 +1,8 @@
 {
-  "$schema": "https://typedoc.org/schema.json",
   "name": "SFCC Tools for Orca",
-  "tsconfig": "tsconfig.docs.json",
+  "tsconfig": "./tsconfig.typedoc.json",
   "entryPointStrategy": "expand",
-  "entryPoints": ["src"],
+  "entryPoints": ["../src"],
   "exclude": [
     "**/*.test.ts",
     "**/*.test.tsx",
@@ -11,13 +10,12 @@
     "**/fixtures/**",
     "**/testing.ts",
     "**/scenarios.ts",
-    "src/core/test-support.ts",
-    "src/core/b2c-commands-fixture.ts",
-    "src/panel/checks.ts",
-    "src/pieces/debugger/fake-adapter.ts"
+    "**/core/test-support.ts",
+    "**/core/b2c-commands-fixture.ts",
+    "**/panel/checks.ts",
+    "**/debugger/fake-adapter.ts"
   ],
-  "plugin": ["./scripts/typedoc-plugin.ts"],
-  "out": "site/reference",
+  "plugin": ["./typedoc-plugin.ts"],
   "skipErrorChecking": true,
   "readme": "none",
   "useFirstParagraphOfCommentAsSummary": true,
@@ -27,8 +25,8 @@
   "hideGenerator": true,
   "githubPages": false,
   "cleanOutputDir": true,
-  "basePath": ".",
-  "displayBasePath": ".",
+  "basePath": "..",
+  "displayBasePath": "..",
   "disableGit": true,
   "sourceLinkTemplate": "https://github.com/moilolon/orca-sfcc-tools/blob/{gitRevision}/{path}#L{line}",
   "groupOrder": [
@@ -54,7 +52,7 @@
     "includeFolders": false
   },
   "navigationLinks": {
-    "Home": "../",
+    "Home": "@home",
     "GitHub": "https://github.com/moilolon/orca-sfcc-tools"
   },
   "validation": {

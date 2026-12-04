@@ -10,8 +10,6 @@
 
 <img src="assets/cover.png" alt="The plugin name beside a panel with the sandbox status, the upload of each cartridge, the new errors of the log and a line of ISML" width="820">
 
-📖 [Site and API reference](https://moilolon.github.io/orca-sfcc-tools/)
-
 </div>
 
 ---

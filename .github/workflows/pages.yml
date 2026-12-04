@@ -1,10 +1,12 @@
 name: Publish the site
 
 # The project site on GitHub Pages: the home page of pages/ and the API reference TypeDoc builds
-# from src/ (`npm run docs`, scripts/build-site.ts), each source link at the commit built. The
-# build needs only Node: the reference reads no Orca typings (tsconfig.docs.json). Before the
-# upload, scripts/check-site.ts fails the run on a local path, a host outside the allowed ones or
-# a dw.json value in what would be published.
+# from src/, each source link at the commit built. `npm run docs` (scripts/build-site.ts)
+# installs the docs toolchain (pages/toolchain/: TypeDoc and the TypeScript it reads) into
+# $RUNNER_TEMP and writes the site there, never into the checkout. The build needs only Node: the
+# reference reads no Orca typings (pages/tsconfig.typedoc.json). Before the upload,
+# scripts/check-site.ts fails the run on a local path, a name of the runner, or a host outside
+# the allowed ones in what would be published.
 on:
   push:
     branches: [main]
@@ -21,7 +23,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -32,17 +34,22 @@ jobs:
         with:
           node-version-file: package.json
 
+      # The plugin's own dev dependencies: @types/node, which the reference reads.
       - run: npm ci
 
+      # Installs pages/toolchain/ into $RUNNER_TEMP/orca-sfcc-tools-docs/toolchain and writes the
+      # site to $RUNNER_TEMP/orca-sfcc-tools-docs/site.
       - run: npm run docs
 
       - run: npm run docs:check
 
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: site
+          path: ${{ runner.temp }}/orca-sfcc-tools-docs/site
 
   deploy:
+    # A manual run from another branch builds and checks, and deploys nothing.
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10

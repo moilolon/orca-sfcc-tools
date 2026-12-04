@@ -1,10 +1,11 @@
-// Stand-ins for the `orca` modules, read only by TypeDoc (tsconfig.docs.json). The real typings
-// are written by `orca plugin types` into .orca/types, which the Pages runner does not have. Left
-// unresolved, every type the reference infers from Orca's API would read `any`; here each name a
-// module of src/ imports is declared, so the reference shows that name instead. Only names and
-// the return types inference needs: no shape of Orca's own is copied here. typedoc.json lists
-// this file as external, so its names are shown and never linked. A name src/ starts importing
-// that is missing here reads `any` until it is added.
+// Stand-ins for the `orca` modules, read only by TypeDoc (pages/tsconfig.typedoc.json). The real
+// typings are written by `orca plugin types` into .orca/types, which the Pages runner does not
+// have. Left unresolved, every type the reference infers from Orca's API would read `any`; here
+// each name a module of src/ imports is declared, so the reference shows that name instead. Every
+// type is opaque: no member or shape of Orca's own. The state functions (`atom`, `derived`,
+// `read`, `set`, `update`) keep the signatures of their public API, which inference needs to name
+// what they return. pages/typedoc.json lists this file as external, so its names are shown and
+// never linked. A name src/ starts importing that is missing here reads `any` until it is added.
 
 declare module 'orca' {
   export interface OrcaElement {}
