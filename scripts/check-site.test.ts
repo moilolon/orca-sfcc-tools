@@ -1,6 +1,7 @@
 // The check of the built site: what it refuses and what it lets through. Every host, path and name
 // here is invented.
 import { assert, test } from 'orca/testing'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -139,5 +140,35 @@ test('checkSite reads every file and the packed data inside them', () => {
     ])
   } finally {
     for (const folder of [clean, leaky, empty, broken, missing]) rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+test('the script, as the workflow runs it, scans the packed data and prints where, never what', () => {
+  const runnerTemp = mkdtempSync(join(tmpdir(), 'check-site-main-'))
+  const siteOf = (files: Record<string, string>) => {
+    const folder = join(runnerTemp, 'orca-sfcc-tools-docs', 'site')
+    rmSync(folder, { recursive: true, force: true })
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(join(folder, name, '..'), { recursive: true })
+      writeFileSync(join(folder, name), text)
+    }
+  }
+  const run = () =>
+    spawnSync(process.execPath, [join(import.meta.dirname, 'check-site.ts')], {
+      env: { ...process.env, RUNNER_TEMP: runnerTemp, CHECK_SITE_FORBIDDEN: 'Secret-Shop' },
+      encoding: 'utf8'
+    })
+  try {
+    siteOf(CLEAN)
+    const clean = run()
+    assert.equal(clean.status, 0, clean.stderr)
+    assert.match(clean.stdout, /^check-site: 4 files, nothing found/)
+    siteOf({ ...CLEAN, 'reference/assets/search.js': `window.searchData = "${pack('{"rows":[{"c":"Secret-Shop"}]}')}"` })
+    const leaky = run()
+    assert.equal(leaky.status, 1)
+    assert.match(leaky.stderr, /reference\/assets\/search\.js \(packed data\): a name of this machine/)
+    assert.ok(!`${leaky.stdout}${leaky.stderr}`.includes('Secret-Shop'))
+  } finally {
+    rmSync(runnerTemp, { recursive: true, force: true })
   }
 })
