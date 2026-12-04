@@ -156,6 +156,40 @@ test('a name some storefronts lack is the weaker warning naming them; a storefro
   )
 })
 
+/** The shop's site archive with a cartridge the checkout does not hold added to its path. */
+function shopWithMissingCartridge(): string {
+  const shop = fixtureEntries()['sites/site_template/sites/GardenShop/site.xml'] ?? ''
+  const changed = shop.replace(/(<custom-cartridges>[^<]*)(<\/custom-cartridges>)/, '$1:int_garden_wishlist$2')
+  assert.notEqual(changed, shop)
+  return changed
+}
+
+test('how many storefront paths name a cartridge the checkout lacks: none, some, all, and with no path at all', async () => {
+  assert.deepEqual((await checked()).problems.uncheckedPaths(), { affected: 0, storefronts: 2 })
+  const outlet = await checked({ 'sites/site_template/sites/GardenOutlet/site.xml': outletWithMissingCartridge() })
+  assert.deepEqual(outlet.problems.uncheckedPaths(), { affected: 1, storefronts: 2 })
+  assert.deepEqual(outlet.problems.lookup().uncheckedPaths(), { affected: 1, storefronts: 2 })
+  const both = await checked({ 'sites/site_template/sites/GardenOutlet/site.xml': outletWithMissingCartridge(), 'sites/site_template/sites/GardenShop/site.xml': shopWithMissingCartridge() })
+  assert.deepEqual(both.problems.uncheckedPaths(), { affected: 2, storefronts: 2 })
+  const noPath = `<?xml version="1.0" encoding="UTF-8"?>\n<site xmlns="http://www.demandware.com/xml/impex/site/2007-04-30" site-id="GardenShop">\n</site>\n`
+  const none = await checked({ 'sites/site_template/sites/GardenOutlet/site.xml': null, 'sites/site_template/sites/GardenShop/site.xml': noPath })
+  assert.deepEqual(none.problems.uncheckedPaths(), { affected: 0, storefronts: 0 })
+})
+
+test('live run: every path names a cartridge the checkout lacks, so a key in no bundle gives no problem, and the notice is told', async () => {
+  // The live run's shape: every storefront's path names one cartridge the checkout does not hold,
+  // so every storefront is in doubt and a key may live in that cartridge: nothing is told.
+  const check = await checked({ 'sites/site_template/sites/GardenOutlet/site.xml': outletWithMissingCartridge(), 'sites/site_template/sites/GardenShop/site.xml': shopWithMissingCartridge() })
+  const path = `${BASE}/cartridge/scripts/checks/names.js`
+  const text = (await check.files.read(path)) ?? ''
+  // label.nowhere (product) and label.any (gardenNotes) are in no bundle of the checkout.
+  assert.ok(text.includes("'label.nowhere'") && text.includes("'label.any'"))
+  assert.deepEqual(await briefs(check, path), [])
+  assert.deepEqual(check.problems.analyseText(path, text), [])
+  // What the view says instead: every storefront's path names a cartridge the checkout lacks.
+  assert.deepEqual(check.problems.uncheckedPaths(), { affected: 2, storefronts: 2 })
+})
+
 test('with no cartridge path at all, no template, key or route is told: what a file reaches is not known', async () => {
   // The site archives stay, with no cartridge path in them.
   const noPath = (site: string) => `<?xml version="1.0" encoding="UTF-8"?>

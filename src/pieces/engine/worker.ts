@@ -421,12 +421,14 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
         void ctx.orca.host.call('notifications.show', { title: ctx.t(messages, 'noticeTitle'), body }).catch(() => undefined)
       }
 
-      /** Posts the counts when they, or the files with problems, changed since the last post. */
+      /** Posts the counts when they, the files with problems or the storefront paths unchecked changed since the last post. */
       function postChanged(entry: Entry): void {
         if (entry !== current || disposed) return
         const answer = { workspaceId: entry.workspace.id, counts: entry.problems.counts(), files: entry.problems.fileCount(), version: entry.version }
         const state = problemsState(entry)
-        const key = JSON.stringify([answer.workspaceId, answer.counts, answer.files, state, entry.problems.signature()])
+        // The storefront paths that name an absent cartridge too: a site archive or a cartridge can
+        // change them, and the view's notice with them, while every problem stays the same.
+        const key = JSON.stringify([answer.workspaceId, answer.counts, answer.files, state, entry.problems.signature(), entry.problems.uncheckedPaths()])
         if (key === posted) return
         posted = key
         void Promise.resolve(ctx.orca.panels.post('engine.problems.changed', answer)).catch(() => undefined)
@@ -821,14 +823,14 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
         const entry = current
         const query = listQuery(input)
         const base = { workspaceId: entry?.workspace.id ?? null, state: problemsState(entry), error: entry ? (entry.error ?? entry.problemsError) : null, busy: entry?.passing ?? false }
-        if (!entry) return { ...base, counts: emptyCounts(), files: 0, matching: { problems: 0, files: 0, listable: 0 }, page: [], analysedAt: null, analysisMs: null, version: 0 }
+        if (!entry) return { ...base, counts: emptyCounts(), files: 0, matching: { problems: 0, files: 0, listable: 0 }, page: [], unchecked: { affected: 0, storefronts: 0 }, analysedAt: null, analysisMs: null, version: 0 }
         const version = entry.version
         const { matching, page } = listPage(entry.problems.entries(), query)
         const paths = await maskAll(page.map((file) => file.path))
         const problems = await shownAll(page.flatMap((file) => file.problems))
         let at = 0
         const masked = page.map((file, index) => ({ ...file, path: paths[index], problems: file.problems.map(() => problems[at++]) }))
-        return { ...base, counts: entry.problems.counts(), files: entry.problems.fileCount(), matching, page: masked, analysedAt: entry.analysedAt, analysisMs: entry.analysisMs, version }
+        return { ...base, counts: entry.problems.counts(), files: entry.problems.fileCount(), matching, page: masked, unchecked: entry.problems.uncheckedPaths(), analysedAt: entry.analysedAt, analysisMs: entry.analysisMs, version }
       }
 
       /** The real path of a file with problems from the path a view was given (masked). */

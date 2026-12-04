@@ -37,17 +37,25 @@ export function StateBadge({ tone, children }: { tone: StateTone; children: stri
   return <Badge tone={TONES[tone]}>{children}</Badge>
 }
 
+/** The width every mark takes, so the names beside a dot, a spinner and the `ok` badge line up. */
+export const MARK_WIDTH = 24
+
 /**
- * A small round mark in a tone: a spinner while `busy`, a filled dot for the other states, a
- * hollow ring for `off`. It sits beside a text that says the same; `label` names a spinner for
- * screen readers.
+ * A small round mark in a tone: a spinner while `busy`, a hollow ring for `off`, a dot for the
+ * other states. It sits beside a text that says the same; `label` names a spinner for screen
+ * readers. `ok` is Orca's own success badge with no words, a solid green dot in a small outline:
+ * Orca draws a Box's `success` background and border as faint tints (10% and 25%), so a Box dot
+ * read grey beside words that said ready, and no other component of Orca's draws a solid green
+ * (no icon takes the success tone). `attention` and `failed` keep their Box, whose border Orca
+ * draws solid.
  */
 export function StateMark({ tone, label = '' }: { tone: StateTone; label?: string }) {
-  // Every mark takes the same width, so the names beside a dot and beside a spinner line up.
   return (
-    <Box width={16} align="center" justify="center" shrink={false}>
+    <Box width={MARK_WIDTH} align="center" justify="center" shrink={false}>
       {tone === 'busy' ? (
         <Spinner label={label} labelHidden />
+      ) : tone === 'ok' ? (
+        <Badge tone={TONES.ok} />
       ) : tone === 'off' ? (
         <Box width={10} height={10} radius="full" border={true} />
       ) : (

@@ -147,6 +147,31 @@ test('a script’s lines can be filtered by words or opened at a line', async ()
   assert.ok(target.rowsOf({ type: 'Table' }).includes('24'))
 })
 
+test('live run: Open in editor with no line typed sends the script alone, never line: undefined', async () => {
+  const target = await open({ ...scenarios.debuggerSource.requests, 'debugger.open': () => ({ opened: true }) }, 'en', { debuggerScript: PAGE })
+  await target.press({ role: 'button', label: 'Open in editor' })
+  const sent = requested(target, 'debugger.open')
+  assert.equal(sent.length, 1, 'the request is sent (the bridge refuses one that holds undefined)')
+  assert.deepEqual(Object.keys(sent[0] as object), ['path'])
+  // Words in the filter are no line either; a line number is sent as one.
+  await target.type({ type: 'Input', label: 'Find text or line' }, 'pageHelpers')
+  await target.press({ role: 'button', label: 'Open in editor' })
+  assert.deepEqual(Object.keys(requested(target, 'debugger.open').at(-1) as object), ['path'])
+  await target.type({ type: 'Input', label: 'Find text or line' }, '24', { replace: true })
+  await target.press({ role: 'button', label: 'Open in editor' })
+  assert.deepEqual(requested(target, 'debugger.open').at(-1), { path: PAGE, line: 24 })
+  assert.deepEqual(target.errors, [])
+})
+
+test('review: Evaluate while halted with no frames sends the expression alone, never frameId: undefined', async () => {
+  const halted = { ...stateOf('debuggerHalted'), frames: [] }
+  const target = await open({ ...scenarios.debuggerHalted.requests, 'debugger.state': () => halted, 'debugger.evaluate': () => ({ result: 'GET', reference: 0 }) })
+  await target.type({ type: 'Input', label: 'Expression' }, 'req.httpMethod', { submit: true })
+  assert.deepEqual(requested(target, 'debugger.evaluate'), [{ expression: 'req.httpMethod' }])
+  assert.ok(target.find({ text: 'GET' }), 'answered, not refused')
+  assert.deepEqual(target.errors, [])
+})
+
 test('a long script: a window of lines moved by page, by a line number, or by a search, never growing', async () => {
   const lines = Array.from({ length: 1000 }, (_, i) => `line ${i + 1}`)
   const target = await open({ ...scenarios.debuggerSource.requests, 'debugger.source': () => ({ path: PAGE, truncated: false, lines }) }, 'en', { debuggerScript: PAGE })
@@ -339,6 +364,10 @@ test('in Spanish', async () => {
   assert.ok(target.find({ type: 'Text', text: 'Detenido' }))
   assert.equal(wordReason('es', 'launch_failed'), 'El sandbox ha rechazado el depurador.')
   assert.equal(wordReason('es', 'credentials_missing'), 'dw.json no tiene client id y secret para ese entorno.')
+  // The sandbox dropping the debugger client is said in the plugin's words, in both languages,
+  // true whether the debugger was turned off or another session took the client over.
+  assert.equal(wordReason('en', 'debugger_disabled'), 'The sandbox dropped this debugger: turned off, or taken over. Start again.')
+  assert.equal(wordReason('es', 'debugger_disabled'), 'El sandbox cortó el depurador: apagado o tomado por otro. Vuelve a iniciar.')
   panel?.unmount()
   const source = await open(scenarios.debuggerSource.requests, 'es-ES', { debuggerScript: PAGE })
   assert.ok(source.find({ text: 'Pulsa una línea para poner o quitar un punto.' }))
