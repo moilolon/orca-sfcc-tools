@@ -30,9 +30,7 @@
 //   `msg(key)`, `msg(key, defaultMessage)` and a `null` bundle, else the literal named; a bundle
 //   known only at run time is not read. Found when a cartridge of the path has the key in that
 //   bundle, in any locale, or in a bundle whose file has that very name. A bundle no cartridge has
-//   at all is `bundle_missing` instead. A key no cartridge of the checkout has, on paths that also
-//   name cartridges it does not hold, is `resource_unconfirmed` (`presence`'s `unconfirmed`), at
-//   the weakest severity: it may be in one of those.
+//   at all is `bundle_missing` instead.
 import type * as AST from '../js/ast'
 import { walk, type Node } from '../js/ast'
 import { attribute, walkTemplate } from '../isml/parser'
@@ -248,10 +246,6 @@ export function checkCode(lookup: Lookup, path: string, uses: CodeUses): Problem
   for (const use of uses.resources) {
     const found = lookup.presence(path, (cartridge) => lookup.hasKey(cartridge, use.bundle, use.key))
     if (found.kind === 'found' || found.kind === 'doubt') continue
-    if (found.kind === 'unconfirmed') {
-      out.push(problem('resource_unconfirmed', use, { key: use.key, bundle: use.bundle }))
-      continue
-    }
     if (!lookup.bundles.has(use.bundle)) {
       // A bundle no cartridge has: one warning for it, whatever the key.
       if (found.kind === 'missing') out.push(problem('bundle_missing', use, { bundle: use.bundle }))

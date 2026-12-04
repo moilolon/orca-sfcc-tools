@@ -328,6 +328,15 @@ function FileDetail({ path, locale }: { path: string; locale: string }) {
   return <Stack gap="md">{blocks}</Stack>
 }
 
+/**
+ * Why names may go unchecked: storefront paths that name cartridges the checkout does not hold,
+ * along which no name is told missing. A fact of the checkout, never a problem: in no count, with
+ * no button (nothing here changes it), and the clean state stays true under it.
+ */
+function UncheckedNotice({ answer, locale }: { answer: ProblemsList; locale: string }) {
+  return <Notice tone="off" title={text(locale, 'uncheckedTitle')} detail={text(locale, 'uncheckedDetail', { count: answer.unchecked.affected, total: answer.unchecked.storefronts })} />
+}
+
 function ProblemsView({ answer, locale }: { answer: ProblemsList; locale: string }) {
   if (answer.state === 'none') return <Empty icon="search" title={text(locale, 'noneTitle')} guidance={text(locale, 'noneGuidance')} />
   if (answer.state === 'failed') {
@@ -345,6 +354,7 @@ function ProblemsView({ answer, locale }: { answer: ProblemsList; locale: string
   const open = read(openFile)
   if (open !== null) return <FileDetail path={open} locale={locale} />
   const blocks: OrcaNode[] = [<CountBadges key="counts" counts={answer.counts} locale={locale} />, <AnalysedLine key="analysed" answer={answer} locale={locale} />]
+  if (answer.unchecked.affected > 0) blocks.push(<UncheckedNotice key="unchecked" answer={answer} locale={locale} />)
   if (total(answer.counts) === 0) {
     blocks.push(<Empty key="clean" icon="check" title={text(locale, 'cleanTitle')} guidance={text(locale, 'cleanGuidance')} />)
     return <Stack gap="md">{blocks}</Stack>

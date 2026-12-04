@@ -8,7 +8,7 @@ import type { CheckoutIndex } from '../checkout/checkout'
 import { isUnder, type CheckoutFiles } from '../checkout/files'
 import type { DwIndex } from '../dw/index'
 import { checkUses, problemFileKind, readUses, type FileUses } from './analyse'
-import { Lookup } from './lookup'
+import { Lookup, type UncheckedPaths } from './lookup'
 import { countProblems, emptyCounts, SEVERITIES, type Problem, type ProblemCounts } from './problem'
 import type { StepTypeIds } from './steptypes'
 
@@ -152,6 +152,11 @@ export class CheckoutProblems {
 
   counts(): ProblemCounts {
     return countProblems(this.results.values())
+  }
+
+  /** How many storefronts' paths name a cartridge the checkout does not hold, by the index as it is now. */
+  uncheckedPaths(): UncheckedPaths {
+    return this.lookup().uncheckedPaths()
   }
 
   /** How many files have problems. */

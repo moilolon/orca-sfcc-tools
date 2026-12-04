@@ -11,6 +11,7 @@ import type { Definition } from './query/definition'
 import type { Hover } from './query/hover'
 import type { Problem, ProblemCounts } from './problems/problem'
 import type { SeverityFilter } from './problems/list'
+import type { UncheckedPaths } from './problems/lookup'
 import type { References } from './query/references'
 import type { SignatureHelp } from './query/signature'
 
@@ -80,6 +81,7 @@ export type EngineSignature = EngineAnswerState & { signature: SignatureHelp | n
 
 export type { Problem, ProblemArgs, ProblemCode, ProblemCounts, Severity } from './problems/problem'
 export type { SeverityFilter } from './problems/list'
+export type { UncheckedPaths } from './problems/lookup'
 
 /**
  * `none`: no workspace analysed (as the index); `indexing`: the index is being built, nothing is
@@ -115,6 +117,11 @@ export type ProblemsList = {
   matching: { problems: number; files: number; listable: number }
   /** The files that match, in path order, until `limit` problems are listed. */
   page: ProblemFile[]
+  /**
+   * How many storefronts' paths name a cartridge the checkout does not hold, of how many: along
+   * them no name is told missing, and the view says so. A fact of the checkout, in no count.
+   */
+  unchecked: UncheckedPaths
   /** When the last pass ended, and how long it took; null before the first. */
   analysedAt: number | null
   analysisMs: number | null

@@ -107,6 +107,36 @@ test('each state of the view: no workspace, indexing, analysing, failed with a r
   }
 })
 
+test('storefront paths naming cartridges the checkout lacks: one notice says why names go unchecked, in no count, in both languages', async () => {
+  // The live run's shape: every path names such a cartridge, nothing is told, the view is clean.
+  const buttons = async (name: keyof typeof scenarios, locale: string) => {
+    const { panel } = await open(name, { locale })
+    const count = panel.findAll({ type: 'Button' }).length + panel.findAll({ type: 'IconButton' }).length
+    panel.unmount()
+    return count
+  }
+  for (const [locale, title, detail, clean] of [
+    ['en', 'Some names not checked', 'Storefront paths naming cartridges this checkout lacks: 2 of 2', 'No problems'],
+    ['es', 'Algunos nombres sin comprobar', 'Rutas de tienda con cartridges que este checkout no tiene: 2 de 2', 'Sin problemas']
+  ] as const) {
+    const { panel } = await open('engineUnchecked', { locale })
+    assert.deepEqual(panel.errors, [], locale)
+    assert.equal(panel.findAll({ type: 'Callout', label: title }).length, 1, locale)
+    assert.ok(panel.find({ text: detail }), `${locale}: ${detail}`)
+    // A fact, not a problem: the clean state stays, in no count, and no button comes with it.
+    assert.ok(panel.find({ type: 'EmptyState', label: clean }), locale)
+    assert.equal(panel.findAll({ type: 'Badge' }).filter((badge) => /^[1-9]/.test(badge.text)).length, 0, locale)
+    panel.unmount()
+    assert.equal(await buttons('engineUnchecked', locale), await buttons('engineClean', locale), locale)
+  }
+  // No storefront affected: no notice, with problems or without.
+  for (const name of ['engine', 'engineClean'] as const) {
+    const { panel } = await open(name)
+    assert.equal(panel.findAll({ type: 'Callout', label: 'Some names not checked' }).length, 0, name)
+    panel.unmount()
+  }
+})
+
 test('Spanish: the counts, the filter and the messages in Spanish', async () => {
   const { panel } = await open('engine', { locale: 'es' })
   assert.deepEqual(panel.errors, [])
@@ -117,7 +147,7 @@ test('every text the view and its notice draw fits the limit in both languages, 
   const args = { name: 'gardenFreeShipping', type: 'GardenWishlist', key: 'label.discount.long', bundle: 'checkout', route: 'ShowQuickView', module: 'app_garden/cartridge/scripts/jobs/x.js', id: 'custom.Garden.Export', element: 'field', attribute: 'missing-error', storefronts: 'GardenShop, GardenOutlet' }
   for (const language of ['en', 'es'] as const) {
     for (const [key, value] of Object.entries(messages[language])) {
-      const filled = format(value, { count: 100, files: 12, line: 1234, ...args, storefront: 'GardenOutlet', path: 'cartridges/x.js' })
+      const filled = format(value, { count: 100, total: 100, files: 12, line: 1234, ...args, storefront: 'GardenOutlet', path: 'cartridges/x.js' })
       assert.ok(filled.length <= NOTICE_MAX_CHARS, `${language} ${key}: ${filled.length} characters`)
     }
     for (const code of PROBLEM_CODES) {

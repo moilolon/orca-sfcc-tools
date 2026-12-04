@@ -13,15 +13,17 @@
 //   there: that storefront is in doubt and counts neither way.
 // - Missing on every storefront that counts: `missing` (a warning). Missing on some and found or in
 //   doubt on the others: `partial`, naming the storefronts it is missing on (the weaker warning).
-// - In doubt on every storefront that counts, found on none: `unconfirmed`, naming the cartridges
-//   of their paths the checkout does not hold. No cartridge here has the name, and only one of
-//   those could: a check that reads it says so at its weakest severity rather than nothing, since
-//   one cartridge a path names and the checkout lacks (a stale entry, a cartridge of another
-//   repository) would otherwise hide every missing name of the project (the live run of phase 7).
+//
+// So a storefront whose path names a cartridge the checkout does not hold never tells a name
+// missing. `uncheckedPaths` says how many storefronts are so, for the view to say why it is quiet:
+// a fact of the checkout, never a problem of a file.
 import type { Cartridge, CheckoutIndex, IndexedAttribute, Storefront } from '../checkout/checkout'
 import { bundleBase } from '../checkout/locales'
 
-export type Presence = { kind: 'found' } | { kind: 'doubt' } | { kind: 'missing' } | { kind: 'partial'; storefronts: string[] } | { kind: 'unconfirmed'; cartridges: string[] }
+export type Presence = { kind: 'found' } | { kind: 'doubt' } | { kind: 'missing' } | { kind: 'partial'; storefronts: string[] }
+
+/** Of the storefronts with a path (`storefronts`), how many name a cartridge the checkout does not hold (`affected`). */
+export type UncheckedPaths = { affected: number; storefronts: number }
 
 export { bundleBase }
 
@@ -113,16 +115,19 @@ export class Lookup {
     const relevant = this.storefrontsOf(path)
     if (relevant.length === 0) return { kind: 'doubt' }
     const missing: string[] = []
-    const absent = new Set<string>()
-    let found = false
+    let elsewhere = false
     for (const storefront of relevant) {
-      if (storefront.cartridges.some((name) => this.holds(name) && has(name))) found = true
-      else if (storefront.missing.length > 0) for (const name of storefront.missing) absent.add(name)
+      if (storefront.cartridges.some((name) => this.holds(name) && has(name))) elsewhere = true
+      else if (storefront.missing.length > 0) elsewhere = true
       else missing.push(storefront.id)
     }
-    if (missing.length > 0) return found || absent.size > 0 ? { kind: 'partial', storefronts: missing } : { kind: 'missing' }
-    if (found) return { kind: 'found' }
-    return { kind: 'unconfirmed', cartridges: [...absent].sort() }
+    if (missing.length === 0) return { kind: 'found' }
+    return elsewhere ? { kind: 'partial', storefronts: missing } : { kind: 'missing' }
+  }
+
+  /** How many storefronts' paths name a cartridge the checkout does not hold: along them no name is told missing. */
+  uncheckedPaths(): UncheckedPaths {
+    return { affected: this.storefronts.filter((storefront) => storefront.missing.length > 0).length, storefronts: this.storefronts.length }
   }
 
   hasTemplate(cartridge: string, name: string): boolean {

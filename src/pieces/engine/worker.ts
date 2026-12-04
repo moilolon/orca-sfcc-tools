@@ -821,14 +821,14 @@ export function createEnginePiece(deps: EngineDeps = {}): WorkerPiece {
         const entry = current
         const query = listQuery(input)
         const base = { workspaceId: entry?.workspace.id ?? null, state: problemsState(entry), error: entry ? (entry.error ?? entry.problemsError) : null, busy: entry?.passing ?? false }
-        if (!entry) return { ...base, counts: emptyCounts(), files: 0, matching: { problems: 0, files: 0, listable: 0 }, page: [], analysedAt: null, analysisMs: null, version: 0 }
+        if (!entry) return { ...base, counts: emptyCounts(), files: 0, matching: { problems: 0, files: 0, listable: 0 }, page: [], unchecked: { affected: 0, storefronts: 0 }, analysedAt: null, analysisMs: null, version: 0 }
         const version = entry.version
         const { matching, page } = listPage(entry.problems.entries(), query)
         const paths = await maskAll(page.map((file) => file.path))
         const problems = await shownAll(page.flatMap((file) => file.problems))
         let at = 0
         const masked = page.map((file, index) => ({ ...file, path: paths[index], problems: file.problems.map(() => problems[at++]) }))
-        return { ...base, counts: entry.problems.counts(), files: entry.problems.fileCount(), matching, page: masked, analysedAt: entry.analysedAt, analysisMs: entry.analysisMs, version }
+        return { ...base, counts: entry.problems.counts(), files: entry.problems.fileCount(), matching, page: masked, unchecked: entry.problems.uncheckedPaths(), analysedAt: entry.analysedAt, analysisMs: entry.analysisMs, version }
       }
 
       /** The real path of a file with problems from the path a view was given (masked). */

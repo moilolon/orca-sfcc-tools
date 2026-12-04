@@ -711,6 +711,12 @@ Changing it needs the owner's yes.
       comparison with `undefined` or `null`) is not warned after that test, in the same function
       (the whole file for a test outside every function); a truthiness test (`if`, `!`, `?:`,
       `&&`) and a fallback (`|| ''`) are no existence test.
+      Why the view may be quiet is said, never guessed at: `uncheckedPaths` (`Lookup`, read by
+      `CheckoutProblems`) counts the storefronts whose path names a cartridge the checkout lacks,
+      of all of them, and `engine.problems.list` carries it (`unchecked`). While one does, the
+      **Problems** view shows one `Notice` (tone `off`, no button): some names are not checked,
+      and how many storefronts of how many. It names no cartridge, path or host, is in no count,
+      is no problem of a file (no squiggle) and is never notified.
       `analyse.ts` splits a file in two steps: `readUses` (what the text names, parsed once per
       change) and `checkUses` (against `Lookup`, read once per state of the index, its
       `generation`). `checkout.ts` (`CheckoutProblems`) keeps them per file: a pass reads every
