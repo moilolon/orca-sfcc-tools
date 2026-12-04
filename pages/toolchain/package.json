@@ -1,0 +1,11 @@
+{
+  "name": "orca-sfcc-tools-docs-toolchain",
+  "version": "0.0.0",
+  "private": true,
+  "description": "What builds the project site's API reference. Never installed inside the repository: scripts/build-site.ts installs it into a temporary folder, outside the plugin folder Orca loads.",
+  "type": "module",
+  "dependencies": {
+    "typedoc": "0.28.20",
+    "typescript": "6.0.3"
+  }
+}

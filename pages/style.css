@@ -1,0 +1,138 @@
+/* The home page of the project site (pages/index.html). Light and dark follow the system. */
+:root {
+  --bg: #fbfbfc;
+  --fg: #1d1f24;
+  --muted: #5b6070;
+  --line: #e3e5ea;
+  --code-bg: #eef0f4;
+  --accent: #c2335b;
+  --accent-fg: #ffffff;
+  --button-bg: #ffffff;
+  /* At least 3:1 against the button and the page: a control's edge must be seen. */
+  --button-border: #858b98;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171c;
+    --fg: #e6e8ee;
+    --muted: #a0a6b4;
+    --line: #2b2f38;
+    --code-bg: #232731;
+    --accent: #ec6a8f;
+    --accent-fg: #15171c;
+    --button-bg: #1d2027;
+    --button-border: #6e7584;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0 auto;
+  max-width: 46rem;
+  padding: 2.5rem 1rem 2rem;
+  background: var(--bg);
+  color: var(--fg);
+  font: 1rem/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  overflow-wrap: break-word;
+}
+
+a {
+  color: var(--accent);
+}
+
+code {
+  font: 0.9em ui-monospace, "Cascadia Code", Consolas, Menlo, monospace;
+  background: var(--code-bg);
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+}
+
+.hero {
+  text-align: center;
+  padding-bottom: 2rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.hero img {
+  display: block;
+  margin: 0 auto 0.75rem;
+  border-radius: 14px;
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(1.7rem, 6vw, 2.3rem);
+  line-height: 1.2;
+}
+
+.lead {
+  color: var(--muted);
+  font-size: 1.08rem;
+  margin: 0.75rem auto 1.5rem;
+  max-width: 36rem;
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.6rem;
+}
+
+.button {
+  display: inline-block;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--button-border);
+  border-radius: 8px;
+  background: var(--button-bg);
+  color: var(--fg);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.button:hover,
+.button:focus-visible {
+  border-color: var(--accent);
+}
+
+.button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+section {
+  padding-top: 1.5rem;
+}
+
+h2 {
+  font-size: 1.25rem;
+  margin: 0 0 0.5rem;
+}
+
+ul,
+ol {
+  padding-left: 1.3rem;
+}
+
+li + li {
+  margin-top: 0.35rem;
+}
+
+footer {
+  margin-top: 2.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+footer a {
+  color: inherit;
+}
