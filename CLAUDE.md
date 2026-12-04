@@ -164,8 +164,11 @@ Changing it needs the owner's yes.
       `src/worker/worker.ts`, goes only to `bridgedOrca`. A bridged object inherits from Orca's
       (frozen, so neither changed nor proxied), holds its methods bound to Orca's, and changes only
       `request` (or `panels.handle`), so an alias, an element access, `.call` or taking it apart
-      still answers through the bridge. `src/core/bridge.test.ts` holds it. On the raw text of every
-      module: an import from `orca` or its subpaths only of names (never `plugin` but in the
+      still answers through the bridge. `src/core/bridge.test.ts` holds it. The callers' bridge
+      (`bridgedPlugin`) refuses a request whose input holds `undefined` anywhere (`undefinedIn`, at
+      most 32 levels down) with Orca's own `invalid_params`, naming the key, before Orca sees it:
+      Orca refuses such a request, so an optional key is left out, never sent as `undefined`. On
+      the raw text of every module: an import from `orca` or its subpaths only of names (never `plugin` but in the
       panel's bridge, only types of `orca/worker` and `orca/frame`), no `export … from` of them, no
       dynamic `import()`, `require` or `createRequire`. On the code of what the panel and the frame
       load (followed from their entries, type-only imports aside), with strings, template texts,
@@ -776,7 +779,10 @@ Changing it needs the owner's yes.
       `problems.ts`, `navigation.ts` for definition and references, `signature.ts`), all with no
       DOM and tested in Node against a fake engine and the real one over the engine's fixtures;
       `dom.ts` turns the frame's events into their calls and draws what they decide (`ui.ts`) in
-      the surface's pop-up and underline layers, every text with `textContent`; `words.ts` words
+      the surface's pop-up and underline layers, every text with `textContent`. The pop-up layer is a
+      box of no width, so each pop-up takes its content's width (`max-content`) between a minimum
+      and a maximum of `POPUP_WIDTHS` (list, hover, signature, hint), held inside the frame less
+      `POPUP_MARGIN`, and wraps at words (`overflow-wrap`, never `word-break`); `words.ts` words
       the engine's data from the engine's `i18n.ts` and the editor's. `document.ts`: the text is
       sent without its BOM (as the engine reads files, so a query's and a problem's offsets are
       both the buffer's), joined once per change for every feature, and every answer is drawn
@@ -1092,7 +1098,11 @@ control, ASCII boxes).
   panel opens it goes to *Setup* instead of that view.
 - **Tones** (`StateTone`, drawn with `TONES`): `ok` done or ready (green); `busy` working now
   (accent; a spinner as a mark); `attention` usable but something is missing (amber); `failed`
-  broken or refused (red); `off` not set up or not running (grey, a hollow ring). Tone is never
+  broken or refused (red); `off` not set up or not running (grey, a hollow ring). `StateMark`
+  draws `ok` as Orca's success `Badge` with no words (a solid green dot in a small outline): Orca
+  draws a `Box`'s `success` background and border as faint tints, and no icon of Orca's takes the
+  success tone; the others are a 10 px `Box` dot or ring, a spinner while busy, each mark
+  `MARK_WIDTH` (24 px) wide so the names beside them line up. Tone is never
   the only sign: a mark sits beside words that say the same, a badge holds them, a notice leads
   with the icon of its tone, and each status chip has its own icon. Orca's `Button` ignores a
   warning tone, so a state goes in a badge or an icon, not in a button's colour.

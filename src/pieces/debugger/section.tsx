@@ -324,7 +324,9 @@ async function toggle(key: string, isOpen: boolean): Promise<void> {
 async function evaluate(): Promise<void> {
   const value = read(expression).trim()
   if (!value) return
-  const answer = await act(() => plugin.request('debugger.evaluate', { expression: value, frameId: read(frameId) ?? undefined }))
+  // No frame picked (halted with no frames read yet): `frameId` is left out, never sent as undefined.
+  const id = read(frameId)
+  const answer = await act(() => plugin.request('debugger.evaluate', id === null ? { expression: value } : { expression: value, frameId: id }))
   set(result, answer ? cutValue(answer.result) : null)
 }
 

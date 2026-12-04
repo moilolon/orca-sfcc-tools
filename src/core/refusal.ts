@@ -125,8 +125,11 @@ const UNDEFINED_DEPTH = 32
 /**
  * Where a request's input holds `undefined` (`line`, `items[2]`), or null when it holds none. Orca
  * refuses such a request (`invalid_params`), so an optional key is left out, never sent as
- * `undefined`: every request of a panel or a frame is checked here, and the tests' stand-ins of the
- * worker check theirs too, so the slip fails a test before Orca refuses it.
+ * `undefined`. `bridgedPlugin` checks every request of a panel or an editor frame with it before
+ * Orca sees it, so a panel test that mounts a view and presses through it fails on the slip. What
+ * goes around that bridge is not checked: the editor's feature tests hand the features fakes of
+ * the requests (`features/testing.ts`), and a worker test sends its own inputs. It looks at most
+ * `UNDEFINED_DEPTH` levels down.
  */
 export function undefinedIn(value: unknown, where = '', depth = 0): string | null {
   if (value === undefined) return where || '(input)'

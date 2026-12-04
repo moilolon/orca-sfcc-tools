@@ -336,11 +336,11 @@ test('an adapter that dies while attached fails the session and leaves the flag 
 
 test('the instance ending the session (terminated) ends it with the adapter’s masked words', async () => {
   const { adapter, session } = await attached()
-  adapter.last.event('output', { category: 'important', output: `Debug session on ${FAKE_HOST} expired` })
+  adapter.last.event('output', { category: 'important', output: `Script debugger was disabled on ${FAKE_HOST}` })
   await new Promise((resolve) => setTimeout(resolve, 5))
   adapter.last.event('terminated')
   await until(() => session.snapshot().status === 'ended', 'ended')
-  assert.deepEqual([session.snapshot().reason, session.snapshot().message], ['terminated', 'Debug session on *** expired'])
+  assert.deepEqual([session.snapshot().reason, session.snapshot().message], ['terminated', 'Script debugger was disabled on ***'])
 })
 
 test('live run: removing the last breakpoint while halted sends one setBreakpoints with none, and nothing that ends the session', async () => {
@@ -365,7 +365,7 @@ test('live run: removing the last breakpoint while halted sends one setBreakpoin
   assert.deepEqual(session.snapshot().verified, {})
 })
 
-test('live run: the sandbox turning the debugger off ends the session as debugger_disabled, its words kept though they come with terminated', async () => {
+test('live run: the sandbox dropping the debugger client ends the session as debugger_disabled, its words kept though they come with terminated', async () => {
   const { adapter, session } = await attached()
   adapter.last.event('stopped', { reason: 'breakpoint', threadId: 7 })
   // b2c's adapter writes its line and `terminated` back to back, as one chunk.
@@ -373,12 +373,20 @@ test('live run: the sandbox turning the debugger off ends the session as debugge
   adapter.last.event('terminated')
   await until(() => session.snapshot().status === 'ended', 'ended')
   assert.deepEqual([session.snapshot().reason, session.snapshot().message], ['debugger_disabled', 'Debugger was disabled externally'])
-  // A line of another category, or another line, is no sign of it.
-  const other = await attached()
-  other.adapter.last.event('output', { category: 'console', output: 'Debugger was disabled externally' })
-  other.adapter.last.event('terminated')
-  await until(() => other.session.snapshot().status === 'ended', 'ended')
-  assert.equal(other.session.snapshot().reason, 'terminated')
+  // Only b2c's own line, in its category, is a sign of it: not another category, nor a line that
+  // holds it among other words.
+  for (const [category, output] of [
+    ['console', 'Debugger was disabled externally'],
+    ['important', 'Script debugger was disabled on the instance'],
+    ['important', 'Debugger was disabled externally by a job'],
+    ['stderr', 'Debugger was disabled externally']
+  ]) {
+    const other = await attached()
+    other.adapter.last.event('output', { category, output })
+    other.adapter.last.event('terminated')
+    await until(() => other.session.snapshot().status === 'ended', 'ended')
+    assert.equal(other.session.snapshot().reason, 'terminated', `${category}: ${output}`)
+  }
 })
 
 test('the terminated path still disconnects, and an answered disconnect clears the flag', async () => {
