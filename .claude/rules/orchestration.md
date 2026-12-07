@@ -34,16 +34,28 @@ workbench's templates: change it there, not here. What is particular to this rep
 - A worker that finds a problem outside its task reports it and does not fix it; the coordinator
   opens a new task or asks.
 
-## Models
+## The brief
 
-Each worker is started with its role's model (`--model` at launch, by its alias), so the quota is
-spent where a mistake costs most:
+Each worker gets a brief that can be understood without the coordinator's conversation. It says:
 
-- **`opus`:** the plan reviewer and the reviewer. They read little, and what they miss is paid
-  for by everything that comes after.
-- **`sonnet`:** the spike, the implementer and the fixer.
-- A task the reviewer sends back twice is redone with `opus`. A phase that needs another model
-  says so in `docs/plan.md`.
+- the task, and the phase of `docs/plan.md` it belongs to;
+- the files it may touch, and what is left out;
+- when it is accepted;
+- the proof it has to return.
+
+What the brief does not say, the worker asks; it does not assume it.
+
+## Models and effort
+
+Each worker is started with its role's model and effort (`--model`, by its alias, and `--effort`
+at launch), so the quota is spent where a mistake costs most:
+
+- **`opus`, `high`:** the plan reviewer and the reviewer. They read little, and what they miss
+  is paid for by everything that comes after.
+- **`sonnet`, `medium`:** the spike and the implementer.
+- **`sonnet`, `low`:** the fixer, which is told what to correct.
+- A task the reviewer sends back twice is redone with `opus` and `high`. A phase that needs
+  another model or another effort says so in `docs/plan.md`.
 
 The coordinator runs on the model the owner chose for the session.
 
@@ -54,6 +66,10 @@ The coordinator runs on the model the owner chose for the session.
   is **Accepted**; and, where they apply, its **Contract**, its **Spikes** and its **Risks**.
 - A phase adds files and adds lines; it rewrites none of another's. One that has to rewrite a
   shared file says so in its **Files**, and no other phase runs beside it.
+- When two phases of the same wave finish, the second brings `main` in and runs the checks again
+  before it is merged: worktrees keep two phases off each other's files, not from contradicting
+  each other.
+- When a phase is merged, the coordinator removes its worktree and its branch.
 - **Done** means all of: the repo's checks pass; the proof `docs/plan.md` asks for was looked at
   by whoever produced it; and an independent reviewer approved it.
 
@@ -71,3 +87,6 @@ the reviewer approved and every check passes.
 
 At the end of each phase the owner gets: what went in, the proof, what was not verified, the
 problems found and what comes next.
+
+What was learned does not stay in the report: a fact about the environment goes to section 2 of
+`docs/plan.md`, and a fault in the process to a proposed change to this rule in workbench.
