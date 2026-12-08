@@ -105,7 +105,7 @@ it is generated from a fragment per piece: how, and what two phases that conflic
 | `instances.ts` | Four roles: `sandbox`, `development`, `staging`, `production`. The sandbox uses the plain keys of `dw.json` (`hostname`, `client-id`, …); each other role uses the same keys with a suffix, a setting per role. A guard in the runner is a list of whole commands per role: the sandbox has its own, and the other roles the three `logs` commands and nothing else (the lists and the default suffixes are in `CLAUDE.md`, *Rules of the plugin*). The guard is tested against every command `b2c` has. |
 | `settings.ts` | Typed reads of the plugin's settings and change notifications. |
 | `store.ts` | Typed access to the plugin's own storage, one namespace per piece. |
-| `workspaces.ts` | The workspace list, the workspace that uploads (read by `sandbox`, `debugger` and `engine`), and the workspace the plugin works on and why (`active()`, rule 5 of section 1: uploading, focused with a `dw.json`, or kept from before), whose folder `configRoot()` names. |
+| `workspaces.ts` | The workspace list, the workspace that uploads (read by `sandbox`, `debugger` and `engine`), and the workspace the plugin works on and why (`active()`, rule 5 of section 1), whose folder `configRoot()` names. |
 | `i18n.ts` | `t(key, vars)` over per-piece tables; Spanish must have every English key (enforced by types). Worker error codes are worded by the panel. |
 | `open-file.ts` | Opens a file of a workspace at a line, through `orca file open` with the workspace named explicitly. Lands with phase 3, the first to use it. |
 
@@ -131,15 +131,18 @@ The evidence is the output recorded in the pull request, re-run by the reviewer.
 **Live checks run one at a time.** Unit tests, `check`, `validate` and scenario captures run in
 any worktree with no approval. Loading the plugin into Orca (needed for status bar, editor and
 real-instance checks) is done as `CLAUDE.md` says (*Development*, *Loading the plugin*), after
-the review, by the coordinator's verifier task.
+the review, by the coordinator.
 
 **What waits for the owner here**, beyond the common rule.
 
 - Approving the plugin in Orca: the access list is shown and nothing is approved on the
   owner's behalf. The access list is fixed in phase 0 (`CLAUDE.md`, *Development*, has it); a
   phase that needs more stops.
-- Creating the bot and its automation.
 - Activating a code version on the sandbox over the one in use.
+
+And what the common rule's "anything outside this repository" means here:
+
+- Creating the bot and its automation.
 - Publishing the plugin in the catalog.
 
 **On real instances.** Tests on the sandbox use a code version of their own. Development,
