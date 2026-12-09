@@ -1132,7 +1132,8 @@ control, ASCII boxes).
   field is the one place a path shows: the one the person typed, shortened with `~`, and never an
   example path, as a placeholder or in a scenario): whatever a view
   shows of `b2c`'s output, or of a script, goes through `b2c.mask(text)` first.
-- **Check it** at a narrow width (`orca plugin shot … --width 300`) as well as the default one.
+- **Check it** at a narrow width as well as the default one, in the loaded panel: a capture's
+  `--width 300` crops the default width instead of drawing a narrow panel.
 - **Scenarios name their view:** each one opens the view in its `persisted.plugin.view`. A
   piece's scenarios open its own view (*Setup* until it is delivered with a view) and core's open
   *Setup*, unless the scenario persists another (`persisted: { plugin: { view: 'setup' } }`). A
@@ -1173,7 +1174,9 @@ control, ASCII boxes).
   `uploadingWorkspace`, the `selector…` ones and `workerTimeout`, plus each piece's, drawn over a ready setup, each on
   the view it names) with the worker on a stand-in host, without loading the plugin, into
   `.orca/shots/`. It needs Orca's window hidden or minimized and fails otherwise: never bring
-  the window forward or change what the owner sees; report the error. Open the PNG and say what
+  the window forward or change what the owner sees; report the error. Take one capture at a time
+  and open each PNG before it is shown or kept: a capture can come out as Orca's own sidebar or
+  as the scenario before, and is then deleted and taken again. Say what
   it shows. Spanish needs Orca's own language set to Spanish: scenarios cannot set the locale.
 - **Loading the plugin** (`orca plugin dev load` / `dev watch`) runs its code with its access
   list, so only the owner approves it; never pass `--approve` on their behalf. Every worktree
