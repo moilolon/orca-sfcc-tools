@@ -65,6 +65,17 @@ Facts taken from the plugin guide of the installed Orca; the design below is bui
   and Orca's install folder as its working folder.
 - Panels and editors have no network and import only `orca` and relative files; there is no
   bundler. The repository ships no `node_modules`.
+- Orca refuses a plugin folder past 52,428,800 bytes (`orca plugin inspect`), and a development
+  folder's `node_modules` counts toward it: a tool that only builds something (the site's
+  TypeDoc) is installed outside the repository. `orca plugin validate` checks host calls only in
+  the first 64 files it reads.
+- An editor frame gets Orca's chrome colours (22 `--orca-*` variables) and the colour scheme,
+  never the colours Orca's own editor gives a token (S12). A components panel gets the catalog
+  of components and nothing of Orca's own tabs' markup (S11).
+- `orca plugin shot` (Orca 1.4.287) can save Orca's own sidebar or the scene before instead of
+  the scenario asked: every capture is opened and looked at before it is shown or kept, one at a
+  time. Its `--width 300` crops the default width instead of drawing a narrow panel, so a narrow
+  width is judged in the loaded panel.
 
 ## 3. Shape of the plugin
 
@@ -158,15 +169,14 @@ thrown away; an answered spike moves to the second table with what follows from 
 
 ### Open
 
-| Id | Question | Before | If no |
-| --- | --- | --- | --- |
-| S11 | Which of Orca's own panel components can a plugin's components panel use (segmented tabs, a header with a subtitle and icon actions, sections with a count that fold, pills), and how close can it come to Orca's own tabs (sessions, files, source control)? | Phase 12 | The views keep the blocks of `src/panel/ui.tsx`, restyled with what the host offers; what cannot be matched is listed in the phase's report. |
-| S12 | Can an editor frame read the colours Orca's own editor gives each kind of token, for the light and the dark theme? | Phase 11's colours | The editor's palette is written here to match Orca's by eye, one set per scheme, and checked side by side in a capture. |
+None.
 
 ### Answered
 
 | Id | Question | Answer | What follows |
 | --- | --- | --- | --- |
+| S11 | Which of Orca's own panel components can a plugin's components panel use (segmented tabs, a header with a subtitle and icon actions, sections with a count that fold, pills), and how close can it come to Orca's own tabs (sessions, files, source control)? | Partly (Orca 1.4.287). Pills yes: `Badge`. Tabs only as an underline strip (`Tabs`), not the segmented control of Orca's own tabs. No header component: a title, a subtitle and icon actions are built from `Row`, `Stack`, `Text` and `IconButton`. `Collapsible` folds a section, its title a string (the count is written in it) and with no place for actions. `ListItem` is the nearest to Orca's rows, with its pills under the title and no actions of its own. 55 icons, with no chevron down or right, no git-status letters and no file-type icons. Nodes are what runs out first: a rich row (an icon, a link title, a subtitle, two pills, two actions) costs 16, a `ListItem` with two pills 6. | Phase 12 draws modes with the underline `Tabs`, builds the header and the rich row once in `src/panel/ui.tsx`, writes a section's count in its title and puts its actions in the header above it, and holds a view to two lists of rich rows drawn at once. What cannot be matched (the segmented control, actions in a folded section's title, the missing icons) is listed in the phase's report. |
+| S12 | Can an editor frame read the colours Orca's own editor gives each kind of token, for the light and the dark theme? | No (Orca 1.4.287, host API 1.10). A frame gets the chrome's variables and the colour scheme; `appearance.*` is the worker's and needs `appearance:write`, which the access list does not hold. Orca's editor is Monaco with its default themes (`vs`, `vs-dark`), or colours taken from the terminal's when the person turns that on, which a frame cannot tell. | Phase 11 writes the palette here, the owner's choice: Monaco's default colours per token, `vs` for the light scheme and `vs-dark` for the dark one; plain text in `var(--orca-foreground)`; a new `type` class for a capitalised identifier; `true`, `false`, `null`, `this` and `undefined` coloured as keywords; comments not italic. A person whose Orca takes the editor's colours from the terminal sees the default ones here: said in the phase's report, not matched. |
 | S2 | Can a worker start `orca file open --line`? | Yes, with two conditions. The worker's environment has no `APPDATA` and its working folder is Orca's install folder, so the call needs `APPDATA` set and the workspace named with `--worktree path:<root>`. The executable is beside Orca's own and on the worker's `PATH`. | `core/open-file.ts` does exactly that. The cursor position is not echoed in the answer: it is confirmed by eye in the first live check that uses it (phase 3). |
 | S6 | What does `b2c` print with `--json`, and does it authenticate from the environment alone? | Yes for all four roles, with no configuration file. With no credentials `b2c` does not fail: it opens a browser sign-in. Results are JSON on stdout only on success; `activate`, `delete` and `watch` print none; errors are JSON on stderr only sometimes; a failure can exit with any non-zero code. `code watch` streams one JSON event per line on stderr with `--jsonl`. A log entry is one error with its whole stack trace inside `message`, with no separate site or stack fields. `docs read` returns Markdown text and matches a wrong name to another class without failing. | The runner never starts an instance command without credentials and pins the authentication methods; it treats only exit 0 as success. Phase 2 reads `code watch` from stderr. Phase 3 parses site and stack out of the message and sorts entries itself. Phase 6.1 cannot take structure from `docs read`: it serves the long text of a hover, checked against the id asked. |
 | S7 | Can the state of the sandbox be read from what `dw.json` holds? | Yes, through `b2c sandbox list`, matching the entry whose host equals the configured one. `b2c sandbox get` cannot be trusted: where a deleted sandbox shares its identifier with the live one, it returns the deleted record. | Phase 2 reads the state from the list. Start and stop are fired without waiting on `b2c` and followed on the list; whether they work with these credentials is checked once, supervised, in phase 2's live run. If the list is refused for lack of permission, the state shows as unknown. |
@@ -646,7 +656,10 @@ changes.
   wraps at words.
 - A `Resource.msg` key that exists in no bundle is not underlined in a script of a cartridge on a
   storefront path: find where the problem is lost (the rule, the editor's request, the file's
-  identity) and fix it.
+  identity). Found: nothing is lost. Every storefront's path names a cartridge the checkout
+  lacks, so by the rule of no false warnings no name is looked for on it, and nothing said so.
+  The Problems view now says it in one notice with no button: how many storefronts, out of all,
+  use cartridges that are not in the checkout.
 - The setup view's state marks (environments, pieces) are grey while their words say ready.
 
 **Out.** Anything not found in the live run.
@@ -655,8 +668,8 @@ changes.
 worker where the key is lost, `src/panel/` for the marks, tests beside each.
 
 **Accepted when.** Each fix has its failing-before test; the live run's cases pass with the plugin
-loaded (a script opened from the view, a session that stays until *Stop*, a wide pop-up, an
-unknown key underlined, a green mark).
+loaded (a script opened from the view, a session that stays until *Stop*, a wide pop-up, the
+notice of the names not looked for, a green mark).
 
 **Spikes.** None. **Depends on** phases 7 and 9.
 
@@ -673,8 +686,13 @@ unknown key underlined, a green mark).
 - **Typing helps:** brackets and quotes closed as they are opened (and typed over); `Ctrl+/`
   comments and uncomments the lines (`//` in a script, `<iscomment>` in a template); `Alt+Up` and
   `Alt+Down` move lines, `Shift+Alt+Down` duplicates them; folding of blocks and tags.
-- **Colours:** the token colours of Orca's own editor for each theme (S12), so a file looks the
-  same in the plugin's editor as in Orca's.
+- **Colours:** the palette S12's answer gives (Monaco's default colours per token, one set per
+  scheme, a `type` class for capitalised identifiers, comments not italic), so a file looks the
+  same in the plugin's editor as in Orca's with its default colours.
+- **A hover's description:** the text `b2c docs read` gives is Markdown and is drawn raw today
+  (a link as `[String](/docs/…)`, list dashes, the signature written again under the
+  signatures). It is drawn as text: a link by its words only, a list as a list, code as code,
+  and the signature not repeated; still with `textContent`, read at run time and never stored.
 - **Completion:** an empty `${` and the start of an expression offer what is there (`pdict`,
   `Resource`, `URLUtils`, `dw`, `request`, `session`, `customer`, the template's own names);
   every ISML tag is offered (checked against the official list) with a description written here
@@ -688,13 +706,17 @@ unknown key underlined, a green mark).
 
 **Contract.** Every new key is handled in the frame (no manifest keybinding, no new approval);
 find and replace work in the buffer and its history, so undo and the sync with outside writes
-keep working; the colours come from Orca's theme where S12 says it can be read.
+keep working; the token colours are the editor's own, written here (S12), and plain text and
+the chrome take Orca's variables; the Markdown of a description is read by a small reader
+written here, with no library, that never builds markup from the text.
 
 **Accepted when.** Tests of each command through the model (no DOM), find and replace on large
-files within a time bound, the folding ranges of the parsers; captures of a template and a script
-side by side with Orca's own editor in both themes; with the owner typing, every new key behaves.
+files within a time bound, the folding ranges of the parsers, the description's reader on
+invented pages of each shape (links, lists, code, a repeated signature); a template and a script
+looked at by the owner beside Orca's own editor in both schemes; with the owner typing, every
+new key behaves.
 
-**Spikes.** S12. **Depends on** phase 10's pop-ups.
+**Spikes.** S12, answered. **Depends on** phase 10's pop-ups.
 
 **Risks.** Keys that collide with Orca's or with AltGr text on a Spanish layout; folding that
 fights the virtualised text layer.
@@ -702,8 +724,18 @@ fights the virtualised text layer.
 ### Phase 12. The panel in Orca's style
 
 **Scope.** Every view of the panel redrawn after Orca's own tabs (sessions, files, source
-control): a header with a title, a subtitle and icon actions; segmented tabs where a view has
-modes; sections with a count that fold; compact rows with a title, a subtitle and pills.
+control): a header with a title, a subtitle and icon actions; tabs where a view has modes;
+sections with a count that fold; compact rows with a title, a subtitle and pills. As far as
+S11's answer allows: the tabs are the underline strip, the header and the rich row are built
+once in `src/panel/ui.tsx`, a section's count is written in its title and its actions sit in
+the header above it.
+
+- **Every view:** a control has one label, beside it when it is a switch or a state and above
+  it otherwise, never a label stacked on a group title of the same weight (today's *Analysis*,
+  *Read metadata ref*, *Metadata git ref*); a path in a row is cut by `truncate` or breaks at a
+  `/`, never inside a file's name.
+- **Problems:** the notice of the names not looked for and the empty state under it read
+  together without contradicting each other.
 
 - **Sandbox:** only projects with a configuration file are listed; no *Other projects*.
 - **Debugger:** no *Scripts* section; breakpoints are set in the editor, and the view keeps the
@@ -724,11 +756,13 @@ gives a panel none of.
 reader where `service-` lines differ, tests beside each, `CLAUDE.md`. It rewrites every view: no
 other phase runs beside it.
 
-**Accepted when.** Every scenario captured at the default width and at 300 px in the new style,
-in both languages; the shared tests (`panel.test.tsx`) and each piece's still pass; the size
-budget and the slow-view guard hold; with the plugin loaded, the owner checks each view.
+**Accepted when.** Every scenario captured at the default width in the new style, each capture
+opened and looked at; the shared tests (`panel.test.tsx`) and each piece's still pass; the size
+budget and the slow-view guard hold, with a test of the cost of each view's fullest scenario;
+with the plugin loaded, the owner checks each view at the default width and at its narrowest,
+in both languages (a capture cannot draw a narrow panel nor set the language).
 
-**Spikes.** S11. **Depends on** phases 10 and 11 (it runs after them).
+**Spikes.** S11, answered. **Depends on** phases 10 and 11 (it runs after them).
 
 **Risks.** A style the panel's components cannot reach (S11); the panel's size budget with
 richer rows.
@@ -770,9 +804,8 @@ approves, live check, merge, report.
 
 | Wave | In parallel (at most four workers) | Waits for the owner |
 | --- | --- | --- |
-| Done | 0, 1, 2, 3, 4, 5, 6.1 to 6.5, 7.1 to 7.3, 8, 9, the live run of phase 7 | |
-| Next | 10, S11, S12 | |
-| Then | 11 | the owner typing the new keys |
+| Done | 0, 1, 2, 3, 4, 5, 6.1 to 6.5, 7.1 to 7.3, 8, 9, the live run of phase 7, 10, S11, S12 | |
+| Next | 11 | the owner typing the new keys |
 | Last | 12 | the owner checking each view |
 
 At the end of each phase the owner gets: what went in, the proof (check output and capture),
