@@ -1,16 +1,18 @@
 // The description of a `dw.*` class or member as `b2c docs read` gives it (Markdown: links to other
 // pages, lists, inline code, fenced code, a signature repeated over its description, admonitions,
-// tables) read into a short list of blocks of plain text and code runs, which the pop-ups draw with
+// tables) read into a list of blocks of plain text and code runs, which the pop-ups draw with
 // `textContent`: nothing here ever becomes markup. A link is kept by its words only (its address
 // is dropped), emphasis markers and escapes go, and the first list item of a member's section, the
 // signature the hover already shows over it, is not repeated. A text cut short (in a link, in code)
-// keeps what it has. The whole text is read first, then `cutBlocks` holds it to a pop-up's maximum.
+// keeps what it has. The whole text is read first; then `cutAtBlock` ends a hover's at a block's end
+// within its bounds, and `firstBlock` keeps a completion item's first block (`cutBlocks` cuts inside
+// a block that alone is too long).
 //
 // It runs in the editor frame's thread, so whatever it is given it reads in time linear in its
 // length and never throws: each line is read in two passes with no recursion and no rescan (the
 // first matches every code span, bracket and parenthesis with stacks, the second writes the runs),
 // brackets nested deeper than `MAX_NESTING` are text, and no regular expression can backtrack over
-// a line. `readerSteps()` counts its work for the tests (limits.test.ts). Pure and with no
+// a line. `readerSteps()` counts its work for the tests (markdown-limits.test.ts). Pure and with no
 // imports: the editor's frame loads it.
 
 /** A piece of a block's text: code (`inline code`, a fenced block's line) or plain words. */
@@ -362,13 +364,14 @@ function withEllipsis(blocks: Block[]): Block[] {
 }
 
 /**
- * Whole blocks while their words fit in `max` characters, then `…`: a long description ends at a
- * block's end, never inside one. A first block that alone is longer is cut inside (`cutBlocks`),
- * so something is always shown.
+ * Whole blocks while their words fit in `max` characters and they are at most `maxBlocks`, then
+ * `…`: a long description ends at a block's end, never inside one. A first block that alone is
+ * longer is cut inside (`cutBlocks`), so something is always shown.
  */
-export function cutAtBlock(blocks: readonly Block[], max: number): Block[] {
+export function cutAtBlock(blocks: readonly Block[], max: number, maxBlocks = Infinity): Block[] {
   let left = max
   for (let at = 0; at < blocks.length; at++) {
+    if (at >= maxBlocks && at > 0) return withEllipsis(blocks.slice(0, at))
     const length = blockText(blocks[at]).length
     if (length <= left) {
       left -= length

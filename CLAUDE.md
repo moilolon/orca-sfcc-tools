@@ -851,10 +851,13 @@ Changing it needs the owner's yes.
       by the steps it counts, `readerSteps`, and by the clock) into blocks of plain text and code runs
       (paragraphs, list items, code): a link by its words only, emphasis and escapes gone, the
       signature a member's section repeats over its description dropped, a text cut short kept as
-      it is; the whole text is read, then a hover shows it whole in its scrolling sections (whose
-      wheel scrolls them, never the editor: the pop-up layer is outside the editor's scroller),
-      cut only past `MAX_DESCRIPTION` (16,000 characters; the largest section of Script API 26.10
-      is 10,340) at a block's end with `…` (`cutAtBlock`), and a completion item's description is
+      it is; the whole text is read, then a hover shows it whole in the part of the hover that
+      scrolls, under a head that does not (the halted value and the signature, the language
+      hover's first lines of code: `HoverView.fixed`, `drawHover` of `dom.ts`; a part with nothing
+      in it is not drawn), the wheel scrolling it, never the editor (the pop-up layer is outside
+      the editor's scroller), cut only past `MAX_DESCRIPTION` (16,000 characters; the largest
+      section of Script API 26.10 is 10,340) or `MAX_DESCRIPTION_BLOCKS` (400; the most is 113)
+      at a block's end with `…` (`cutAtBlock`), and a completion item's description is
       its first block only, within `MAX_TEXT` (`firstBlock`); both draw the blocks with
       `textContent` (`descriptionSection` of `words.ts`; `drawSections` of `dom.ts`, which a test draws into a stand-in document). The completion list draws the selected item's documentation page under its
       description: an ISML tag's own `link`, else the hover's. The engine offers every ISML tag of

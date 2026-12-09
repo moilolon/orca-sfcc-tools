@@ -145,6 +145,15 @@ test('a cut at a block’s end keeps whole blocks while they fit, then …; a fi
   ])
   // A first block that alone is too long is cut inside, so something shows.
   assert.deepEqual(shape(cutAtBlock(blocks, 10)), [['paragraph', 'A first l…']])
+  // The blocks are bounded too, however few characters each holds: three of them, then ….
+  assert.deepEqual(shape(cutAtBlock(blocks, 1000, 3)), [
+    ['paragraph', 'A first line of words.'],
+    ['item', 'an item'],
+    ['item', 'another item…']
+  ])
+  const letters = readMarkdown(Array.from({ length: 1000 }, () => '- a').join('\n'))
+  assert.equal(cutAtBlock(letters, 16_000, 400).length, 400)
+  assert.equal(cutAtBlock(letters, 16_000, 1000).length, 1000, 'within both bounds: whole')
 })
 
 test('a short description is the first block only, whole, or cut inside when it alone is too long', () => {

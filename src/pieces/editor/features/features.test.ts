@@ -5,8 +5,9 @@ import { assert, test } from 'orca/testing'
 import type { Completion, CompletionItem, EngineHoverResult, Problem, SignatureHelp } from '../../engine/protocol'
 import { REASK_DELAY_MS, DESCRIBE_DELAY_MS, filterItems, opensAfter } from './completion'
 import { NO_WORKSPACE, STAND_IN } from './document'
-import { drawSections, type DrawElement } from './dom'
+import { drawHover, drawSections, type DrawElement } from './dom'
 import { HINT_MS } from './features'
+import { signatureLength } from './hover'
 import { featureKey, SHORTCUTS } from './keys'
 import { PROBLEMS_DELAY_MS } from './problems'
 import { SIGNATURE_DELAY_MS, splitLabel } from './signature'
@@ -430,6 +431,56 @@ test('a hover draws the whole description, past what a completion item shows; pa
   const last = cut.texts.length
   assert.equal(cut.texts.at(-1), `Paragraph ${last} of an invented page, with words enough to wrap over a line or two.…`, 'cut at a block’s end')
   assert.equal(cut.link, 'https://developer.example.com/dw.catalog.ProductMgr')
+})
+
+/** A hover drawn by the pop-ups' own code into a stand-in document: each part's class and outline. */
+function drawnHover(view: { sections: readonly Section[]; fixed: number } | null | undefined): { part: string; lines: string[] }[] {
+  const element = (tag: string): Drawn => {
+    const node: Drawn = { tag, className: '', textContent: null, children: [], appendChild: (child: object) => node.children.push(child as Drawn) }
+    return node
+  }
+  const parts = drawHover({ createElement: element, createTextNode: (text: string) => ({ ...element('#text'), textContent: text }) }, view?.sections ?? [], view?.fixed ?? 0)
+  assert.equal(parts.className, 'ed-hover-parts')
+  return parts.children.map((part) => ({ part: part.className, lines: part.children.flatMap(outline) }))
+}
+
+test('a hover is two parts: the signature (and a halted value) stay above, the description scrolls under them; a part with nothing is not drawn', async () => {
+  const engine = new FakeEngine()
+  const h = harness('ProductMgr.getProduct(id);', { requests: engine.requests, identity: located(SCRIPT), language: 'javascript' })
+  let release: (value: DebugValue | null) => void = () => {}
+  h.features.setValueSource(() => new Promise((resolve) => (release = resolve)))
+  // A long description: the signature in the head, which never scrolls; the rest in the body.
+  h.features.pointerRest(14, h.clock.now)
+  engine.last('hover').resolve({ ...READY, hover: { ...member, description: longDescription(130) } })
+  await settle()
+  const long = drawnHover(h.ui.now().hover)
+  assert.deepEqual(long.map((each) => each.part), ['ed-sections ed-hover-head', 'ed-sections ed-hover-body'])
+  assert.deepEqual(long[0].lines, ['ed-code: static getProduct(productID: String): Product'])
+  assert.equal(long[1].lines[0], 'ed-muted: dw.catalog.ProductMgr')
+  assert.equal(long[1].lines.length, 1 + 130)
+  // A halted value comes first, in the head with the signature.
+  release({ from: 11, to: 21, label: 'Value while stopped', sections: [{ tone: 'code', text: 'getProduct = function' }, { tone: 'muted', text: 'Members' }] })
+  await settle()
+  assert.deepEqual(drawnHover(h.ui.now().hover)[0].lines, ['ed-code: getProduct = function', 'ed-muted: Members', 'ed-code: static getProduct(productID: String): Product'])
+  h.features.debugChanged()
+  // Every overload's signature stays above.
+  h.features.pointerRest(14, h.clock.now)
+  release(null)
+  const first = (member as Extract<EngineHoverResult, { kind: 'dw-member' }>).members[0]
+  const overloads = { ...member, members: [first, { ...first, signature: 'static getProduct(productID: String, site: String): Product' }], description: null }
+  engine.last('hover').resolve({ ...READY, hover: overloads })
+  await settle()
+  assert.deepEqual(drawnHover(h.ui.now().hover)[0].lines, ['ed-code: static getProduct(productID: String): Product', 'ed-code: static getProduct(productID: String, site: String): Product'])
+  // Nothing past the signature: the head alone, no scrolling part with nothing in it.
+  h.features.pointerRest(2, h.clock.now)
+  release(null)
+  engine.last('hover').resolve({ ...READY, hover: { kind: 'dw-class', classId: 'dw.catalog.ProductMgr', instance: false, super: null, deprecated: false, link: 'https://developer.example.com/dw.catalog.ProductMgr', describe: { classId: 'dw.catalog.ProductMgr' }, range: { start: 0, end: 10 }, description: null, descriptionError: null } })
+  await settle()
+  assert.deepEqual(drawnHover(h.ui.now().hover), [{ part: 'ed-sections ed-hover-head', lines: ['ed-code: class dw.catalog.ProductMgr'] }])
+  // No signature (problems alone, or text first): the body alone, as one box.
+  assert.deepEqual(drawnHover({ sections: [{ tone: 'error', text: 'Unknown attribute' }], fixed: 0 }), [{ part: 'ed-sections ed-hover-body', lines: ['ed-tone-error: Unknown attribute'] }])
+  assert.equal(signatureLength([{ tone: 'text', text: 'words' }, { tone: 'code', text: 'x' }]), 0)
+  assert.equal(signatureLength([{ tone: 'code', text: 'a' }, { tone: 'code', text: 'b' }, { tone: 'muted', text: 'c' }]), 2)
 })
 
 test('a completion item’s description stays short: its first paragraph only', async () => {

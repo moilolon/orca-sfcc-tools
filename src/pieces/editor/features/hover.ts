@@ -9,7 +9,8 @@
 // (`pending`), it is said as being read, asked again with `wait`, and drawn in when it comes, only
 // while that hover is still the one asked. It closes when the pointer leaves its range, the text
 // changes, the caret moves (one opened by key), the debugger's state changes under a value, or on
-// Escape. Pure: no DOM.
+// Escape. The value and the signature (the language hover's first lines of code) stay above the
+// part that scrolls, so a long description scrolls under them (`HoverView.fixed`). Pure: no DOM.
 import type { EngineHover, Problem } from '../../engine/protocol'
 import { plain, queryAt, noteState, type FeatureContext } from './context'
 import type { DebugValue, Section, ValueAt } from './ui'
@@ -17,6 +18,13 @@ import { hoverLink, hoverSections, problemSections } from './words'
 
 /** How long the pointer rests on a name before it is asked about (the debugger's value too). */
 export const HOVER_DELAY_MS = 350
+
+/** How many of a language hover's sections, from the first, are its signature: its lines of code. */
+export function signatureLength(sections: readonly Section[]): number {
+  let count = 0
+  while (count < sections.length && sections[count].tone === 'code' && !sections[count].blocks) count++
+  return count
+}
 
 /** One hover asked: where, its range so far, and its parts as they came. */
 type Round = {
@@ -180,9 +188,11 @@ export class HoverController {
 
   /** Draws a round: the value first, then the language hover, then the problems. `startedAt` measures an engine answer. */
   private draw(round: Round, startedAt: number | null): void {
-    const sections = [...(round.value?.sections ?? []), ...round.language, ...round.problems]
+    const value = round.value?.sections ?? []
+    const sections = [...value, ...round.language, ...round.problems]
+    const fixed = value.length + signatureLength(round.language)
     this.shown = round
-    this.ctx.ui.hover({ anchor: this.ctx.document.posOf(round.start), sections, link: round.link, label: round.value?.label ?? null })
+    this.ctx.ui.hover({ anchor: this.ctx.document.posOf(round.start), sections, fixed, link: round.link, label: round.value?.label ?? null })
     if (startedAt !== null) this.ctx.measured('hover', this.ctx.now() - startedAt)
   }
 }

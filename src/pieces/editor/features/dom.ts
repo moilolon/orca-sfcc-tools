@@ -3,7 +3,8 @@
 // a hint) and its underline layer. Clicks are taken in the capture phase on the surface's root, and
 // keys through the surface's key handlers (`addKeyHandler`, as 7.3's F9), before the surface's own
 // commands and only when a feature wants them. The pointer pop-up is one box: while a thread is
-// halted, the debugger's value first (`setValueSource`), the language hover under it. Every text is set
+// halted, the debugger's value first (`setValueSource`), the language hover under it; the value and the
+// signature stay put while the rest scrolls under them (`drawHover`). Every text is set
 // with `textContent`: nothing the engine answers is read as HTML, a description's blocks
 // (markdown.ts) included. Nothing is logged or stored.
 import type { OrcaFrameApi } from 'orca/frame'
@@ -54,6 +55,28 @@ export function drawSections<E extends DrawElement>(doc: DrawDocument<E>, sectio
     box.appendChild(line)
   }
   return box
+}
+
+/**
+ * A hover's sections as two parts in one box (`ed-hover-parts`): a head that never scrolls (the
+ * first `fixed`: the value and the signature) over a body that scrolls (the rest). A part with
+ * nothing in it is not drawn, so a hover with no description is drawn as before.
+ */
+export function drawHover<E extends DrawElement>(doc: DrawDocument<E>, sections: readonly Section[], fixed: number): E {
+  const parts = doc.createElement('div')
+  parts.className = 'ed-hover-parts'
+  const split = Math.max(0, Math.min(fixed, sections.length))
+  if (split > 0) {
+    const head = drawSections(doc, sections.slice(0, split))
+    head.className = 'ed-sections ed-hover-head'
+    parts.appendChild(head)
+  }
+  if (split < sections.length) {
+    const body = drawSections(doc, sections.slice(split))
+    body.className = 'ed-sections ed-hover-body'
+    parts.appendChild(body)
+  }
+  return parts
 }
 
 /** A description's blocks: paragraphs, list items and code, each run's text as a text node or a code span. */
@@ -120,6 +143,12 @@ ${popupWidths}
 .ed-row.ed-selected { background: var(--orca-accent, #eef1f4); color: var(--orca-accent-foreground, inherit); }
 .ed-sections { padding: 6px 8px; max-height: 260px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 3px; }
 .ed-list .ed-sections { border-top: 1px solid var(--orca-border, #d1d9e0); }
+.ed-hover-parts { display: flex; flex-direction: column; max-height: 260px; }
+.ed-hover-parts > .ed-sections { max-height: none; min-height: 0; }
+.ed-hover-parts > .ed-hover-head { flex: none; max-height: 130px; }
+.ed-hover-parts > .ed-hover-body { flex: 1 1 auto; }
+.ed-hover-head:not(:last-child) { padding-bottom: 0; }
+.ed-hover-head + .ed-hover-body { padding-top: 3px; }
 .ed-sections > div { white-space: pre-wrap; overflow-wrap: break-word; }
 .ed-sections > .ed-doc { white-space: normal; display: flex; flex-direction: column; gap: 4px; }
 .ed-doc-item { position: relative; padding-left: 12px; }
@@ -275,7 +304,7 @@ export class PopupLayer implements FeatureUi {
   hover(view: HoverView | null): void {
     if (!view) return this.hide('hover')
     const element = this.element('hover')
-    const children: HTMLElement[] = [this.sections(view.sections)]
+    const children: HTMLElement[] = [drawHover(document, view.sections, view.fixed)]
     const documentation = this.documentation(view.link)
     if (documentation) children.push(documentation)
     element.replaceChildren(...children)

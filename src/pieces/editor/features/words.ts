@@ -22,6 +22,13 @@ export const MAX_TEXT = 900
  * bound still draws at once.
  */
 export const MAX_DESCRIPTION = 16_000
+/**
+ * The most blocks a hover's description draws, cut at a block's end too. Characters alone would
+ * bound them only loosely (every block holds at least one, so 16,000 one-letter items could pass):
+ * each block is an element and each run one more. The most blocks of a section of Script API 26.10
+ * is 113 (`dw.order.OrderMgr.searchOrders`), so every section shows whole today.
+ */
+export const MAX_DESCRIPTION_BLOCKS = 400
 
 export const word = (locale: string, key: EditorWord, vars?: Record<string, string | number>): string => t(messages, locale, key, vars)
 export const engineWord = (locale: string, key: EngineMessageKey, vars?: Record<string, string | number>): string => t(engineMessages, locale, key, vars)
@@ -38,15 +45,15 @@ const cut = (text: string, max = MAX_TEXT): string => {
 
 /**
  * A `dw.*` description, read whole from its Markdown: whole, cut at a block's end past
- * `MAX_DESCRIPTION` (a hover's, which scrolls), or (`brief`) its first block only, within
- * `MAX_TEXT` (a completion item's). Null when it holds no words. Whatever the text, it is drawn:
- * should reading it ever fail, its plain text is shown.
+ * `MAX_DESCRIPTION` or `MAX_DESCRIPTION_BLOCKS` (a hover's, which scrolls), or (`brief`) its first
+ * block only, within `MAX_TEXT` (a completion item's). Null when it holds no words. Whatever the
+ * text, it is drawn: should reading it ever fail, its plain text is shown.
  */
 export function descriptionSection(markdown: string, brief = false): Section | null {
   let blocks: ReturnType<typeof readMarkdown>
   try {
     const read = readMarkdown(markdown)
-    blocks = brief ? firstBlock(read, MAX_TEXT) : cutAtBlock(read, MAX_DESCRIPTION)
+    blocks = brief ? firstBlock(read, MAX_TEXT) : cutAtBlock(read, MAX_DESCRIPTION, MAX_DESCRIPTION_BLOCKS)
   } catch {
     const plain = cut(markdown.replace(/\s+/g, ' '), brief ? MAX_TEXT : MAX_DESCRIPTION)
     blocks = plain ? [{ kind: 'paragraph', runs: [{ text: plain, code: false }] }] : []
