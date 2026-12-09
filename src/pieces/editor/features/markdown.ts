@@ -349,3 +349,40 @@ export function cutBlocks(blocks: readonly Block[], max: number): Block[] {
   }
   return out
 }
+
+/** The blocks with `…` after their last words: in its last run, or as a paragraph after code. */
+function withEllipsis(blocks: Block[]): Block[] {
+  const last = blocks[blocks.length - 1]
+  if (!last || last.kind === 'code') return [...blocks, { kind: 'paragraph', runs: [{ text: '…', code: false }] }]
+  const runs = [...last.runs]
+  const run = runs[runs.length - 1]
+  if (run && !run.code) runs[runs.length - 1] = { text: `${run.text.trimEnd()}…`, code: false }
+  else runs.push({ text: '…', code: false })
+  return [...blocks.slice(0, -1), { kind: last.kind, runs }]
+}
+
+/**
+ * Whole blocks while their words fit in `max` characters, then `…`: a long description ends at a
+ * block's end, never inside one. A first block that alone is longer is cut inside (`cutBlocks`),
+ * so something is always shown.
+ */
+export function cutAtBlock(blocks: readonly Block[], max: number): Block[] {
+  let left = max
+  for (let at = 0; at < blocks.length; at++) {
+    const length = blockText(blocks[at]).length
+    if (length <= left) {
+      left -= length
+      continue
+    }
+    return at === 0 ? cutBlocks(blocks, max) : withEllipsis(blocks.slice(0, at))
+  }
+  return [...blocks]
+}
+
+/**
+ * The first block only, a short description: whole when it fits in `max` (the documentation page
+ * says the rest), else cut inside with `…`.
+ */
+export function firstBlock(blocks: readonly Block[], max: number): Block[] {
+  return cutAtBlock(blocks.slice(0, 1), max)
+}

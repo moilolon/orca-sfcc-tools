@@ -118,7 +118,7 @@ ${popupWidths}
 .ed-row.ed-deprecated .ed-label { text-decoration: line-through; }
 .ed-row:hover { background: color-mix(in srgb, var(--orca-accent, #eef1f4) 60%, transparent); }
 .ed-row.ed-selected { background: var(--orca-accent, #eef1f4); color: var(--orca-accent-foreground, inherit); }
-.ed-sections { padding: 6px 8px; max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
+.ed-sections { padding: 6px 8px; max-height: 260px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 3px; }
 .ed-list .ed-sections { border-top: 1px solid var(--orca-border, #d1d9e0); }
 .ed-sections > div { white-space: pre-wrap; overflow-wrap: break-word; }
 .ed-sections > .ed-doc { white-space: normal; display: flex; flex-direction: column; gap: 4px; }

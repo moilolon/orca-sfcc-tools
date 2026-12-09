@@ -12,6 +12,7 @@ import { PROBLEMS_DELAY_MS } from './problems'
 import { SIGNATURE_DELAY_MS, splitLabel } from './signature'
 import { FakeEngine, harness, located, READY, settle } from './testing'
 import type { DebugValue, Section } from './ui'
+import { MAX_DESCRIPTION, MAX_TEXT } from './words'
 
 const TEMPLATE = 'cartridges/app_garden_base/cartridge/templates/default/checks/editor.isml'
 const SCRIPT = 'cartridges/app_garden_base/cartridge/scripts/checks/editor.js'
@@ -382,7 +383,7 @@ test('the blocks are drawn: a description in a hover and in the completion list 
   engine.last('hover').resolve({ ...READY, hover: { ...member, description: DESCRIPTION } })
   await settle()
   assert.deepEqual(outline(drawn(h.ui.now().hover?.sections)), want)
-  // The completion list draws the selected item's description the same way.
+  // The completion list draws the selected item's description the same way: its first paragraph.
   const list = harness('var product = ProductMgr‸;', { requests: engine.requests, identity: located(SCRIPT), language: 'javascript' })
   list.type('.')
   const at = list.offset()
@@ -392,8 +393,58 @@ test('the blocks are drawn: a description in a hover and in the completion list 
   engine.last('hover').resolve({ ...READY, hover: { ...member, description: DESCRIPTION } })
   await settle()
   const lines = outline(drawn(list.ui.now().list?.description))
-  assert.deepEqual(lines.slice(-4), want.slice(-4))
+  assert.deepEqual(lines.slice(-1), [want[2]])
+  assert.ok(!lines.some((line) => line.startsWith('ed-doc-item') || line.startsWith('ed-doc-code')), lines.join('\n'))
   assert.ok(lines.every((line) => !line.includes('](') && !line.includes('**') && !line.includes('```')), lines.join('\n'))
+})
+
+/** An invented class page's description: `count` paragraphs of about 90 characters each. */
+const longDescription = (count: number): string =>
+  Array.from({ length: count }, (_, at) => `Paragraph ${at + 1} of an invented page, with words enough to wrap over a line or two.`).join('\n\n')
+
+/** The description a hover draws (its last section's blocks), each block's words. */
+async function hoverDescription(description: string): Promise<{ texts: string[]; link: string | null | undefined }> {
+  const engine = new FakeEngine()
+  const h = harness('ProductMgr.getProduct(id);', { requests: engine.requests, identity: located(SCRIPT), language: 'javascript' })
+  h.features.pointerRest(14, h.clock.now)
+  engine.last('hover').resolve({ ...READY, hover: { ...member, description } })
+  await settle()
+  const blocks = h.ui.now().hover?.sections.at(-1)?.blocks ?? []
+  return { texts: blocks.map((block) => block.runs.map((run) => run.text).join('')), link: h.ui.now().hover?.link }
+}
+
+test('a hover draws the whole description, past what a completion item shows; past its bound, it ends at a block with …', async () => {
+  // As long as the largest dw.* section today (10,340 characters), far past the 900 a hover once
+  // showed: every paragraph, none cut.
+  const long = longDescription(130)
+  assert.ok(long.length > 10_000 && long.length > 10 * MAX_TEXT)
+  const whole = await hoverDescription(long)
+  assert.equal(whole.texts.length, 130)
+  assert.equal(whole.texts.at(-1), 'Paragraph 130 of an invented page, with words enough to wrap over a line or two.')
+  assert.ok(whole.texts.every((text) => !text.includes('…')))
+  // Past the bound: whole paragraphs, the last of them ended with …, and the page still linked.
+  const count = Math.ceil(MAX_DESCRIPTION / 80) + 10
+  const cut = await hoverDescription(longDescription(count))
+  assert.ok(cut.texts.length > 130 && cut.texts.length < count, `${cut.texts.length} of ${count}`)
+  assert.ok(cut.texts.join('').length <= MAX_DESCRIPTION + 1)
+  const last = cut.texts.length
+  assert.equal(cut.texts.at(-1), `Paragraph ${last} of an invented page, with words enough to wrap over a line or two.…`, 'cut at a block’s end')
+  assert.equal(cut.link, 'https://developer.example.com/dw.catalog.ProductMgr')
+})
+
+test('a completion item’s description stays short: its first paragraph only', async () => {
+  const engine = new FakeEngine()
+  const h = harness('var product = ProductMgr‸;', { requests: engine.requests, identity: located(SCRIPT), language: 'javascript' })
+  h.type('.')
+  const at = h.offset()
+  engine.last('complete').resolve(completion([item('getProduct', 'method', 'getProduct(productID: String): Product')], at, at))
+  await settle()
+  h.clock.advance(DESCRIBE_DELAY_MS)
+  engine.last('hover').resolve({ ...READY, hover: { ...member, description: longDescription(40) } })
+  await settle()
+  const description = h.ui.now().list?.description?.at(-1)
+  assert.deepEqual(description?.blocks, [{ kind: 'paragraph', runs: [{ text: 'Paragraph 1 of an invented page, with words enough to wrap over a line or two.', code: false }] }])
+  assert.equal(h.ui.now().list?.link, 'https://developer.example.com/dw.catalog.ProductMgr', 'the rest is on its page')
 })
 
 test('hover by key (Mod+I) at the caret; Escape and a caret move close it; a text change drops a late answer', async () => {

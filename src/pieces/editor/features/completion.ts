@@ -306,7 +306,7 @@ export class CompletionController {
     try {
       const answer = await this.ctx.requests.hover({ ...plain(query), id: item.id })
       if (!current() || this.open !== open || open.shown[open.selected] !== item || !answer.hover) return
-      open.description = hoverSections(this.ctx.locale, answer.hover)
+      open.description = hoverSections(this.ctx.locale, answer.hover, false, true)
       open.link = item.link ?? hoverLink(answer.hover)
       // The item's own label and kind are on its row: the description adds what they do not say.
       if (open.link === null && open.description.length === 0) open.description = null

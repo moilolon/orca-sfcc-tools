@@ -4,7 +4,7 @@
 // text cut short in a link or in code, and the cut to a pop-up's maximum. Nothing here is
 // Salesforce's text: the words are invented.
 import { assert, test } from 'orca/testing'
-import { blocksText, cutBlocks, readInline, readMarkdown, type Block } from './markdown'
+import { blocksText, cutAtBlock, cutBlocks, firstBlock, readInline, readMarkdown, type Block } from './markdown'
 
 /** Blocks as `[kind, text]`, code runs in backticks. */
 const shape = (blocks: Block[]) => blocks.map((block) => [block.kind, block.runs.map((run) => (run.code ? `\`${run.text}\`` : run.text)).join('')])
@@ -127,4 +127,28 @@ test('the whole text is read before it is cut to the maximum, the cut ended with
   // A link's address never counts: the words are cut, not the Markdown.
   const linked = readMarkdown(`${'[Word](/script-api/dw.garden.Word.md) '.repeat(40)}`)
   assert.equal(blocksText(cutBlocks(linked, 900)), blocksText(linked))
+})
+
+test('a cut at a block’s end keeps whole blocks while they fit, then …; a first block too long is cut inside', () => {
+  const blocks = readMarkdown(['A first line of words.', '', '- an item', '- another item', '', '```', 'var a = 1;', '```', '', 'A last line.'].join('\n'))
+  assert.deepEqual(cutAtBlock(blocks, 1000), blocks, 'everything fits: nothing changes')
+  // 22 + 7 + 12 = 41 characters of words: the code block (10) does not fit in 45.
+  assert.deepEqual(shape(cutAtBlock(blocks, 45)), [
+    ['paragraph', 'A first line of words.'],
+    ['item', 'an item'],
+    ['item', 'another item…']
+  ])
+  // After a code block, the … is a paragraph of its own: code is never written into.
+  assert.deepEqual(shape(cutAtBlock(blocks, 52)).slice(-2), [
+    ['code', '`var a = 1;`'],
+    ['paragraph', '…']
+  ])
+  // A first block that alone is too long is cut inside, so something shows.
+  assert.deepEqual(shape(cutAtBlock(blocks, 10)), [['paragraph', 'A first l…']])
+})
+
+test('a short description is the first block only, whole, or cut inside when it alone is too long', () => {
+  const blocks = readMarkdown(['Finds a plant by its `id`.', '', 'More words the list does not need.'].join('\n'))
+  assert.deepEqual(shape(firstBlock(blocks, 900)), [['paragraph', 'Finds a plant by its `id`.']])
+  assert.deepEqual(shape(firstBlock(readMarkdown('A very long first paragraph.'), 10)), [['paragraph', 'A very lo…']])
 })

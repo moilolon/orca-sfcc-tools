@@ -5,15 +5,23 @@ import { t } from '../../../core/i18n'
 import { messages as engineMessages, ismlTagDescription, problemMessage, type EngineMessageKey } from '../../engine/i18n'
 import type { CompletionKind, EngineHoverResult, Problem, Target } from '../../engine/protocol'
 import { messages } from '../i18n'
-import { blocksText, cutBlocks, readMarkdown } from './markdown'
+import { blocksText, cutAtBlock, firstBlock, readMarkdown } from './markdown'
 import type { ListItemView, Section } from './ui'
 
 export type EditorWord = keyof (typeof messages)['en']
 
 /** The most entries a hover lists of one kind (copies, definitions, steps); the rest are counted. */
 export const HOVER_ENTRIES = 8
-/** The longest description, JSDoc or value a pop-up shows, in characters of its words. */
+/** The longest JSDoc, value or short description a pop-up shows, in characters of its words. */
 export const MAX_TEXT = 900
+/**
+ * The longest `dw.*` description a hover shows, in characters of its words, cut at a block's end.
+ * Measured on Script API 26.10 (505 pages, 8,515 class and member sections), the largest drawn is
+ * 10,340 characters in 42 blocks (a member of `dw.crypto.Cipher`), the largest class's 7,169: so
+ * every section shows whole today, with half as much again to grow, while a page that grew without
+ * bound still draws at once.
+ */
+export const MAX_DESCRIPTION = 16_000
 
 export const word = (locale: string, key: EditorWord, vars?: Record<string, string | number>): string => t(messages, locale, key, vars)
 export const engineWord = (locale: string, key: EngineMessageKey, vars?: Record<string, string | number>): string => t(engineMessages, locale, key, vars)
@@ -29,15 +37,18 @@ const cut = (text: string, max = MAX_TEXT): string => {
 }
 
 /**
- * A `dw.*` description, read whole from its Markdown and then cut to `MAX_TEXT`; null when it holds
- * no words. Whatever the text, it is drawn: should reading it ever fail, its plain text is shown.
+ * A `dw.*` description, read whole from its Markdown: whole, cut at a block's end past
+ * `MAX_DESCRIPTION` (a hover's, which scrolls), or (`brief`) its first block only, within
+ * `MAX_TEXT` (a completion item's). Null when it holds no words. Whatever the text, it is drawn:
+ * should reading it ever fail, its plain text is shown.
  */
-export function descriptionSection(markdown: string): Section | null {
+export function descriptionSection(markdown: string, brief = false): Section | null {
   let blocks: ReturnType<typeof readMarkdown>
   try {
-    blocks = cutBlocks(readMarkdown(markdown), MAX_TEXT)
+    const read = readMarkdown(markdown)
+    blocks = brief ? firstBlock(read, MAX_TEXT) : cutAtBlock(read, MAX_DESCRIPTION)
   } catch {
-    const plain = cut(markdown.replace(/\s+/g, ' '))
+    const plain = cut(markdown.replace(/\s+/g, ' '), brief ? MAX_TEXT : MAX_DESCRIPTION)
     blocks = plain ? [{ kind: 'paragraph', runs: [{ text: plain, code: false }] }] : []
   }
   const text = blocksText(blocks)
@@ -73,12 +84,12 @@ function copy(locale: string, storefront: string | null, path: string | null): S
 
 /**
  * A hover's sections. `describing`: the description of a `dw.*` class or member is still being
- * read, and comes in a later answer.
+ * read, and comes in a later answer. `brief`: its first paragraph only, for a completion item.
  */
-export function hoverSections(locale: string, hover: EngineHoverResult, describing = false): Section[] {
+export function hoverSections(locale: string, hover: EngineHoverResult, describing = false, brief = false): Section[] {
   const out: Section[] = []
   const description = (): void => {
-    const read = hover.description ? descriptionSection(hover.description) : null
+    const read = hover.description ? descriptionSection(hover.description, brief) : null
     if (read) out.push(read)
     else if (describing) out.push({ tone: 'muted', text: word(locale, 'readingDescription') })
     else if (hover.descriptionError) out.push({ tone: 'muted', text: engineCode(locale, hover.descriptionError, 'describe_failed') })
