@@ -1,9 +1,11 @@
 // XML one line at a time (site archives, metadata, `.project`): tags, attributes, quoted values,
 // comments, CDATA, processing instructions and declarations, and entities in text. The state is
 // one word: `x` text, `t` inside a tag, `q"`/`q'` a quoted value in a tag, `c` a comment, `d` a
-// CDATA section, `p` a processing instruction, `!` a declaration. Coloured as Orca's editor does
-// (Monaco's XML grammar): a CDATA section and the text plain, a value with its quotes apart from a
-// script's string, the `<`, `>` and `=` of a tag as XML's delimiters.
+// CDATA section, `p` and `!` a processing instruction or a declaration with no name. Coloured as
+// Orca's editor does (Monaco's XML grammar): a CDATA section and the text plain, a value with its
+// quotes apart from a script's string, the `<`, `</`, `>`, `/>`'s `>` and `?>` of a tag as XML's
+// delimiters and its `=` plain. `<?xml …?>` and `<!DOCTYPE …>` are read as tags: `<?` or `<!` a
+// delimiter, the name a metatag, then attributes and values as in any tag.
 import { C, push, XML_DELIM, type LineLexer, type LineTokens } from './tokens'
 
 const NAME = /[A-Za-z_:][\w:.-]*/y
@@ -53,7 +55,8 @@ export function lexXmlLine(text: string, state: string): { tokens: LineTokens; s
         i += width
         mode = 'x'
       } else if (c === '=') {
-        push(out, i, i + 1, XML_DELIM)
+        // Monaco gives the `=` of an attribute no colour of its own.
+        push(out, i, i + 1, C.plain)
         i++
       } else if (c === '"' || c === "'") {
         push(out, i, i + 1, C.value)
@@ -93,12 +96,16 @@ export function lexXmlLine(text: string, state: string): { tokens: LineTokens; s
         mode = 'd'
         continue
       }
-      if (text.startsWith('<?', i)) {
-        mode = 'p'
-        continue
-      }
-      if (text[i + 1] === '!') {
-        mode = '!'
+      if (text[i + 1] === '?' || text[i + 1] === '!') {
+        // `<?name` and `<!name`: a delimiter, a metatag, then the rest as a tag's attributes.
+        NAME.lastIndex = i + 2
+        const named = NAME.exec(text)
+        if (named) {
+          push(out, i, i + 2, XML_DELIM)
+          push(out, i + 2, i + 2 + named[0].length, C.meta)
+          i += 2 + named[0].length
+          mode = 't'
+        } else mode = text[i + 1] === '?' ? 'p' : '!'
         continue
       }
       const end = text[i + 1] === '/' ? i + 2 : i + 1

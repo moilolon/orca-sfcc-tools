@@ -28,9 +28,18 @@ const cut = (text: string, max = MAX_TEXT): string => {
   return plain.length <= max ? plain : `${plain.slice(0, max - 1).trimEnd()}…`
 }
 
-/** A `dw.*` description, read whole from its Markdown and then cut to `MAX_TEXT`; null when it holds no words. */
+/**
+ * A `dw.*` description, read whole from its Markdown and then cut to `MAX_TEXT`; null when it holds
+ * no words. Whatever the text, it is drawn: should reading it ever fail, its plain text is shown.
+ */
 export function descriptionSection(markdown: string): Section | null {
-  const blocks = cutBlocks(readMarkdown(markdown), MAX_TEXT)
+  let blocks: ReturnType<typeof readMarkdown>
+  try {
+    blocks = cutBlocks(readMarkdown(markdown), MAX_TEXT)
+  } catch {
+    const plain = cut(markdown.replace(/\s+/g, ' '))
+    blocks = plain ? [{ kind: 'paragraph', runs: [{ text: plain, code: false }] }] : []
+  }
   const text = blocksText(blocks)
   return text ? { tone: 'text', text, blocks } : null
 }

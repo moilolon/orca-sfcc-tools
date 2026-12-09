@@ -258,8 +258,35 @@ function completeScript(ctx: QueryContext, analysis: Analysis, root: Root, offse
     return none(offset)
   }
   const member = completeMember(ctx, analysis, root, types, offset)
-  if (member.context === 'none' && analysis.kind === 'template') return completeName(ctx, analysis, offset) ?? member
+  if (member.context === 'none' && analysis.kind === 'template') return completeName(ctx, analysis, root, offset) ?? member
   return member
+}
+
+/** Whether an offset is inside a comment: after its opening, before its end (a line's, or an unclosed one's, included). */
+function inComment(analysis: Analysis, offset: number): boolean {
+  for (const comment of analysis.comments) {
+    if (comment.start >= offset) break
+    if (offset < comment.end) return true
+    if (offset === comment.end && (comment.kind === 'line' || !analysis.text.startsWith('*/', comment.end - 2))) return true
+  }
+  return false
+}
+
+/**
+ * Whether the innermost node at an offset is no place for a name: inside a string or a regular
+ * expression (its flags included), or an object's key written before a `:`.
+ */
+function notAName(path: readonly AST.Node[], text: string, offset: number): boolean {
+  const node = path[path.length - 1]
+  if (!node) return false
+  if (node.type === 'Literal' && node.kind === 'regex') return node.start < offset
+  if (node.type === 'Literal' && node.kind === 'string') {
+    const closed = node.end - node.start >= 2 && text[node.end - 1] === text[node.start]
+    return node.start < offset && (offset < node.end || !closed)
+  }
+  if (node.type === 'TemplateLiteral') return node.start < offset && offset < node.end
+  const parent = path[path.length - 2]
+  return parent?.type === 'Property' && parent.key === node && !parent.computed && !parent.shorthand
 }
 
 /** The names a template's JavaScript reads without declaring them, offered at the start of a name. */
@@ -272,14 +299,16 @@ const TEMPLATE_GLOBAL_CLASSES: Readonly<Record<string, string>> = { Resource: 'd
  * At the start of a name in a template's JavaScript (an empty `${`, the start of an expression, a
  * name being typed that no dot follows): the template's own names visible there (`<isset>`, an
  * `<isloop>`'s, an `<isscript>`'s), then what every template can read. Null when the offset is
- * not at a name: after a dot, inside a number, on a name being declared.
+ * not at a name: after a dot, inside a number, on a name being declared, inside a comment, a
+ * string or a regular expression, on an object's key.
  */
-function completeName(ctx: QueryContext, analysis: Analysis, offset: number): Completion | null {
+function completeName(ctx: QueryContext, analysis: Analysis, root: Root, offset: number): Completion | null {
   const text = analysis.text
   const word = wordAround(text, offset)
   let before = word.start - 1
   while (before >= 0 && /\s/.test(text[before])) before--
   if (text[before] === '.' || /^\d/.test(word.prefix) || analysis.declarations.has(word.start)) return null
+  if (inComment(analysis, offset) || notAName(pathAt(root.node, offset), text, offset)) return null
   const own = new Map<string, CompletionItem>()
   const scopes = analysis.facts.scopes
   for (const declaration of analysis.facts.declarations) {

@@ -49,9 +49,30 @@ test('JavaScript: what Orca colours as a keyword, a type or plain', () => {
 })
 
 test('XML: the / of an empty tag is the tag’s, its > a delimiter; a declaration and an entity', () => {
-  const [line] = lexAll(LEXERS.xml, '<field formid="a"/><!DOCTYPE x>')
+  const [line] = lexAll(LEXERS.xml, '<field formid="a"/> <!DOCTYPE x>')
   assert.ok(has(line, '/', 'tag') && has(line, '>', 'xml-delim'))
-  assert.ok(has(line, '<!DOCTYPE x>', 'meta'))
+  // As Monaco reads a declaration: `<!` a delimiter, its name a metatag, the rest as attributes.
+  assert.deepEqual(line.slice(-4), [['<!', 'xml-delim'], ['DOCTYPE', 'meta'], ['x', 'attr'], ['>', 'xml-delim']])
+})
+
+test('XML: a declaration is coloured by its parts and the = of an attribute is plain, as Monaco does', () => {
+  const [line] = lexAll(LEXERS.xml, '<?xml version="1.0" encoding="UTF-8"?>')
+  assert.deepEqual(line, [
+    ['<?', 'xml-delim'],
+    ['xml', 'meta'],
+    ['version', 'attr'],
+    ['=', 'plain'],
+    ['"1.0"', 'value'],
+    ['encoding', 'attr'],
+    ['=', 'plain'],
+    ['"UTF-8"', 'value'],
+    ['?>', 'xml-delim']
+  ])
+  const [tag] = lexAll(LEXERS.xml, '<a b = "c">')
+  assert.ok(has(tag, '=', 'plain'))
+  assert.deepEqual(tag.filter(([, c]) => c === 'xml-delim'), [['<', 'xml-delim'], ['>', 'xml-delim']])
+  // With no name after it, a declaration or an instruction stays one metatag to its end.
+  assert.deepEqual(lexAll(LEXERS.xml, '<? x ?>')[0], [['<? x ?>', 'meta']])
 })
 
 test('JavaScript: a block comment and a template literal go on to the next lines', () => {
@@ -126,9 +147,9 @@ test('XML: declarations, tags, attributes, entities, comments and CDATA across l
     LEXERS.xml,
     ['<?xml version="1.0" encoding="UTF-8"?>', '<metadata xmlns="http://www.example.com/x">', '  <!-- a', '  b --><name>A &amp; B</name>', '  <![CDATA[ raw', ' ]]></metadata>'].join('\n')
   )
-  assert.ok(lines[0].every(([, c]) => c === 'meta'))
+  assert.ok(has(lines[0], 'xml', 'meta') && has(lines[0], 'version', 'attr') && has(lines[0], '?>', 'xml-delim'))
   assert.ok(has(lines[1], 'metadata', 'tag') && has(lines[1], 'xmlns', 'attr') && has(lines[1], '"http://www.example.com/x"', 'value'))
-  assert.ok(has(lines[1], '<', 'xml-delim') && has(lines[1], '=', 'xml-delim') && has(lines[1], '>', 'xml-delim'))
+  assert.ok(has(lines[1], '<', 'xml-delim') && has(lines[1], '=', 'plain') && has(lines[1], '>', 'xml-delim'))
   assert.ok(has(lines[3], '  b -->', 'comment') && has(lines[3], '&amp;', 'escape') && has(lines[3], 'name', 'tag'))
   assert.ok(has(lines[4], '  <![CDATA[ raw', 'plain') && has(lines[5], ' ]]>', 'plain'), 'a CDATA section is plain, as in Orca')
   assert.deepEqual(lexXmlLine('<a', 'x').state, 't')

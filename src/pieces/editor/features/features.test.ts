@@ -5,12 +5,13 @@ import { assert, test } from 'orca/testing'
 import type { Completion, CompletionItem, EngineHoverResult, Problem, SignatureHelp } from '../../engine/protocol'
 import { REASK_DELAY_MS, DESCRIBE_DELAY_MS, filterItems, opensAfter } from './completion'
 import { NO_WORKSPACE, STAND_IN } from './document'
+import { drawSections, type DrawElement } from './dom'
 import { HINT_MS } from './features'
 import { featureKey, SHORTCUTS } from './keys'
 import { PROBLEMS_DELAY_MS } from './problems'
 import { SIGNATURE_DELAY_MS, splitLabel } from './signature'
 import { FakeEngine, harness, located, READY, settle } from './testing'
-import type { DebugValue } from './ui'
+import type { DebugValue, Section } from './ui'
 
 const TEMPLATE = 'cartridges/app_garden_base/cartridge/templates/default/checks/editor.isml'
 const SCRIPT = 'cartridges/app_garden_base/cartridge/scripts/checks/editor.js'
@@ -335,6 +336,64 @@ test('hover: the pointer rests on a name, the engine’s data is worded, and it 
   assert.ok(h.ui.now().hover, 'still inside')
   h.features.pointerMoved(2, false)
   assert.equal(h.ui.now().hover, null)
+})
+
+/** An element of the stand-in document: its tag (`#text` for a text node), class, text and children. */
+type Drawn = DrawElement & { tag: string; children: Drawn[] }
+
+/** Sections drawn by the pop-ups' own code into a stand-in document, as the frame draws them. */
+function drawn(sections: readonly Section[] | null | undefined): Drawn {
+  const element = (tag: string): Drawn => {
+    const node: Drawn = {
+      tag,
+      className: '',
+      textContent: null,
+      children: [],
+      appendChild: (child: object) => node.children.push(child as Drawn)
+    }
+    return node
+  }
+  return drawSections({ createElement: element, createTextNode: (text: string) => ({ ...element('#text'), textContent: text }) }, sections ?? [])
+}
+
+/** Each drawn element's class and its text, depth first; code spans as `` `text` ``. */
+function outline(node: Drawn): string[] {
+  const text = (each: Drawn): string => (each.tag === 'code' ? `\`${each.textContent}\`` : each.tag === '#text' ? (each.textContent ?? '') : each.children.map(text).join(''))
+  if (node.className.startsWith('ed-doc-') || node.tag !== 'div') return [`${node.className}: ${text(node)}`]
+  return node.className === 'ed-sections' || node.className === 'ed-doc' ? node.children.flatMap(outline) : [`${node.className || 'text'}: ${node.textContent}`]
+}
+
+const DESCRIPTION = [
+  'Finds the [product](/script-api/dw.catalog.Product.md) with the `id` given, **or** null.',
+  '',
+  '- one item',
+  '- an item with `code`',
+  '',
+  '```',
+  'var p = ProductMgr.getProduct(id);',
+  '```'
+].join('\n')
+
+test('the blocks are drawn: a description in a hover and in the completion list comes out as paragraphs, items and code, never as Markdown', async () => {
+  const want = ['ed-code: static getProduct(productID: String): Product', 'ed-muted: dw.catalog.ProductMgr', 'ed-doc-p: Finds the product with the `id` given, or null.', 'ed-doc-item: one item', 'ed-doc-item: an item with `code`', 'ed-doc-code: var p = ProductMgr.getProduct(id);']
+  const engine = new FakeEngine()
+  const h = harness('ProductMgr.getProduct(id);', { requests: engine.requests, identity: located(SCRIPT), language: 'javascript' })
+  h.features.pointerRest(14, h.clock.now)
+  engine.last('hover').resolve({ ...READY, hover: { ...member, description: DESCRIPTION } })
+  await settle()
+  assert.deepEqual(outline(drawn(h.ui.now().hover?.sections)), want)
+  // The completion list draws the selected item's description the same way.
+  const list = harness('var product = ProductMgr‸;', { requests: engine.requests, identity: located(SCRIPT), language: 'javascript' })
+  list.type('.')
+  const at = list.offset()
+  engine.last('complete').resolve(completion([item('getProduct', 'method', 'getProduct(productID: String): Product')], at, at))
+  await settle()
+  list.clock.advance(DESCRIBE_DELAY_MS)
+  engine.last('hover').resolve({ ...READY, hover: { ...member, description: DESCRIPTION } })
+  await settle()
+  const lines = outline(drawn(list.ui.now().list?.description))
+  assert.deepEqual(lines.slice(-4), want.slice(-4))
+  assert.ok(lines.every((line) => !line.includes('](') && !line.includes('**') && !line.includes('```')), lines.join('\n'))
 })
 
 test('hover by key (Mod+I) at the caret; Escape and a caret move close it; a text change drops a late answer', async () => {

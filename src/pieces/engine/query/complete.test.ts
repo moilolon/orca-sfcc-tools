@@ -335,3 +335,22 @@ test('complete 10. an empty ${ and the start of a name offer the template’s na
   assert.deepEqual(labels(await completeAt('<isscript>var p‸ = 1;</isscript>', TEMPLATE)), [])
   assert.equal((await completeAt('var total = p‸')).context, 'none')
 })
+
+test('complete 11. no names inside a comment, a string or a regular expression, nor on an object’s key', async () => {
+  const quiet = [
+    '<isscript>// pd‸</isscript>',
+    '<isscript>// pd‸\nvar a = 1;</isscript>',
+    '<isscript>/* pd‸ */</isscript>',
+    '<isscript>/* pd‸</isscript>',
+    '${/re‸/}',
+    '${/re/g‸}',
+    "${'pd‸'}",
+    '<isscript>var a = "pd‸</isscript>',
+    '<isscript>var o = { pd‸: 1 };</isscript>',
+    '<isscript>var o = { a: 1, pd‸: 2 };</isscript>'
+  ]
+  for (const text of quiet) assert.deepEqual(labels(await completeAt(text, TEMPLATE)), [], text)
+  // Right after a comment, a string or a regex, and in an object's value or shorthand, names are offered again.
+  const offered = ['<isscript>/* a */ pd‸</isscript>', '<isscript>// a\npd‸</isscript>', "${'a' + pd‸}", '<isscript>var o = { a: pd‸ };</isscript>', '<isscript>var o = { pd‸ };</isscript>']
+  for (const text of offered) assert.ok(labels(await completeAt(text, TEMPLATE)).includes('pdict'), text)
+})

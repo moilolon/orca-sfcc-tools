@@ -22,6 +22,60 @@ import { frameRequests, type EngineRequests } from './requests'
 import type { FeatureUi, HintView, HoverView, ListView, Section, SignatureView, ValueAt } from './ui'
 import { word } from './words'
 
+/** What drawing sections needs of a document: the frame's `document`, or a stand-in in a test. */
+export interface DrawDocument<E extends DrawElement> {
+  createElement(tag: 'div' | 'code'): E
+  createTextNode(text: string): object
+}
+
+/** What drawing sections needs of an element. */
+export interface DrawElement {
+  className: string
+  textContent: string | null
+  appendChild(child: object): unknown
+}
+
+/**
+ * Sections drawn as elements, every text with `textContent` or a text node: a section with blocks
+ * (a description read by markdown.ts) as its paragraphs, list items and code, each run of code in
+ * a `code` span; any other as one line in its tone.
+ */
+export function drawSections<E extends DrawElement>(doc: DrawDocument<E>, sections: readonly Section[]): E {
+  const box = doc.createElement('div')
+  box.className = 'ed-sections'
+  for (const section of sections) {
+    if (section.blocks) {
+      box.appendChild(drawBlocks(doc, section.blocks))
+      continue
+    }
+    const line = doc.createElement('div')
+    line.className = section.tone === 'code' ? 'ed-code' : section.tone === 'muted' ? 'ed-muted' : section.tone === 'text' ? '' : `ed-tone-${section.tone}`
+    line.textContent = section.text
+    box.appendChild(line)
+  }
+  return box
+}
+
+/** A description's blocks: paragraphs, list items and code, each run's text as a text node or a code span. */
+function drawBlocks<E extends DrawElement>(doc: DrawDocument<E>, blocks: readonly Block[]): E {
+  const box = doc.createElement('div')
+  box.className = 'ed-doc'
+  for (const block of blocks) {
+    const element = doc.createElement('div')
+    element.className = block.kind === 'code' ? 'ed-doc-code' : block.kind === 'item' ? 'ed-doc-item' : 'ed-doc-p'
+    for (const run of block.runs) {
+      if (run.code && block.kind !== 'code') {
+        const code = doc.createElement('code')
+        code.className = 'ed-doc-run'
+        code.textContent = run.text
+        element.appendChild(code)
+      } else element.appendChild(doc.createTextNode(run.text))
+    }
+    box.appendChild(element)
+  }
+  return box
+}
+
 /** The answers' times kept per feature, for a live check (`latency()`). */
 export const KEPT_TIMES = 50
 
@@ -151,40 +205,8 @@ export class PopupLayer implements FeatureUi {
     for (const [name, { anchor, below }] of this.anchors) this.place(name, anchor, below)
   }
 
-  private sections(sections: readonly Section[]): HTMLDivElement {
-    const box = document.createElement('div')
-    box.className = 'ed-sections'
-    for (const section of sections) {
-      if (section.blocks) {
-        box.appendChild(this.blocks(section.blocks))
-        continue
-      }
-      const line = document.createElement('div')
-      line.className = section.tone === 'code' ? 'ed-code' : section.tone === 'muted' ? 'ed-muted' : section.tone === 'text' ? '' : `ed-tone-${section.tone}`
-      line.textContent = section.text
-      box.appendChild(line)
-    }
-    return box
-  }
-
-  /** A description's blocks: paragraphs, list items and code, each run's text as a text node or a code span. */
-  private blocks(blocks: readonly Block[]): HTMLDivElement {
-    const box = document.createElement('div')
-    box.className = 'ed-doc'
-    for (const block of blocks) {
-      const element = document.createElement('div')
-      element.className = block.kind === 'code' ? 'ed-doc-code' : block.kind === 'item' ? 'ed-doc-item' : 'ed-doc-p'
-      for (const run of block.runs) {
-        if (run.code && block.kind !== 'code') {
-          const code = document.createElement('code')
-          code.className = 'ed-doc-run'
-          code.textContent = run.text
-          element.appendChild(code)
-        } else element.appendChild(document.createTextNode(run.text))
-      }
-      box.appendChild(element)
-    }
-    return box
+  private sections(sections: readonly Section[]): HTMLElement {
+    return drawSections(document, sections)
   }
 
   /** The button that opens a documentation page outside Orca, in a row of its own; none without a shell. */
