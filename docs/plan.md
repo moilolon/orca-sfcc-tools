@@ -917,53 +917,74 @@ the sandbox with the file chosen, with the plugin loaded, shows its errors and n
 ### Phase 14. Names that cannot be confirmed
 
 **Scope.** A checkout whose storefronts all name a cartridge it does not hold (one kept in
-another repository) gets no warning today for a template, a resource key or a bundle that
-exists nowhere: by the rule of no false warnings nothing is looked for on such a path, and only
-the Problems view's notice says so. The owner chose to be told anyway, marked as not confirmed:
+another repository) gets no warning today for a template, a resource key, a bundle or a form
+include that exists nowhere: by the rule of no false warnings nothing is looked for on such a
+path, and only the Problems view's notice says so. Phase 10's first round reported such a
+resource key (`resource_unconfirmed`, as `info`, naming the cartridges) and the owner had it
+removed for the notice; with the notice seen on a real checkout, the owner now asks to be told,
+in another form: a severity of its own, a filter apart, never a notification, templates,
+bundles and form includes too, and a count where there were names.
 
-- On a storefront whose path names cartridges the checkout lacks, a template, a resource key or
-  a bundle that no cartridge of that path present in the checkout has is reported with a code
-  of its own (`template_unconfirmed`, `resource_unconfirmed`, `bundle_unconfirmed`), of a new
-  severity below `info`, `unconfirmed`. Its words say it was not found in this checkout and may
-  be in a cartridge that is not here, and how many of the path's cartridges are missing; never
-  that it does not exist.
-- A name found on any complete path, or in any cartridge present, is reported as today. Custom
-  attributes, site preferences and routes are as today: this phase adds nothing for them.
-- **Problems view:** they are a filter of their own, left out of the counts of errors and
-  warnings and of *All* until chosen; the notice stays, saying that such names are listed as
-  not confirmed.
+- **The rule, written once.** A name a file uses is *unconfirmed* when all of these hold: the
+  file's cartridge is on at least one storefront path; every path it is on names a cartridge
+  the checkout lacks; no cartridge of those paths that is present has the name; and no
+  cartridge the checkout holds, on a path or not, has it. Otherwise everything is as today: a
+  file on a complete path that lacks the name and an incomplete one keeps its `*_partial`; a
+  file on no path gets nothing; a name some cartridge present has gets nothing.
+- **Codes:** `template_unconfirmed`, `resource_unconfirmed`, `bundle_unconfirmed` and
+  `form_include_unconfirmed`, of a new severity below `info`, `unconfirmed`. The words say the
+  name was not found in this checkout and may be in a cartridge that is not here, with how many:
+  the number of distinct missing cartridges across the file's paths, never their names; never
+  that the name does not exist. Custom attributes, site preferences and routes are as today.
+- **Counted apart.** A file's unconfirmed problems are cut at a cap of their own, after its
+  others, so they never push an error or a warning past `MAX_FILE_PROBLEMS`. They are never
+  counted for a notification, alone or beside others (`newProblems` leaves them out).
+- **Problems view:** a filter of their own with its own count. *All*, the counts of errors and
+  warnings, a file's worst severity and the number of files never include them: a file with
+  only unconfirmed problems is listed under their filter alone. The notice stays, its words
+  (both languages, within `NOTICE_MAX_CHARS`) saying that such names are listed as not
+  confirmed; with nothing else found, the empty state under *All* says so without contradicting
+  it. The filter and the rows are drawn with what phase 12.2 left.
 - **Editor:** a dotted underline in a muted colour, told from a warning's without colour too,
-  and the hover says the same words.
-- **Never a notification:** a save or a watcher's batch that brings only such problems tells
-  nothing.
+  and the hover's section for it says the same words.
+- **First, the numbers.** Before anything is drawn, the implementer counts on the real checkout
+  (read-only, printing numbers only) how many names the rule gives, per code, and the owner
+  sees them: the phase goes on only with the owner's yes to that amount.
 
 **Out.** Reading a cartridge the checkout lacks from anywhere else (another folder, a git ref,
 the sandbox); a setting to turn the rule on or off.
 
-**Files.** `src/pieces/engine/problems/` (`code.ts`, `lookup.ts`, `analyse.ts`, `list.ts`, the
-codes and severities), the engine's `i18n.ts`, `section.tsx`, `scenarios.ts`, `protocol.ts` and
-`worker.ts` (the filter, the counts, no notification), `src/pieces/editor/features/problems.ts`
-and `styles.ts` for the underline, the fixtures of `fixtures/problems/`, tests beside each,
-`CLAUDE.md` (the rule *No false warnings* says what an unconfirmed name is).
+**Files.** `src/pieces/engine/problems/` (`problem.ts` for the severity, the codes, the counts
+and `newProblems`; `lookup.ts`; `code.ts`; `forms.ts`; `analyse.ts`; `checkout.ts`; `list.ts`),
+the engine's `index.ts`, `i18n.ts`, `section.tsx`, `scenarios.ts`, `protocol.ts` and `worker.ts`;
+in the editor, `surface/view.ts` (the underline's tones), `features/problems.ts`,
+`features/ui.ts`, `features/words.ts`, `features/dom.ts` and `styles.ts`; the fixtures of
+`fixtures/problems/`; tests beside each; `CLAUDE.md` (the rule *No false warnings*, the
+paragraph on the notice of the paths not checked, and *Panel look*'s line on it).
 
-**Contract.** `presence` of `lookup.ts` answers three ways for a path (has it, lacks it, cannot
-tell), and only "cannot tell" on every path that reaches the file, with the name in no
-cartridge present, makes an unconfirmed problem. No existing code changes its meaning or its
-severity, so a checkout with complete paths reports exactly what it does today: a test runs the
-whole of `fixtures/problems/` before and after and compares.
+**Contract.** `presence` of `lookup.ts` gets a result kind of its own for it, apart from `doubt`
+(a file on no path) and from `found`, which today also stands for "in doubt on every path". No
+existing code changes its meaning or its severity: the problems of `fixtures/problems/` as they
+are today are committed as an expected list first, and a test compares against it after, the
+new codes aside.
 
 **Accepted when.** Tests over an invented checkout with one complete path and one that names a
-missing cartridge: the name missing everywhere is a warning on the first and unconfirmed on the
-second, the name present in a cartridge of the second is nothing; no notification for them; the
-view's scenario with the filter chosen, captured, opened and looked at; with the plugin loaded
-on the real checkout (read-only), the owner sees them listed and underlined, and the time of a
-pass stays within phase 6.5's bound.
+missing cartridge, by file: a file on the complete path only (the name missing everywhere is a
+warning, as today), one on the incomplete path only (unconfirmed), one on both (`*_partial`,
+unchanged), a name present in a cartridge of the incomplete path (nothing), a name present only
+in a cartridge on no path (nothing), a file on no path (nothing); the cap of their own, with a
+warning kept in a file past it; no notification, alone or mixed; the expected list unchanged;
+`posts.test.ts` and the engine's timing tests still pass; the view's scenario with the filter
+chosen, captured, opened and looked at; with the plugin loaded on the real checkout
+(read-only), the owner sees them listed and underlined, and the report gives its `analysisMs`
+before and after.
 
-**Spikes.** None. **Depends on** phase 12.2 (the Problems view) and 11.1 (`styles.ts`).
+**Spikes.** None. **Depends on** phase 12.2 (the Problems view) and 11 (the editor's styles and
+surface).
 
 **Risks.** Noise: a project that keeps many templates and bundles in the cartridges it lacks
-gets a long list. It is why they are a filter apart and never a notification; the phase's
-report says how many the real checkout gives.
+gets a long list. It is why they are counted apart, a filter apart and never a notification,
+and why the owner sees the numbers first.
 
 ## 7. Task graph
 
@@ -1003,7 +1024,7 @@ graph TD
   P122 --> P13[13 The service logs]
   S14[S14 Service logs] --> P13
   P122 --> P14[14 Names that cannot be confirmed]
-  P13 --> P14
+  P113 --> P14
 ```
 
 Every phase node stands for the same chain: implementer, reviewer, fixer until the reviewer
@@ -1016,8 +1037,7 @@ approves, live check, merge, report.
 | Then | 11.3 | the owner folding |
 | Then | 12.1, S14 | the owner checking the setup view |
 | Then | 12.2 | the owner checking each view |
-| Then | 13 | the owner reading the sandbox's service log |
-| Last | 14 | the owner looking at the unconfirmed names in the view and the editor |
+| Last | 13, 14 | the owner reading the sandbox's service log; the owner's yes to 14's numbers, then looking at the unconfirmed names in the view and the editor. The second to finish brings `main` in (`CLAUDE.md`) |
 
 At the end of each phase the owner gets: what went in, the proof (check output and capture),
 what was not verified, the problems found and what comes next.
