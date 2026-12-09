@@ -305,6 +305,38 @@ test('an edit the watcher sees, an agent’s, is analysed and told the same way,
   assert.equal(notices().length, 1)
 })
 
+test('a site archive that changes which storefront paths name an absent cartridge, and no problem, is posted, so the view reads the notice again', async () => {
+  const files = problemFiles()
+  const { worker, analysed, watched, fire, list } = await mount(hostFor('w-shop'), { 'C:/work/shop': files })
+  const before = await analysed()
+  assert.deepEqual(before.unchecked, { affected: 0, storefronts: 2 })
+  const posts = () => worker.posts.filter((post) => post.event === 'engine.problems.changed').length
+  const posted = posts()
+  // A third storefront whose path holds only a cartridge the checkout lacks: no file is on it.
+  const THIRD = 'sites/site_template/sites/GardenThird/site.xml'
+  const shop = (await files.read('sites/site_template/sites/GardenShop/site.xml')) ?? ''
+  files.set(THIRD, shop.replace('site-id="GardenShop"', 'site-id="GardenThird"').replace(/<custom-cartridges>[^<]*</, '<custom-cartridges>int_garden_gone<'), 5)
+  watched[0].onChange(THIRD)
+  fire(DEBOUNCE_MS)
+  await settle()
+  const added = await analysed()
+  assert.deepEqual(added.unchecked, { affected: 1, storefronts: 3 })
+  assert.deepEqual(added.counts, before.counts)
+  for (let i = 0; i < 50 && posts() === posted; i++) await settle()
+  assert.equal(posts(), posted + 1)
+  // Fixed (the archive removed): posted again, the notice gone.
+  files.delete(THIRD)
+  watched[0].onChange(THIRD)
+  fire(DEBOUNCE_MS)
+  await settle()
+  const fixed = await analysed()
+  assert.deepEqual(fixed.unchecked, { affected: 0, storefronts: 2 })
+  assert.deepEqual(fixed.counts, before.counts)
+  for (let i = 0; i < 50 && posts() === posted + 1; i++) await settle()
+  assert.equal(posts(), posted + 2)
+  assert.deepEqual((await list()).unchecked, { affected: 0, storefronts: 2 })
+})
+
 test('the first pass tells nothing: every problem found then is old', async () => {
   const { analysed, notices } = await mount(hostFor('w-shop'), { 'C:/work/shop': problemFiles() })
   await analysed()

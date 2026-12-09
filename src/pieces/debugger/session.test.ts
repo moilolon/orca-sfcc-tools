@@ -343,6 +343,52 @@ test('the instance ending the session (terminated) ends it with the adapter’s 
   assert.deepEqual([session.snapshot().reason, session.snapshot().message], ['terminated', 'Script debugger was disabled on ***'])
 })
 
+test('live run: removing the last breakpoint while halted sends one setBreakpoints with none, and nothing that ends the session', async () => {
+  const { adapter, session } = await attached({ ...CONFIG, threads: [{ id: 7, name: 'Thread 7' }] })
+  await session.syncFile({ path: 'cartridges/app_example/cartridge/scripts/a.js', lines: [] })
+  adapter.last.event('stopped', { reason: 'breakpoint', threadId: 7 })
+  await until(() => session.snapshot().frames.length > 0, 'the stack')
+  const before = adapter.last.requests.length
+  // The last breakpoint goes: the plugin asks the adapter for this file's lines, now none.
+  await session.syncFile({ path: PAGE, lines: [] })
+  const sent = adapter.last.requests.slice(before)
+  assert.deepEqual(
+    sent.map((request) => [request.command, request.arguments]),
+    [['setBreakpoints', { source: { path: PAGE_ABSOLUTE }, breakpoints: [], lines: [] }]]
+  )
+  // No disconnect, terminate or pause: b2c 2.11 turns it into DELETE /breakpoints alone, and keeps
+  // the client alive by itself (POST /threads/reset every 15 s, GET /threads every 500 ms).
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.ok(!adapter.last.commands.some((command) => ['disconnect', 'terminate', 'pause'].includes(command)))
+  assert.equal(adapter.last.ended, false)
+  assert.equal(session.snapshot().status, 'halted')
+  assert.deepEqual(session.snapshot().verified, {})
+})
+
+test('live run: the sandbox dropping the debugger client ends the session as debugger_disabled, its words kept though they come with terminated', async () => {
+  const { adapter, session } = await attached()
+  adapter.last.event('stopped', { reason: 'breakpoint', threadId: 7 })
+  // b2c's adapter writes its line and `terminated` back to back, as one chunk.
+  adapter.last.event('output', { category: 'important', output: 'Debugger was disabled externally\n' })
+  adapter.last.event('terminated')
+  await until(() => session.snapshot().status === 'ended', 'ended')
+  assert.deepEqual([session.snapshot().reason, session.snapshot().message], ['debugger_disabled', 'Debugger was disabled externally'])
+  // Only b2c's own line, in its category, is a sign of it: not another category, nor a line that
+  // holds it among other words.
+  for (const [category, output] of [
+    ['console', 'Debugger was disabled externally'],
+    ['important', 'Script debugger was disabled on the instance'],
+    ['important', 'Debugger was disabled externally by a job'],
+    ['stderr', 'Debugger was disabled externally']
+  ]) {
+    const other = await attached()
+    other.adapter.last.event('output', { category, output })
+    other.adapter.last.event('terminated')
+    await until(() => other.session.snapshot().status === 'ended', 'ended')
+    assert.equal(other.session.snapshot().reason, 'terminated', `${category}: ${output}`)
+  }
+})
+
 test('the terminated path still disconnects, and an answered disconnect clears the flag', async () => {
   const { adapter, session, flag } = await attached()
   adapter.last.event('terminated')

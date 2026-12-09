@@ -2,7 +2,7 @@
 // that Orca would drop none of their props.
 import { atom, Button, Code, derived, read, RelativeTime, set, Text, type OrcaNode } from 'orca'
 import { afterEach, assert, mount, test, type TestPanel } from 'orca/testing'
-import { Actions, Empty, ErrorState, Group, LabelledRow, ListRow, MaskedText, memo, MAX_ROWS, Notice, NOTICE_ICONS, NoticeLine, PAGE_SIZE, placeholderParts, ShowMore, StateBadge, StateMark, TONES, type StateTone } from './ui'
+import { Actions, Empty, ErrorState, Group, LabelledRow, ListRow, MaskedText, memo, MARK_WIDTH, MAX_ROWS, Notice, NOTICE_ICONS, NoticeLine, PAGE_SIZE, placeholderParts, ShowMore, StateBadge, StateMark, TONES, type StateTone } from './ui'
 
 let panel: TestPanel | undefined
 afterEach(() => panel?.unmount())
@@ -28,18 +28,26 @@ test('StateBadge draws its words in the tone’s colour', async () => {
   assert.equal(badge?.props.tone, 'warning')
 })
 
-test('StateMark is a dot, a hollow ring when off, a spinner while busy, all the same width', async () => {
+test('StateMark is a dot, a hollow ring when off, a spinner while busy, Orca’s success badge when ok, all the same width', async () => {
   /** The mark itself, inside the box that gives every mark one width. */
   const markOf = (shown: TestPanel) => {
     const frame = shown.tree()
     assert.ok(frame && typeof frame === 'object', 'drawn')
     assert.equal(frame.type, 'Box')
-    assert.equal(frame.props?.width, 16)
+    assert.equal(frame.props?.width, MARK_WIDTH)
     assert.equal(frame.props?.shrink, false)
     return shown.findAll({ type: 'Box' }).find((box) => box.props.width === 10)
   }
+  // Live run: ok was a Box tinted success, which Orca draws in faint tints, grey beside "Ready".
+  // It is Orca's success badge with no words: a solid green dot in a small outline.
   let shown = await draw(() => <StateMark tone="ok" />)
-  assert.deepEqual({ ...markOf(shown)?.props }, { width: 10, height: 10, radius: 'full', border: 'success', background: 'success' })
+  assert.equal(markOf(shown), undefined)
+  const badge = shown.find({ type: 'Badge' })
+  assert.equal(badge?.props.tone, 'success')
+  assert.equal(shown.findAll({ type: 'Text' }).length, 0, 'no words: the text beside it says the state')
+  shown.unmount()
+  shown = await draw(() => <StateMark tone="attention" />)
+  assert.deepEqual({ ...markOf(shown)?.props }, { width: 10, height: 10, radius: 'full', border: 'warning', background: 'warning' })
   shown.unmount()
   shown = await draw(() => <StateMark tone="failed" />)
   assert.equal(markOf(shown)?.props.background, 'danger')

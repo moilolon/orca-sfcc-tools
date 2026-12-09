@@ -60,6 +60,7 @@ function listAnswer(entries: [string, Problem[]][], state: ProblemsState, input:
     files: state === 'ready' ? entries.length : 0,
     matching,
     page,
+    unchecked: { affected: 0, storefronts: state === 'ready' ? 2 : 0 },
     analysedAt: state === 'ready' ? now - 3 * MINUTE : null,
     analysisMs: state === 'ready' ? 4_200 : null,
     version: 1,
@@ -109,6 +110,11 @@ export const scenarios: PieceScenarios = {
   engineAnalysing: { requests: requests([], 'analysing') },
   /** The pass failed. */
   engineFailed: { requests: requests([], 'failed') },
+  /**
+   * Both storefronts' paths name a cartridge the checkout does not hold: nothing is told missing
+   * along them, so the view is clean, and one notice says why.
+   */
+  engineUnchecked: { requests: requests([], 'ready', { unchecked: { affected: 2, storefronts: 2 } }) },
   /** 1,000 problems in 200 files: a page drawn, *Show more* under it. */
   engineMany: { requests: requests(many(), 'ready') }
 }

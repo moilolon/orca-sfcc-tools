@@ -211,6 +211,15 @@ async function clearAll(): Promise<void> {
   if (answer) apply(answer)
 }
 
+/**
+ * What *Open in editor* asks for: the script, at the line typed in the filter when it is a line
+ * number. With none, `line` is left out: Orca refuses a request that holds `undefined`.
+ */
+export function openAt(path: string, filter: string): { path: string; line?: number } {
+  const line = Number(filter.trim())
+  return Number.isInteger(line) && line > 0 ? { path, line } : { path }
+}
+
 async function open(input: { frameId?: number; path?: string; line?: number }): Promise<void> {
   await act(() => plugin.request('debugger.open', input))
 }
@@ -315,7 +324,9 @@ async function toggle(key: string, isOpen: boolean): Promise<void> {
 async function evaluate(): Promise<void> {
   const value = read(expression).trim()
   if (!value) return
-  const answer = await act(() => plugin.request('debugger.evaluate', { expression: value, frameId: read(frameId) ?? undefined }))
+  // No frame picked (halted with no frames read yet): `frameId` is left out, never sent as undefined.
+  const id = read(frameId)
+  const answer = await act(() => plugin.request('debugger.evaluate', id === null ? { expression: value } : { expression: value, frameId: id }))
   set(result, answer ? cutValue(answer.result) : null)
 }
 
@@ -442,7 +453,7 @@ function SourceView({ path }: { path: string }) {
           {baseName(path)}
         </Text>
       </Row>
-      <IconButton icon="open-external" size="sm" variant="ghost" label={text('openInEditor')} onPress={() => void open({ path, line: Number(filter) || undefined })} />
+      <IconButton icon="open-external" size="sm" variant="ghost" label={text('openInEditor')} onPress={() => void open(openAt(path, filter))} />
     </Row>
   )
   if (failure) {

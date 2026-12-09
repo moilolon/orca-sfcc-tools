@@ -23,14 +23,35 @@ import { word } from './words'
 /** The answers' times kept per feature, for a live check (`latency()`). */
 export const KEPT_TIMES = 50
 
+/**
+ * Each pop-up's width, in pixels, within the frame's width less `POPUP_MARGIN` either way. A
+ * pop-up sits in the surface's pop-up layer, a box of no width (`.ed-popups`): with an automatic
+ * width it shrinks to its longest word (the live run's column a few characters wide). So it takes
+ * the width of its content (`max-content`), at least `min` and at most `max`, and wraps at words
+ * past that; a word longer than the line breaks only where nothing else can.
+ */
+export const POPUP_WIDTHS = {
+  list: { min: 240, max: 620 },
+  hover: { min: 220, max: 560 },
+  signature: { min: 220, max: 560 },
+  hint: { min: 120, max: 420 }
+} as const
+
+/** The space kept between a pop-up and each side of the editor's frame. */
+export const POPUP_MARGIN = 8
+
+const popupWidths = Object.entries(POPUP_WIDTHS)
+  .map(([name, { min, max }]) => `.ed-${name} { min-width: min(${min}px, calc(100vw - ${2 * POPUP_MARGIN}px)); max-width: min(${max}px, calc(100vw - ${2 * POPUP_MARGIN}px)); }`)
+  .join('\n')
+
 export const FEATURE_STYLES = `
-.ed-pop { position: absolute; max-width: min(560px, calc(100vw - 16px)); box-sizing: border-box; font-size: 12px; line-height: 1.45;
+.ed-pop { position: absolute; width: max-content; box-sizing: border-box; font-size: 12px; line-height: 1.45; white-space: normal; overflow-wrap: break-word;
   color: var(--orca-popover-foreground, var(--orca-foreground, #1f2328)); background: var(--orca-popover, var(--orca-background, #fff));
   border: 1px solid var(--orca-border, #d1d9e0); border-radius: calc(var(--orca-radius, 6px) - 2px); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16); }
 .ed-pop[hidden] { display: none; }
-.ed-pop .ed-code { font-family: var(--ed-font); white-space: pre-wrap; word-break: break-word; }
+.ed-pop .ed-code { font-family: var(--ed-font); white-space: pre-wrap; overflow-wrap: break-word; }
 .ed-pop .ed-muted { color: var(--orca-muted-foreground, #59636e); }
-.ed-list { min-width: 240px; max-width: min(620px, calc(100vw - 16px)); }
+${popupWidths}
 .ed-list-title { padding: 4px 8px; border-bottom: 1px solid var(--orca-border, #d1d9e0); color: var(--orca-muted-foreground, #59636e); }
 .ed-list-rows { max-height: calc(12 * 22px); overflow-y: auto; }
 .ed-row { display: flex; align-items: baseline; gap: 8px; height: 22px; padding: 0 8px; cursor: pointer; white-space: nowrap; }
@@ -43,7 +64,7 @@ export const FEATURE_STYLES = `
 .ed-row.ed-selected { background: var(--orca-accent, #eef1f4); color: var(--orca-accent-foreground, inherit); }
 .ed-sections { padding: 6px 8px; max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
 .ed-list .ed-sections { border-top: 1px solid var(--orca-border, #d1d9e0); }
-.ed-sections > div { white-space: pre-wrap; word-break: break-word; }
+.ed-sections > div { white-space: pre-wrap; overflow-wrap: break-word; }
 .ed-tone-error, .ed-tone-warning, .ed-tone-info { padding-left: 14px; position: relative; }
 .ed-tone-error::before, .ed-tone-warning::before, .ed-tone-info::before { content: ''; position: absolute; left: 0; top: 0.45em; width: 8px; height: 8px; border-radius: 50%; }
 .ed-tone-error::before { background: var(--ed-error); } .ed-tone-warning::before { background: var(--ed-warning); } .ed-tone-info::before { background: var(--ed-info); }

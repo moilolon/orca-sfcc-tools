@@ -166,8 +166,11 @@ Changing it needs the owner's yes.
       `src/worker/worker.ts`, goes only to `bridgedOrca`. A bridged object inherits from Orca's
       (frozen, so neither changed nor proxied), holds its methods bound to Orca's, and changes only
       `request` (or `panels.handle`), so an alias, an element access, `.call` or taking it apart
-      still answers through the bridge. `src/core/bridge.test.ts` holds it. On the raw text of every
-      module: an import from `orca` or its subpaths only of names (never `plugin` but in the
+      still answers through the bridge. `src/core/bridge.test.ts` holds it. The callers' bridge
+      (`bridgedPlugin`) refuses a request whose input holds `undefined` anywhere (`undefinedIn`, at
+      most 32 levels down) with Orca's own `invalid_params`, naming the key, before Orca sees it:
+      Orca refuses such a request, so an optional key is left out, never sent as `undefined`. On
+      the raw text of every module: an import from `orca` or its subpaths only of names (never `plugin` but in the
       panel's bridge, only types of `orca/worker` and `orca/frame`), no `export … from` of them, no
       dynamic `import()`, `require` or `createRequire`. On the code of what the panel and the frame
       load (followed from their entries, type-only imports aside), with strings, template texts,
@@ -708,6 +711,15 @@ Changing it needs the owner's yes.
       comparison with `undefined` or `null`) is not warned after that test, in the same function
       (the whole file for a test outside every function); a truthiness test (`if`, `!`, `?:`,
       `&&`) and a fallback (`|| ''`) are no existence test.
+      Why the view may be quiet is said, never guessed at: `uncheckedPaths` (`lookup.ts`, read by
+      `CheckoutProblems` off the index, with no `Lookup` built) counts the storefronts whose path
+      names a cartridge the checkout lacks, of all of them, and `engine.problems.list` carries it
+      (`unchecked`); a change of it posts
+      `engine.problems.changed` as a change of the problems does. While one does, the
+      **Problems** view shows one `Notice` (tone `off`, no button): missing names are not
+      reported, and how many storefronts of how many use cartridges not in the checkout. It names
+      no cartridge, path or host, is in no count, is no problem of a file (no squiggle) and is
+      never notified.
       `analyse.ts` splits a file in two steps: `readUses` (what the text names, parsed once per
       change) and `checkUses` (against `Lookup`, read once per state of the index, its
       `generation`). `checkout.ts` (`CheckoutProblems`) keeps them per file: a pass reads every
@@ -778,7 +790,10 @@ Changing it needs the owner's yes.
       `problems.ts`, `navigation.ts` for definition and references, `signature.ts`), all with no
       DOM and tested in Node against a fake engine and the real one over the engine's fixtures;
       `dom.ts` turns the frame's events into their calls and draws what they decide (`ui.ts`) in
-      the surface's pop-up and underline layers, every text with `textContent`; `words.ts` words
+      the surface's pop-up and underline layers, every text with `textContent`. The pop-up layer is a
+      box of no width, so each pop-up takes its content's width (`max-content`) between a minimum
+      and a maximum of `POPUP_WIDTHS` (list, hover, signature, hint), held inside the frame less
+      `POPUP_MARGIN`, and wraps at words (`overflow-wrap`, never `word-break`); `words.ts` words
       the engine's data from the engine's `i18n.ts` and the editor's. `document.ts`: the text is
       sent without its BOM (as the engine reads files, so a query's and a problem's offsets are
       both the buffer's), joined once per change for every feature, and every answer is drawn
@@ -1037,7 +1052,9 @@ control, ASCII boxes).
 - **Problems, the notice pattern:** `Notice` for a problem the status line does not say: an
   icon by its tone (`NOTICE_ICONS`), a title of a few words (`Upload stopped`), at most one line
   on why, and one button that fixes it or leads to the fix (`Retry`, `Deploy all`, `Open setup`,
-  `Dismiss` when nothing can change it). `ErrorState` is a `Notice` for a request that failed,
+  `Dismiss` when nothing can change it), except a notice of a fact of the project that nothing in
+  the plugin can change and that stays true until the project changes, which has none (the
+  Problems view's names not reported). `ErrorState` is a `Notice` for a request that failed,
   worded with `wordError`, with a retry when trying again can help. When the status line already
   says the problem (an environment not set up), a view shows only a `NoticeLine`: one line with a
   mark and at most one small button, usually *Open setup* (`openSetup()` of
@@ -1094,7 +1111,11 @@ control, ASCII boxes).
   panel opens it goes to *Setup* instead of that view.
 - **Tones** (`StateTone`, drawn with `TONES`): `ok` done or ready (green); `busy` working now
   (accent; a spinner as a mark); `attention` usable but something is missing (amber); `failed`
-  broken or refused (red); `off` not set up or not running (grey, a hollow ring). Tone is never
+  broken or refused (red); `off` not set up or not running (grey, a hollow ring). `StateMark`
+  draws `ok` as Orca's success `Badge` with no words (a solid green dot in a small outline): Orca
+  draws a `Box`'s `success` background and border as faint tints, and no icon of Orca's takes the
+  success tone; the others are a 10 px `Box` dot or ring, a spinner while busy, each mark
+  `MARK_WIDTH` (24 px) wide so the names beside them line up. Tone is never
   the only sign: a mark sits beside words that say the same, a badge holds them, a notice leads
   with the icon of its tone, and each status chip has its own icon. Orca's `Button` ignores a
   warning tone, so a state goes in a badge or an icon, not in a button's colour.

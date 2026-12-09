@@ -13,10 +13,22 @@
 //   there: that storefront is in doubt and counts neither way.
 // - Missing on every storefront that counts: `missing` (a warning). Missing on some and found or in
 //   doubt on the others: `partial`, naming the storefronts it is missing on (the weaker warning).
+//
+// So a storefront whose path names a cartridge the checkout does not hold never tells a name
+// missing. `uncheckedPaths` says how many storefronts are so, for the view to say why it is quiet:
+// a fact of the checkout, never a problem of a file.
 import type { Cartridge, CheckoutIndex, IndexedAttribute, Storefront } from '../checkout/checkout'
 import { bundleBase } from '../checkout/locales'
 
 export type Presence = { kind: 'found' } | { kind: 'doubt' } | { kind: 'missing' } | { kind: 'partial'; storefronts: string[] }
+
+/** Of the storefronts with a path (`storefronts`), how many name a cartridge the checkout does not hold (`affected`). */
+export type UncheckedPaths = { affected: number; storefronts: number }
+
+/** Of these storefronts, how many name a cartridge the checkout does not hold in their path. */
+export function uncheckedPaths(storefronts: readonly Storefront[]): UncheckedPaths {
+  return { affected: storefronts.filter((storefront) => storefront.missing.length > 0).length, storefronts: storefronts.length }
+}
 
 export { bundleBase }
 
@@ -116,6 +128,11 @@ export class Lookup {
     }
     if (missing.length === 0) return { kind: 'found' }
     return elsewhere ? { kind: 'partial', storefronts: missing } : { kind: 'missing' }
+  }
+
+  /** How many storefronts' paths name a cartridge the checkout does not hold: along them no name is told missing. */
+  uncheckedPaths(): UncheckedPaths {
+    return uncheckedPaths(this.storefronts)
   }
 
   hasTemplate(cartridge: string, name: string): boolean {
