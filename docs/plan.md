@@ -761,7 +761,9 @@ not gets the key S13 names for it.
 of its own there (the find bar, the occurrences, the matching bracket and tag), `app.ts` to start
 them, the editor's `i18n.ts`, tests beside each, `CLAUDE.md`, `README.md`. Nothing of
 `highlight/`, `features/` or the editor's own `styles.ts`: the new keys are added with the
-surface's `addKeyHandler`, as the features' are.
+surface's `addKeyHandler`, as the features' are. Handlers run in the order `app.ts` adds them:
+the features first, so an open pop-up takes Escape, Enter and the arrows before the find bar
+does, with a test of Escape with a pop-up and the bar both open.
 
 **Contract.** Find and replace work in the buffer and its history, so undo and the sync with
 outside writes keep working; breakpoints' marks follow a moved or duplicated line as
@@ -797,7 +799,7 @@ bound; the breakpoint marks and the problems' underlines stay on their lines wit
 with the plugin loaded, a capture of the editor with a range folded (an invented file), opened
 and looked at, and the owner folds and unfolds in a template and a script.
 
-**Spikes.** None. **Depends on** 11.2.
+**Spikes.** None. **Depends on** 11.2, and on 11.1 for `styles.ts`.
 
 **Risks.** Folding that fights the virtualised text layer: every place that turns a line number
 into a row on screen (the gutter, the underlines, `boxAt()`, `posAtPoint()`) has to know it.
@@ -810,8 +812,7 @@ count that fold; compact rows with a title, a subtitle and pills. As far as S11'
 the tabs are the underline strip, the header and the rich row are built once in
 `src/panel/ui.tsx`, a section's count is written in its title and its actions sit in the header
 above it. Two parts, each one pull request, 12.2 after 12.1. Phase 12 runs after phase 11: both
-rewrite parts of `CLAUDE.md` and of the editor piece's texts and scenarios, and the owner asked
-for the editor first.
+rewrite parts of `CLAUDE.md`, and the owner asked for the editor first.
 
 **Out, for both.** New features in any view beyond those listed; a second window or a dialog,
 which Orca gives a panel none of.
@@ -943,6 +944,7 @@ graph TD
   P10 --> P112[11.2 Editing commands]
   S13[S13 Editor keys] --> P112
   P112 --> P113[11.3 Folding]
+  P111 --> P113
   P111 --> P121[12.1 Blocks, shell, setup view]
   P113 --> P121
   S11[S11 Panel components] --> P121
