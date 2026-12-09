@@ -914,6 +914,57 @@ the sandbox with the file chosen, with the plugin loaded, shows its errors and n
 **Risks.** These files hold every level and are large: a read sees only their last 64 KB, so
 "some entries may have been missed" could show on nearly every read (S14 says how often).
 
+### Phase 14. Names that cannot be confirmed
+
+**Scope.** A checkout whose storefronts all name a cartridge it does not hold (one kept in
+another repository) gets no warning today for a template, a resource key or a bundle that
+exists nowhere: by the rule of no false warnings nothing is looked for on such a path, and only
+the Problems view's notice says so. The owner chose to be told anyway, marked as not confirmed:
+
+- On a storefront whose path names cartridges the checkout lacks, a template, a resource key or
+  a bundle that no cartridge of that path present in the checkout has is reported with a code
+  of its own (`template_unconfirmed`, `resource_unconfirmed`, `bundle_unconfirmed`), of a new
+  severity below `info`, `unconfirmed`. Its words say it was not found in this checkout and may
+  be in a cartridge that is not here, and how many of the path's cartridges are missing; never
+  that it does not exist.
+- A name found on any complete path, or in any cartridge present, is reported as today. Custom
+  attributes, site preferences and routes are as today: this phase adds nothing for them.
+- **Problems view:** they are a filter of their own, left out of the counts of errors and
+  warnings and of *All* until chosen; the notice stays, saying that such names are listed as
+  not confirmed.
+- **Editor:** a dotted underline in a muted colour, told from a warning's without colour too,
+  and the hover says the same words.
+- **Never a notification:** a save or a watcher's batch that brings only such problems tells
+  nothing.
+
+**Out.** Reading a cartridge the checkout lacks from anywhere else (another folder, a git ref,
+the sandbox); a setting to turn the rule on or off.
+
+**Files.** `src/pieces/engine/problems/` (`code.ts`, `lookup.ts`, `analyse.ts`, `list.ts`, the
+codes and severities), the engine's `i18n.ts`, `section.tsx`, `scenarios.ts`, `protocol.ts` and
+`worker.ts` (the filter, the counts, no notification), `src/pieces/editor/features/problems.ts`
+and `styles.ts` for the underline, the fixtures of `fixtures/problems/`, tests beside each,
+`CLAUDE.md` (the rule *No false warnings* says what an unconfirmed name is).
+
+**Contract.** `presence` of `lookup.ts` answers three ways for a path (has it, lacks it, cannot
+tell), and only "cannot tell" on every path that reaches the file, with the name in no
+cartridge present, makes an unconfirmed problem. No existing code changes its meaning or its
+severity, so a checkout with complete paths reports exactly what it does today: a test runs the
+whole of `fixtures/problems/` before and after and compares.
+
+**Accepted when.** Tests over an invented checkout with one complete path and one that names a
+missing cartridge: the name missing everywhere is a warning on the first and unconfirmed on the
+second, the name present in a cartridge of the second is nothing; no notification for them; the
+view's scenario with the filter chosen, captured, opened and looked at; with the plugin loaded
+on the real checkout (read-only), the owner sees them listed and underlined, and the time of a
+pass stays within phase 6.5's bound.
+
+**Spikes.** None. **Depends on** phase 12.2 (the Problems view) and 11.1 (`styles.ts`).
+
+**Risks.** Noise: a project that keeps many templates and bundles in the cartridges it lacks
+gets a long list. It is why they are a filter apart and never a notification; the phase's
+report says how many the real checkout gives.
+
 ## 7. Task graph
 
 ```mermaid
@@ -951,6 +1002,8 @@ graph TD
   P121 --> P122[12.2 The pieces' views]
   P122 --> P13[13 The service logs]
   S14[S14 Service logs] --> P13
+  P122 --> P14[14 Names that cannot be confirmed]
+  P13 --> P14
 ```
 
 Every phase node stands for the same chain: implementer, reviewer, fixer until the reviewer
@@ -963,7 +1016,8 @@ approves, live check, merge, report.
 | Then | 11.3 | the owner folding |
 | Then | 12.1, S14 | the owner checking the setup view |
 | Then | 12.2 | the owner checking each view |
-| Last | 13 | the owner reading the sandbox's service log |
+| Then | 13 | the owner reading the sandbox's service log |
+| Last | 14 | the owner looking at the unconfirmed names in the view and the editor |
 
 At the end of each phase the owner gets: what went in, the proof (check output and capture),
 what was not verified, the problems found and what comes next.
