@@ -6,21 +6,32 @@
 // Escape with no pop-up open closes the bar. Every command is a function over the model (find.ts,
 // lines.ts, comment.ts, pairs.ts); this only wires them to the view.
 import type { Language } from '../highlight/language'
-import { pos } from '../surface/buffer'
 import type { EditorModel } from '../surface/model'
 import type { RangeMark, SurfaceView } from '../surface/view'
 import { FindBar, type Word } from './bar'
 import { commentStyle, toggleComment } from './comment'
 import { commandKey, type EditorCommand } from './keys'
 import { duplicateLines, moveLines, selectedLines } from './lines'
-import { occurrencesIn, wordUnderCaret } from './occurrences'
 import { highlightContext, PairAid } from './pairs'
+import { findRanges, occurrenceRanges } from './ranges'
 import { FindSession } from './session'
 import { COMMAND_STYLES } from './styles'
 import { SyntaxReader } from './syntax'
 
 /** How long the caret rests before the matching bracket or tag is looked for: typing never waits for it. */
 export const MATCH_DELAY_MS = 80
+/** The longest the look waits for the frame to be idle once the caret rests. */
+export const MATCH_IDLE_MS = 500
+
+/** Runs `run` once the frame is idle (or soon, where it cannot tell); returns how to call it off. */
+function whenIdle(run: () => void): () => void {
+  if (typeof requestIdleCallback === 'function') {
+    const id = requestIdleCallback(run, { timeout: MATCH_IDLE_MS })
+    return () => cancelIdleCallback(id)
+  }
+  const id = setTimeout(run, 0)
+  return () => clearTimeout(id)
+}
 
 export type CommandsOptions = {
   view: SurfaceView
@@ -55,6 +66,9 @@ export function commandKeyHandler(options: { bar: { readonly isOpen: boolean; cl
 
 export type CommandsHandle = {
   bar: FindBar
+  /** What the bar does, and the reader of brackets and tags (for the tests and a live check). */
+  session: FindSession
+  syntax: SyntaxReader
   /** Runs a command as its key would (for a live check). */
   run(command: EditorCommand): void
   dispose(): void
@@ -72,26 +86,18 @@ export function startCommands(options: CommandsOptions): CommandsHandle {
   const syntax = new SyntaxReader(model, language)
   model.typingAid = new PairAid(model, { contextAt: highlightContext(view.highlighter, model.buffer), language })
 
-  // Find's matches on the lines drawn, the one selected apart.
-  view.setRangeSource('find', (first, last) => {
-    if (!bar.isOpen || session.mode === 'goto') return []
-    const current = session.finder.current()
-    const selected = current >= 0 ? session.finder.matches()[current] : null
-    return session.finder.inLines(first, last).map((m) => ({ from: pos(m.line, m.col), to: pos(m.line, m.end), kind: m === selected ? 'find-current' : 'find' }))
-  })
-  // The word at the caret, everywhere it stands on the lines drawn.
-  view.setRangeSource('occurrences', (first, last) => {
-    const under = wordUnderCaret(model)
-    if (!under || model.composition) return []
-    const found = occurrencesIn(model.buffer, under.text, first, last)
-    return found.length > 1 ? found.map((o) => ({ from: pos(o.line, o.col), to: pos(o.line, o.end), kind: 'occurrence' })) : []
-  })
-  // The matching bracket or tag, looked for once the caret rests.
+  // Find's matches in view, the one selected apart.
+  view.setRangeSource('find', (first, last, columns) => (!bar.isOpen || session.mode === 'goto' ? [] : findRanges(session.finder, first, last, columns)))
+  // The word at the caret, everywhere it stands in view.
+  view.setRangeSource('occurrences', (first, last, columns) => occurrenceRanges(model, first, last, columns))
+  // The matching bracket or tag, looked for once the caret rests and the frame is idle: a key typed
+  // meanwhile calls the look off, so typing never waits for a parse (syntax.ts, at most one per text).
   let matched: RangeMark[] = []
   let timer: ReturnType<typeof setTimeout> | null = null
+  let cancelIdle: (() => void) | null = null
   view.setRangeSource('match', () => matched)
   const lookForMatch = () => {
-    timer = null
+    cancelIdle = null
     const head = model.selection.head
     const brackets = syntax.matchBracket(head)
     const tags = brackets ? null : syntax.matchTag(head)
@@ -107,7 +113,12 @@ export function startCommands(options: CommandsOptions): CommandsHandle {
       view.refreshRanges()
     }
     if (timer !== null) clearTimeout(timer)
-    timer = setTimeout(lookForMatch, MATCH_DELAY_MS)
+    cancelIdle?.()
+    cancelIdle = null
+    timer = setTimeout(() => {
+      timer = null
+      cancelIdle = whenIdle(lookForMatch)
+    }, MATCH_DELAY_MS)
     bar.changed()
   })
 
@@ -146,10 +157,13 @@ export function startCommands(options: CommandsOptions): CommandsHandle {
 
   return {
     bar,
+    session,
+    syntax,
     run,
     dispose() {
       disposed = true
       if (timer !== null) clearTimeout(timer)
+      cancelIdle?.()
       model.typingAid = null
       view.setRangeSource('find', null)
       view.setRangeSource('occurrences', null)

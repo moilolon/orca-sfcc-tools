@@ -1,5 +1,5 @@
 // Moving, duplicating and commenting lines through the model, with no DOM: one undo step each, the
-// selection after, several selected lines, CRLF, LF and mixed breaks kept in place, the last line
+// selection after, several selected lines, CRLF, LF and mixed breaks, the last line
 // with no break, a byte order mark, and the breakpoints' marks.
 import { assert, test } from 'orca/testing'
 import { BreakpointMarks } from '../debug/marks'
@@ -53,7 +53,7 @@ test('several selected lines move together, the selection kept on them', () => {
   assert.deepEqual(model.selection, { anchor: at(2, 1), head: at(1, 0) })
 })
 
-test('a move leaves each line break where it was: CRLF, mixed breaks and a byte order mark kept', () => {
+test('a move keeps a CRLF file’s breaks and the last line’s none; mixed breaks swap at the edge, a byte order mark kept', () => {
   const crlf = new EditorModel('﻿a\r\nb\r\nc')
   crlf.setSelection(at(0, 0))
   moveLines(crlf, 1)
@@ -63,7 +63,8 @@ test('a move leaves each line break where it was: CRLF, mixed breaks and a byte 
   const mixed = new EditorModel('a\r\nb\nc\rd')
   mixed.setSelection(at(1, 0), at(2, 1))
   moveLines(mixed, -1)
-  assert.equal(mixed.text(), 'b\r\nc\na\rd')
+  // The line passed over and the block's last line exchange their breaks; b keeps its own.
+  assert.equal(mixed.text(), 'b\nc\r\na\rd')
   mixed.undo()
   assert.equal(mixed.text(), 'a\r\nb\nc\rd')
 })
@@ -173,6 +174,27 @@ test('Ctrl+/ in an .xml file wraps in <!-- -->; in a .properties file each line 
   toggleComment(blank, commentStyle('isml', false))
   assert.equal(blank.text(), '<p/>\n<iscomment></iscomment>\n')
   assert.deepEqual(blank.selection.head, at(1, 11))
+})
+
+test('a line that holds two block comments is wrapped whole, its own tags kept, and unwrapped back', () => {
+  const two = '<iscomment>a</iscomment> b <iscomment>c</iscomment>'
+  const template = new EditorModel(two)
+  template.setSelection(at(0, 3))
+  toggleComment(template, commentStyle('isml', false))
+  assert.equal(template.text(), `<iscomment>${two}</iscomment>`, 'never `a</iscomment> b <iscomment>c`')
+  toggleComment(template, commentStyle('isml', false))
+  assert.equal(template.text(), two, 'the tags it put come off, the two comments whole')
+  const xml = new EditorModel('  <!-- a --> <b/> <!-- c -->')
+  xml.setSelection(at(0, 5))
+  toggleComment(xml, commentStyle('xml', false))
+  assert.equal(xml.text(), '  <!-- <!-- a --> <b/> <!-- c --> -->')
+  toggleComment(xml, commentStyle('xml', false))
+  assert.equal(xml.text(), '  <!-- a --> <b/> <!-- c -->')
+  // One comment around the line still comes off.
+  const one = new EditorModel('<iscomment><p>x</p></iscomment>')
+  one.setSelection(at(0, 12))
+  toggleComment(one, commentStyle('isml', false))
+  assert.equal(one.text(), '<p>x</p>')
 })
 
 test('breakpoints follow a moved or duplicated line as the debugger’s line diff has them', () => {

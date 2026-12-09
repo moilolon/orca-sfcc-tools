@@ -22,6 +22,12 @@ export type Geometry = {
 
 export const TAB_SIZE = 4
 
+/** One edit of an editing command: `from`..`to` replaced by `text`. */
+export type CommandEdit = { from: Pos; to: Pos; text: string }
+
+/** Edits an editing command makes one by one at most; past it, one edit over the span they cover. */
+export const MAX_COMMAND_EDITS = 100
+
 /** The visual column of `col` in a line, tabs expanded to `TAB_SIZE`. */
 export function visualColumn(text: string, col: number): number {
   let v = 0
@@ -284,17 +290,28 @@ export class EditorModel {
    * Undo puts back the text and the selection before it.
    */
   command(from: Pos, to: Pos, text: string, after: Selection): Change | null {
-    if (this.readOnly) return null
+    return this.commandEdits([{ from, to, text }], after)?.[0] ?? null
+  }
+
+  /**
+   * Several edits of one editing command (each match of a replace all, each line commented) as one
+   * undo step, applied in order, each in positions of the text as the edits before it left it. Each
+   * is a change of its own, so what follows the text by its changes (the problems' underlines, a
+   * pending closer) moves with each one, as with typing, instead of losing all a span covers. A
+   * command makes at most `MAX_COMMAND_EDITS` this way, and one span edit past that.
+   */
+  commandEdits(edits: readonly CommandEdit[], after: Selection): Change[] | null {
+    if (this.readOnly || edits.length === 0) return null
     this.cancelComposition()
     const before = this.selection
     this.history.seal()
-    const change = this.buffer.replace(from, to, text)
+    const changes = edits.map((edit) => this.buffer.replace(edit.from, edit.to, edit.text))
     this.selection = { anchor: this.buffer.clip(after.anchor), head: this.buffer.clip(after.head) }
     this.goal = null
-    this.history.record([change], before, this.selection, 'command')
+    this.history.record(changes, before, this.selection, 'command')
     this.history.seal()
     this.emit(true)
-    return change
+    return changes
   }
 
   /** Replaces the selection. */

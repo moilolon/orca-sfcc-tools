@@ -2,7 +2,8 @@
 // word, the count, previous, next and close; under it, for replace, a field and replace one and
 // all; or, for go to line, one field. Enter and Shift+Enter in the query go to the next and previous
 // match, Enter in the replacement replaces the match selected, Escape closes the bar and gives the
-// focus back to the text. Every text is set with `textContent` or an attribute, from the editor's
+// focus back to the text. A replace all refused (the text changed since the count) says so in one
+// line under the replacement, until the next action. Every text is set with `textContent` or an attribute, from the editor's
 // i18n.ts. What it does is session.ts's; this only draws it and forwards events.
 import type { SurfaceView } from '../surface/view'
 import type { messages } from '../i18n'
@@ -50,6 +51,7 @@ export class FindBar {
   private readonly wordButton: HTMLButtonElement
   private readonly replaceOneButton: HTMLButtonElement
   private readonly replaceAllButton: HTMLButtonElement
+  private readonly replaceMessage: HTMLDivElement
   private queued = false
 
   constructor(view: SurfaceView, session: FindSession, word: Word, isMac: boolean) {
@@ -88,6 +90,9 @@ export class FindBar {
     this.replacement.setAttribute('aria-label', word('replaceLabel'))
     this.replaceOneButton = button(this.replaceRow, '', word('replaceOneHint'), word('replaceOne'))
     this.replaceAllButton = button(this.replaceRow, '', word('replaceAll'), word('replaceAll'))
+    this.replaceMessage = make('div', 'ed-fb-note', this.element)
+    this.replaceMessage.setAttribute('role', 'status')
+    this.replaceMessage.hidden = true
 
     this.gotoRow = make('div', 'ed-fb-row', this.element)
     this.goto = make('input', 'ed-fb-input', this.gotoRow)
@@ -99,12 +104,14 @@ export class FindBar {
     const gotoClose = button(this.gotoRow, 'ed-fb-icon ed-fb-close', word('closeBar'))
 
     this.query.addEventListener('input', () => {
+      this.showReplaceMessage('')
       this.session.search(this.query.value)
       this.revealSelection()
       this.refresh()
     })
     this.query.addEventListener('keydown', (event) => this.fieldKey(event, 'query'))
     this.replacement.addEventListener('input', () => {
+      this.showReplaceMessage('')
       this.session.finder.replacement = this.replacement.value
     })
     this.replacement.addEventListener('keydown', (event) => this.fieldKey(event, 'replacement'))
@@ -137,6 +144,7 @@ export class FindBar {
     this.findRow.hidden = mode === 'goto'
     this.replaceRow.hidden = mode !== 'replace'
     this.gotoRow.hidden = mode !== 'goto'
+    this.showReplaceMessage('')
     this.expand.setAttribute('aria-expanded', String(mode === 'replace'))
     const readOnly = this.view.model.readOnly
     this.replacement.disabled = readOnly
@@ -209,6 +217,7 @@ export class FindBar {
   }
 
   private toggle(option: 'caseSensitive' | 'wholeWord'): void {
+    this.showReplaceMessage('')
     const options = { ...this.session.options, [option]: !this.session.options[option] }
     this.session.search(this.query.value, options)
     this.revealSelection()
@@ -217,6 +226,7 @@ export class FindBar {
   }
 
   private step(dir: -1 | 1): void {
+    this.showReplaceMessage('')
     if (dir < 0) this.session.previous()
     else this.session.next()
     this.revealSelection()
@@ -224,14 +234,22 @@ export class FindBar {
   }
 
   private replaceOne(): void {
+    this.showReplaceMessage('')
     this.session.replaceOne()
     this.revealSelection()
     this.refresh()
   }
 
   private replaceAll(): void {
-    this.session.replaceAll()
+    const { refused } = this.session.replaceAll()
+    this.showReplaceMessage(refused ? this.word('replaceAllRefused') : '')
     this.refresh()
+  }
+
+  /** The line under the replacement: why a replace all did nothing, or none. */
+  private showReplaceMessage(text: string): void {
+    this.replaceMessage.textContent = text
+    this.replaceMessage.hidden = !text
   }
 
   private gotoLine(): void {

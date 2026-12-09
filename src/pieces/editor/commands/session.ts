@@ -84,9 +84,15 @@ export class FindSession {
     return done
   }
 
-  /** Replaces every match when the count shown is of the text now; how many. */
-  replaceAll(): number {
-    return this.finder.replaceAll(this.seen)
+  /**
+   * Replaces every match when the count shown is of the text now: how many, and whether it was
+   * refused because the text changed since the count (the bar says so; its next count is of the
+   * text now, so a second press replaces).
+   */
+  replaceAll(): { replaced: number; refused: boolean } {
+    const replaced = this.finder.replaceAll(this.seen)
+    const refused = replaced === 0 && !this.model.readOnly && this.finder.query !== '' && this.seen !== this.finder.version
+    return { replaced, refused }
   }
 
   /** The count to show, which records the version of the text it is of. */

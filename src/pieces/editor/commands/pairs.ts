@@ -110,9 +110,15 @@ export class PairAid implements TypingAid {
     if (!isEmpty(selection)) {
       // An opener over a selection wraps it, which stays selected.
       const [a, b] = ordered(selection)
-      const inner = model.buffer.slice(a, b)
       const shift = (p: Pos) => (p.line === a.line ? pos(p.line, p.col + 1) : p)
-      model.command(a, b, text + inner + close, { anchor: shift(selection.anchor), head: shift(selection.head) })
+      // Two inserts, the closer first: the selected text itself is not replaced.
+      model.commandEdits(
+        [
+          { from: b, to: b, text: close },
+          { from: a, to: a, text }
+        ],
+        { anchor: shift(selection.anchor), head: shift(selection.head) }
+      )
       return true
     }
     const previous = line[head.col - 1]

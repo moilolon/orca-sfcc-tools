@@ -2,11 +2,13 @@
 // string, a regular expression or a comment), the occurrences of the word at the caret, and what go
 // to line reads. No DOM.
 import { assert, test } from 'orca/testing'
-import type { Language } from '../highlight/language'
+import { LEXERS, type Language } from '../highlight/language'
 import { EditorModel } from '../surface/model'
 import { parseGoto } from './goto'
 import { MAX_OCCURRENCES, occurrencesIn, wordUnderCaret } from './occurrences'
-import { SyntaxReader } from './syntax'
+import { MAX_SYNTAX_CHARACTERS, SyntaxReader } from './syntax'
+import { Highlighter } from '../highlight/highlighter'
+import { highlightContext, PairAid } from './pairs'
 
 function reader(text: string, language: Language) {
   const model = new EditorModel(text)
@@ -89,21 +91,61 @@ test('go to line reads a line or a line and a column, counted from 1', () => {
   assert.equal(parseGoto('', 100), null)
 })
 
-test('reading a 3,000-line script or template for its brackets and tags stays within a pause', () => {
+test('a 3,000-line template is read once per version, within a pause', () => {
   const block = ['<isif condition="${pdict.items.length > 0}">', '  <div class="${a(1)}"><span>${b[2]}</span></div>', '  <isscript>', '    var t = [1, (2 + 3)];', '  </isscript>', '</isif>']
   const lines: string[] = []
   while (lines.length < 3_000) lines.push(...block)
   const model = new EditorModel(lines.join('\n'))
+  assert.ok(model.buffer.length <= MAX_SYNTAX_CHARACTERS, 'within the bound')
   const syntax = new SyntaxReader(model, () => 'isml')
   const times: number[] = []
   for (let round = 0; round < 3; round++) {
     model.buffer.version++
     const started = performance.now()
-    syntax.matchBracket({ line: 1_501, col: 21 })
-    syntax.matchTag({ line: 1_501, col: 25 })
+    assert.ok(syntax.matchBracket({ line: 1_501, col: 21 }), 'the bracket found')
+    assert.ok(syntax.matchTag({ line: 1_501, col: 25 }), 'the tag found')
+    assert.equal(syntax.inScript(1_503, 1_503), true)
     times.push(performance.now() - started)
   }
+  assert.equal(syntax.parses, 3, 'one parse per version, whatever is asked of it')
+  syntax.matchBracket({ line: 10, col: 3 })
+  syntax.matchTag({ line: 10, col: 3 })
+  assert.equal(syntax.parses, 3, 'the caret moved, the text did not: no parse')
   const best = Math.min(...times)
   console.log(`brackets and tags of a 3,000-line template: ${best.toFixed(1)} ms`)
   assert.ok(best < 60, `${best.toFixed(1)} ms`)
+})
+
+test('a 50,000-line script is never joined or parsed: no bracket, tag or script, the rest goes on', () => {
+  // 900 KB: under the bound the reader had before (1,000,000), over the one it has.
+  const model = new EditorModel(Array.from({ length: 50_000 }, () => 'var t = [1, (2)];').join('\n'))
+  assert.ok(model.buffer.length > MAX_SYNTAX_CHARACTERS)
+  for (const language of ['javascript', 'isml'] as const) {
+    const syntax = new SyntaxReader(model, () => language)
+    const times: number[] = []
+    for (let round = 0; round < 3; round++) {
+      model.buffer.version++
+      const started = performance.now()
+      assert.equal(syntax.matchBracket({ line: 25_000, col: 9 }), null, 'no matching bracket')
+      assert.equal(syntax.matchTag({ line: 25_000, col: 9 }), null, 'no matching tag')
+      assert.equal(syntax.inScript(25_000, 25_000), false, 'no script')
+      times.push(performance.now() - started)
+    }
+    assert.equal(syntax.parses, 0, `${language}: nothing parsed`)
+    const best = Math.min(...times)
+    assert.ok(best < 5, `${language}: ${best.toFixed(2)} ms for a text past the bound`)
+  }
+  // The occurrences read the lines drawn only.
+  model.setSelection({ line: 25_000, col: 5 })
+  assert.equal(wordUnderCaret(model)?.text, 't')
+  assert.equal(occurrencesIn(model.buffer, 't', 24_990, 25_010).length, 21)
+  // Auto-close reads the highlighter's tokens of the line typed in, never the reader.
+  const highlighter = new Highlighter(model.buffer, LEXERS.javascript)
+  model.typingAid = new PairAid(model, { contextAt: highlightContext(highlighter, model.buffer), language: () => 'javascript' })
+  model.setSelection({ line: 49_999, col: 17 })
+  model.type(' ')
+  model.type('(')
+  assert.equal(model.buffer.line(49_999), 'var t = [1, (2)]; ()', 'closed as it opened')
+  model.type("'")
+  assert.equal(model.buffer.line(49_999), "var t = [1, (2)]; ('')")
 })

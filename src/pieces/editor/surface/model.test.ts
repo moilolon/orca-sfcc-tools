@@ -298,6 +298,28 @@ test('an editing command is its own undo step, sealed both sides, leaving the se
   assert.equal(locked.command({ line: 0, col: 0 }, { line: 0, col: 1 }, 'y', { anchor: { line: 0, col: 0 }, head: { line: 0, col: 0 } }), null)
 })
 
+test('several edits of one command: applied in order, each a change heard on its own, one undo step', () => {
+  const { model } = modelOf('a = 1;\nb = a;')
+  const heard: string[] = []
+  model.buffer.onChange((_from, _old, _new, change) => heard.push(`${change.from.line}:${change.from.col} ${change.removed}>${change.inserted}`))
+  const changes = model.commandEdits(
+    [
+      { from: { line: 1, col: 4 }, to: { line: 1, col: 5 }, text: 'total' },
+      { from: { line: 0, col: 0 }, to: { line: 0, col: 1 }, text: 'total' }
+    ],
+    { anchor: { line: 1, col: 0 }, head: { line: 1, col: 0 } }
+  )
+  assert.equal(changes?.length, 2)
+  assert.equal(model.text(), 'total = 1;\nb = total;')
+  assert.deepEqual(heard, ['1:4 a>total', '0:0 a>total'])
+  assert.equal(model.history.done.length, 1)
+  model.undo()
+  assert.equal(model.text(), 'a = 1;\nb = a;')
+  model.redo()
+  assert.equal(model.text(), 'total = 1;\nb = total;')
+  assert.deepEqual(model.selection.head, { line: 1, col: 0 })
+})
+
 test('the typing aid is asked for one character, Backspace and Enter only, and may leave them to the model', () => {
   const { model } = modelOf('ab')
   const asked: string[] = []

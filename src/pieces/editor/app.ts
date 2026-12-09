@@ -4,8 +4,9 @@
 // (surface/view.ts) over the editing model, keeps the document in sync with Orca (sync.ts), colours
 // the text with the engine's lexers (highlight/), takes Orca's editor typography and theme, and
 // asks the worker which file it shows (locate-client.ts), with a one-line notice when it cannot
-// tell. The language features of 7.2 (features/) start once the surface is drawn, and the editing
-// commands of 11.2 (commands/: find and replace, go to line, typing helps, line commands) after them.
+// tell. The language features of 7.2 (features/) start once the surface is drawn.
+// The editing commands of 11.2 (commands/: find and replace, go to line, typing helps, line
+// commands) start after them.
 import { t } from '../../core/i18n'
 import { startFeatures } from './features/dom'
 import { startCommands } from './commands/dom'

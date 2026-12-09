@@ -45,5 +45,6 @@ html.dark { --ed-find: rgba(234, 92, 0, 0.33); --ed-find-current: rgba(255, 140,
 .ed-fb-close::before, .ed-fb-close::after { width: 11px; height: 0; border-top: 1.5px solid currentColor; }
 .ed-fb-close::before { transform: translate(-50%, -50%) rotate(45deg); }
 .ed-fb-close::after { transform: translate(-50%, -50%) rotate(-45deg); }
+.ed-fb-note { padding: 2px 4px 0 28px; color: var(--ed-error, #d1242f); overflow-wrap: anywhere; }
 .ed-fb-message { flex: none; color: var(--ed-error, #d1242f); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
 `

@@ -79,7 +79,8 @@ export const messages = defineMessages(
     noMatches: 'No results',
     gotoLabel: 'Go to line',
     gotoPlaceholder: 'Line, or line:column (1 to {count})',
-    gotoInvalid: 'Not a line of this file'
+    gotoInvalid: 'Not a line of this file',
+    replaceAllRefused: 'The text changed since the count: check it, then replace all again'
   },
   {
     title: 'Editor',
@@ -154,6 +155,7 @@ export const messages = defineMessages(
     noMatches: 'Sin resultados',
     gotoLabel: 'Ir a la línea',
     gotoPlaceholder: 'Línea, o línea:columna (de 1 a {count})',
-    gotoInvalid: 'No es una línea de este fichero'
+    gotoInvalid: 'No es una línea de este fichero',
+    replaceAllRefused: 'El texto cambió tras el recuento: revísalo y reemplaza todo de nuevo'
   }
 )

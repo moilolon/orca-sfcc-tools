@@ -6,7 +6,7 @@
 // (`EditorModel.command`): replace one replaces only the match selected, the one the person sees,
 // and replace all only when the text is the one the bar last showed. Pure: no DOM, no Orca.
 import { comparePos, pos, type Pos } from '../surface/buffer'
-import { ordered, type EditorModel } from '../surface/model'
+import { MAX_COMMAND_EDITS, ordered, type EditorModel } from '../surface/model'
 
 export type FindOptions = { caseSensitive: boolean; wholeWord: boolean }
 
@@ -124,11 +124,29 @@ export class Finder {
     return this.found().capped
   }
 
-  /** The matches on lines `first..last`: what the bar draws. */
-  inLines(first: number, last: number): Match[] {
+  /**
+   * The matches on lines `first..last` inside each line's columns in view: what the bar draws. Found
+   * by halving, so a draw costs the matches in view, not those of the rest of a long line.
+   */
+  inLines(first: number, last: number, columns?: (line: number) => { from: number; to: number }): Match[] {
     const matches = this.matches()
     const out: Match[] = []
-    for (let k = firstFrom(matches, pos(first, 0)); k < matches.length && matches[k].line <= last; k++) out.push(matches[k])
+    let k = firstFrom(matches, pos(first, 0))
+    while (k < matches.length && matches[k].line <= last) {
+      const line = matches[k].line
+      const inView = columns ? columns(line) : { from: 0, to: Number.MAX_SAFE_INTEGER }
+      // The first match of the line that ends at or after the inView's start: ends grow as starts do.
+      let lo = k
+      let hi = firstFrom(matches, pos(line + 1, 0))
+      const next = hi
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        if (matches[mid].end < inView.from) lo = mid + 1
+        else hi = mid
+      }
+      for (let j = lo; j < next && matches[j].col <= inView.to; j++) out.push(matches[j])
+      k = next
+    }
     return out
   }
 
@@ -209,6 +227,18 @@ export class Finder {
     if (matches.length === 0) return 0
     const buffer = model.buffer
     const replacement = this.replacementText
+    // A match never holds a line break, so every line keeps its number: only columns move.
+    const moved = (p: Pos): Pos => pos(p.line, movedColumn(matches, p.line, p.col, replacement.length))
+    const { anchor, head } = model.selection
+    const after = { anchor: moved(anchor), head: moved(head) }
+    if (matches.length <= MAX_COMMAND_EDITS) {
+      // One edit per match, the last first, so the text between them (and what is drawn on it) stays.
+      model.commandEdits(
+        matches.map((m) => ({ from: startOf(m), to: endOfMatch(m), text: replacement })).reverse(),
+        after
+      )
+      return matches.length
+    }
     const first = matches[0]
     const last = matches[matches.length - 1]
     let text = ''
@@ -217,10 +247,7 @@ export class Finder {
       text += buffer.slice(cursor, startOf(m)) + replacement
       cursor = endOfMatch(m)
     }
-    // A match never holds a line break, so every line keeps its number: only columns move.
-    const moved = (p: Pos): Pos => pos(p.line, movedColumn(matches, p.line, p.col, replacement.length))
-    const { anchor, head } = model.selection
-    model.command(startOf(first), endOfMatch(last), text, { anchor: moved(anchor), head: moved(head) })
+    model.command(startOf(first), endOfMatch(last), text, after)
     return matches.length
   }
 }

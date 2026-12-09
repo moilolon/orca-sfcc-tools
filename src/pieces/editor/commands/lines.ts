@@ -1,9 +1,12 @@
 // Moving and duplicating whole lines through the editing model, each one undo step
-// (`EditorModel.command`), the selection moving with the lines. A selection that ends at the start
-// of a line does not take that line. Line breaks stay where they were: a move swaps the lines'
-// texts and leaves each break in its place, so a CRLF, LF or mixed file keeps its breaks and the
-// last line keeps having none when it had none. The breakpoints' marks follow a moved or duplicated
-// line by the debugger's line diff, as for any edit. Pure: no DOM, no Orca.
+// (`EditorModel.commandEdits`), the selection moving with the lines. A selection that ends at the
+// start of a line does not take that line. A move is two edits: the line passed over is taken out
+// with its break and written again on the other side of the block, so the block's own text is never
+// replaced (what is drawn on it, the problems' underlines, moves with it). The line passed over and
+// the block's last line exchange their breaks, the block's other lines keep theirs: a CRLF or LF
+// file keeps its breaks, and the last line of the file keeps having none when it had none. The
+// breakpoints' marks follow a moved or duplicated line by the debugger's line diff, as for any
+// edit. Pure: no DOM, no Orca.
 import { pos, type Pos } from '../surface/buffer'
 import { ordered, type EditorModel } from '../surface/model'
 
@@ -28,17 +31,21 @@ export function moveLines(model: EditorModel, dir: -1 | 1): boolean {
   const buffer = model.buffer
   const { first, last } = selectedLines(model)
   if ((dir < 0 && first === 0) || (dir > 0 && last >= buffer.lineCount - 1)) return false
-  const lo = dir < 0 ? first - 1 : first
-  const hi = dir < 0 ? last : last + 1
-  const texts: string[] = []
-  for (let l = lo; l <= hi; l++) texts.push(buffer.line(l))
-  // The line passed over goes to the other side of the block; the breaks between stay in place.
-  if (dir < 0) texts.push(texts.shift() as string)
-  else texts.unshift(texts.pop() as string)
-  let text = texts[0]
-  for (let k = 1; k < texts.length; k++) text += breakAfter(model, lo + k - 1) + texts[k]
   const { anchor, head } = model.selection
-  return model.command(pos(lo, 0), pos(hi, buffer.line(hi).length), text, { anchor: shifted(anchor, dir), head: shifted(head, dir) }) !== null
+  const after = { anchor: shifted(anchor, dir), head: shifted(head, dir) }
+  if (dir < 0) {
+    // The line above, with its break, out; then after the block's last line, with that break.
+    const above = first - 1
+    const text = buffer.line(above)
+    const lineBreak = breakAfter(model, above)
+    const end = pos(last - 1, buffer.line(last).length)
+    return model.commandEdits([{ from: pos(above, 0), to: pos(first, 0), text: '' }, { from: end, to: end, text: lineBreak + text }], after) !== null
+  }
+  // The line below, with the break before it, out; then before the block's first line, with that break.
+  const below = last + 1
+  const text = buffer.line(below)
+  const lineBreak = breakAfter(model, last)
+  return model.commandEdits([{ from: pos(last, buffer.line(last).length), to: pos(below, text.length), text: '' }, { from: pos(first, 0), to: pos(first, 0), text: text + lineBreak }], after) !== null
 }
 
 /** Copies the selected lines below them and selects the copy; false when read only. */

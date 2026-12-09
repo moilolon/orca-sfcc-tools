@@ -110,7 +110,7 @@ test('replace all is one undo step, keeps every line break and the byte order ma
   session.finder.replacement = 'total'
   model.setSelection({ line: 1, col: 13 })
   session.summary()
-  assert.equal(session.replaceAll(), 5)
+  assert.deepEqual(session.replaceAll(), { replaced: 5, refused: false })
   assert.equal(model.text(), '﻿var total = 1;\r\nvar b = total + total;\nvar c = total;\rend total')
   assert.deepEqual(model.selection.head, { line: 1, col: 21 }, 'the caret keeps its place after the replacements before it')
   assert.equal(model.history.done.length, 1)
@@ -138,10 +138,10 @@ test('an outside write with the bar open: the matches are found again, and nothi
   assert.equal(model.selectedText(), 'price', 'the next match is shown first')
   // Replace all of a count the bar has not shown yet: nothing; once shown, all of it.
   model.replaceAll('price\nprice\nprice\nprice\n')
-  assert.equal(session.replaceAll(), 0)
+  assert.deepEqual(session.replaceAll(), { replaced: 0, refused: true }, 'refused: the bar says so')
   assert.equal(model.text(), 'price\nprice\nprice\nprice\n')
   session.summary()
-  assert.equal(session.replaceAll(), 4)
+  assert.deepEqual(session.replaceAll(), { replaced: 4, refused: false })
   assert.equal(model.text(), 'cost\ncost\ncost\ncost\n')
 })
 
@@ -153,7 +153,7 @@ test('a read-only file is searched, never replaced', () => {
   session.finder.replacement = 'b'
   session.summary()
   assert.equal(session.replaceOne(), false)
-  assert.equal(session.replaceAll(), 0)
+  assert.deepEqual(session.replaceAll(), { replaced: 0, refused: false }, 'read only: not a refusal to tell')
   assert.equal(model.text(), 'a a')
   assert.equal(countText(session.summary(), word), '1 of 2')
 })
@@ -204,7 +204,7 @@ test('each key typed in the bar finds within its bound on a 3,000-line file; rep
   session.finder.replacement = 'amount'
   session.summary()
   const started = performance.now()
-  const replaced = session.replaceAll()
+  const { replaced } = session.replaceAll()
   const took = performance.now() - started
   console.log(`replace all of ${replaced} in 3,000 lines: ${took.toFixed(1)} ms`)
   assert.equal(replaced, 1_875, 'five a block of eight lines')

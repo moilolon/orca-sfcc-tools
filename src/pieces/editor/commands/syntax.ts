@@ -3,16 +3,23 @@
 // punctuator token, so one inside a string, a regular expression, a template literal's text or a
 // comment is never one. A script is read whole; a template's `${…}` and `<isscript>` each on its
 // own (a bracket matches only within its own), and each `${` with its `}`. A tag is an element of
-// the template with an end tag. Read once per version of the text and language, only when asked
-// (dom.ts asks once typing pauses), and not past `MAX_SYNTAX_CHARACTERS`. Pure: no DOM, no Orca.
+// the template with an end tag. Read at most once per version of the text and language, only when
+// asked (dom.ts asks once typing pauses, when the frame is idle), and never past
+// `MAX_SYNTAX_CHARACTERS`: a longer text is not joined, lexed or parsed (its size is counted line by
+// line up to the bound), and there is no matching bracket or tag and no script, with nothing said.
+// What needs no parse goes on: the occurrences (the lines drawn) and auto-close's test for a string
+// or a comment (the highlighter's tokens of the line typed in). Pure: no DOM, no Orca.
 import { tokenize } from '../../engine/js/lexer'
 import { parseTemplate, walkTemplate, type IsmlDocument } from '../../engine/isml/parser'
 import { pos, type Pos } from '../surface/buffer'
 import type { EditorModel } from '../surface/model'
 import type { Language } from '../highlight/language'
 
-/** A text longer than this is not read for brackets, tags or scripts. */
-export const MAX_SYNTAX_CHARACTERS = 1_000_000
+/**
+ * A text longer than this is not read for brackets, tags or scripts: about 4,000 lines of 50
+ * characters, read in tens of milliseconds.
+ */
+export const MAX_SYNTAX_CHARACTERS = 200_000
 
 const OPENERS: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}' }
 const CLOSER_OF: Readonly<Record<string, string>> = { ')': '(', ']': '[', '}': '{' }
@@ -24,6 +31,16 @@ type Tag = { open: [number, number]; close: [number, number] }
 export type Span = { from: Pos; to: Pos }
 
 type Read = { version: number; language: Language; brackets: Bracket[]; byOffset: Map<number, number>; tags: Tag[]; scripts: [number, number][] }
+
+/** Whether the lines with their breaks fit in `bound` characters, counted only up to it. */
+function fits(lines: readonly string[], bound: number): boolean {
+  let n = 0
+  for (let i = 0; i < lines.length; i++) {
+    n += lines[i].length + 1
+    if (n > bound + 1) return false
+  }
+  return true
+}
 
 function bracketsOf(text: string, start: number, end: number, part: number, out: Bracket[]): void {
   for (const token of tokenize(text, start, end).tokens) {
@@ -58,6 +75,8 @@ export class SyntaxReader {
   private readonly model: EditorModel
   private readonly language: () => Language
   private read: Read | null = null
+  /** Texts lexed or parsed so far: at most one per version of the text, none past the bound. */
+  parses = 0
 
   constructor(model: EditorModel, language: () => Language) {
     this.model = model
@@ -71,10 +90,13 @@ export class SyntaxReader {
     const brackets: Bracket[] = []
     const tags: Tag[] = []
     const scripts: [number, number][] = []
-    const text = this.model.buffer.text()
-    if (text.length <= MAX_SYNTAX_CHARACTERS) {
-      if (language === 'javascript') bracketsOf(text, 0, text.length, 0, brackets)
-      else if (language === 'isml') readTemplate(text, parseTemplate(text).document, brackets, tags, scripts)
+    if ((language === 'javascript' || language === 'isml') && fits(this.model.buffer.lines, MAX_SYNTAX_CHARACTERS)) {
+      const text = this.model.buffer.text()
+      if (text.length <= MAX_SYNTAX_CHARACTERS) {
+        this.parses++
+        if (language === 'javascript') bracketsOf(text, 0, text.length, 0, brackets)
+        else readTemplate(text, parseTemplate(text).document, brackets, tags, scripts)
+      }
     }
     const byOffset = new Map<number, number>()
     brackets.forEach((bracket, index) => byOffset.set(bracket.at, index))

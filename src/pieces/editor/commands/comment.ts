@@ -1,10 +1,12 @@
 // Ctrl+/ through the editing model: the selected lines commented, or uncommented when they already
-// are, as one undo step (`EditorModel.command`), the selection kept on the same text. A script, and
-// a template's `<isscript>`, take `//` on each line; a `.properties` file `#`; a template
-// `<iscomment>…</iscomment>` around the lines; an `.xml` file `<!-- … -->` around them. Pure: the
+// are, as one undo step (`EditorModel.commandEdits`: an edit per line, or the two tags, so the text
+// between is never replaced), the selection kept on the same text. A script, and a template's
+// `<isscript>`, take `//` on each line; a `.properties` file `#`; a template
+// `<iscomment>…</iscomment>` around the lines; an `.xml` file `<!-- … -->` around them, taken off
+// only when the lines are one such comment (two on a line are wrapped, their tags kept). Pure: the
 // style is chosen by the caller (dom.ts asks syntax.ts whether the lines are a template's script).
 import { pos, type Pos } from '../surface/buffer'
-import { isEmpty, type EditorModel } from '../surface/model'
+import { isEmpty, MAX_COMMAND_EDITS, type EditorModel } from '../surface/model'
 import type { Language } from '../highlight/language'
 import { breakAfter, selectedLines } from './lines'
 
@@ -68,7 +70,30 @@ function toggleLines(model: EditorModel, token: string): boolean {
     return pos(p.line, p.col > edit.at || (p.col === edit.at && !keepAtEdge) ? p.col + edit.inserted : p.col)
   }
   const { anchor, head } = model.selection
-  return model.command(pos(first, 0), pos(last, buffer.line(last).length), text, { anchor: moved(anchor), head: moved(head) }) !== null
+  const after = { anchor: moved(anchor), head: moved(head) }
+  if (edits.size > MAX_COMMAND_EDITS) return model.command(pos(first, 0), pos(last, buffer.line(last).length), text, after) !== null
+  // One edit per line, the last first: the rest of each line, and what is drawn on it, stays.
+  const each = [...edits].sort(([a], [b]) => b - a).map(([line, edit]) => ({ from: pos(line, edit.at), to: pos(line, edit.at + edit.removed), text: edit.inserted > 0 ? `${token} ` : '' }))
+  return model.commandEdits(each, after) !== null
+}
+
+/**
+ * Whether the text between an opening and a closing tag pairs its own tags, so the two are one
+ * comment around it: `a --> b <!-- c` (two comments on a line) does not, and taking the outer tags
+ * off would break them; the tags this toggle wrapped such a line in do.
+ */
+function balanced(text: string, open: string, close: string): boolean {
+  let depth = 0
+  for (let at = 0; at < text.length; ) {
+    if (text.startsWith(open, at)) {
+      depth++
+      at += open.length
+    } else if (text.startsWith(close, at)) {
+      if (--depth < 0) return false
+      at += close.length
+    } else at++
+  }
+  return depth === 0
 }
 
 function toggleBlock(model: EditorModel, style: { open: string; close: string; pad: string }): boolean {
@@ -83,13 +108,12 @@ function toggleBlock(model: EditorModel, style: { open: string; close: string; p
   const { open, close, pad } = style
   const keepAtEdge = !isEmpty(model.selection)
   const { anchor, head } = model.selection
-  if (lower.startsWith(open) && lower.endsWith(close) && inner.length >= open.length + close.length) {
+  if (lower.startsWith(open) && lower.endsWith(close) && inner.length >= open.length + close.length && balanced(lower.slice(open.length, lower.length - close.length), open, close)) {
     // Uncomment: the tags go, with the space each was padded with.
     let openLength = open.length
     if (inner[openLength] === ' ' && inner.length >= open.length + close.length + 1) openLength++
     let closeLength = close.length
     if (inner[inner.length - closeLength - 1] === ' ' && inner.length - closeLength - 1 >= openLength) closeLength++
-    const text = inner.slice(openLength, inner.length - closeLength)
     const closeAt = end - closeLength
     const moved = (p: Pos): Pos => {
       let col = p.col
@@ -97,7 +121,12 @@ function toggleBlock(model: EditorModel, style: { open: string; close: string; p
       if (p.line === first && col >= start) col = col >= start + openLength ? col - openLength : start
       return pos(p.line, col)
     }
-    return model.command(from, to, text, { anchor: moved(anchor), head: moved(head) }) !== null
+    // The closing tag first, then the opening one: the text between them is not touched.
+    const edits = [
+      { from: pos(last, closeAt), to, text: '' },
+      { from, to: pos(first, start + openLength), text: '' }
+    ]
+    return model.commandEdits(edits, { anchor: moved(anchor), head: moved(head) }) !== null
   }
   const before = open + pad
   const after = pad + close
@@ -109,5 +138,9 @@ function toggleBlock(model: EditorModel, style: { open: string; close: string; p
     if (onFirst) col += before.length
     return pos(p.line, col)
   }
-  return model.command(from, to, before + inner + after, { anchor: moved(anchor), head: moved(head) }) !== null
+  const edits = [
+    { from: to, to, text: after },
+    { from, to: from, text: before }
+  ]
+  return model.commandEdits(edits, { anchor: moved(anchor), head: moved(head) }) !== null
 }
