@@ -150,10 +150,35 @@ test('Ctrl+Space asks anywhere and says when there is nothing; the selected item
   const tag: EngineHoverResult = { kind: 'tag', name: 'isprint', custom: false, attributes: ['value', 'encoding'], template: null, copies: [], range: null, description: null, descriptionError: null }
   described.resolve({ ...READY, hover: tag })
   await settle()
-  assert.deepEqual(h.ui.now().list?.description?.map((each) => each.text), ['<isprint>', 'Attributes: value, encoding'])
+  // ISML's own tag: a line of the plugin's own words on it.
+  assert.deepEqual(h.ui.now().list?.description?.map((each) => each.text), ['<isprint>', 'Writes a value, formatted and encoded.', 'Attributes: value, encoding'])
   // Another selection: the old description is not drawn over it.
   h.key('ArrowDown')
   assert.equal(h.ui.now().list?.description, null)
+})
+
+test('the selected item’s description is read from its Markdown into blocks, with its documentation page: the item’s own, else the hover’s', async () => {
+  const engine = new FakeEngine()
+  const h = harness('<p>‸</p>', { requests: engine.requests, identity: located(TEMPLATE) })
+  h.type('<is')
+  const at = h.offset() - 2
+  const tag = { ...item('isprint', 'tag'), id: 'tag:isprint', link: 'https://docs.example.com/b2c-isprint.html' }
+  engine.last('complete').resolve(completion([tag, item('isif', 'tag')], at, at + 2, 'tag'))
+  await settle()
+  h.clock.advance(DESCRIBE_DELAY_MS)
+  engine.last('hover').resolve({ ...READY, hover: { kind: 'tag', name: 'isprint', custom: false, attributes: [], template: null, copies: [], range: null, description: null, descriptionError: null } })
+  await settle()
+  assert.equal(h.ui.now().list?.link, 'https://docs.example.com/b2c-isprint.html', 'a tag’s own page')
+  h.key('ArrowDown')
+  assert.equal(h.ui.now().list?.link, null, 'gone with the selection')
+  h.clock.advance(DESCRIBE_DELAY_MS)
+  const markdown = ['- getProduct(productID: [String](/script-api/TopLevel.String.md)): [Product](/script-api/dw.catalog.Product.md)', '  - : Finds the [Product](/script-api/dw.catalog.Product.md#id) with the `id` given.'].join('\n')
+  engine.last('hover').resolve({ ...READY, hover: { ...member, description: markdown } })
+  await settle()
+  const description = h.ui.now().list?.description?.at(-1)
+  assert.equal(description?.text, 'Finds the Product with the id given.', 'the signature is not repeated, a link is its words')
+  assert.deepEqual(description?.blocks, [{ kind: 'paragraph', runs: [{ text: 'Finds the Product with the ', code: false }, { text: 'id', code: true }, { text: ' given.', code: false }] }])
+  assert.equal(h.ui.now().list?.link, 'https://developer.example.com/dw.catalog.ProductMgr', 'a dw.* member’s page, from its hover')
 })
 
 test('the list’s range moves with each change by its place: an outside write after it changes nothing the accept replaces; one before it closes the list', async () => {
@@ -299,7 +324,7 @@ test('hover: the pointer rests on a name, the engine’s data is worded, and it 
   assert.deepEqual(h.ui.now().hover?.sections, [
     { tone: 'code', text: 'static getProduct(productID: String): Product' },
     { tone: 'muted', text: 'dw.catalog.ProductMgr' },
-    { tone: 'text', text: 'Returns the product with the given id.' }
+    { tone: 'text', text: 'Returns the product with the given id.', blocks: [{ kind: 'paragraph', runs: [{ text: 'Returns the product with the given id.', code: false }] }] }
   ])
   assert.equal(h.ui.now().hover?.link, 'https://developer.example.com/dw.catalog.ProductMgr')
   assert.deepEqual(h.ui.now().hover?.anchor, { line: 0, col: 11 })

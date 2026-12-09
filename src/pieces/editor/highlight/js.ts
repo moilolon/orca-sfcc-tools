@@ -16,8 +16,15 @@ export const JS_INITIAL = 'nr'
 /** How deep the stack of a state may grow; deeper braces are not tracked. */
 const MAX_STACK = 32
 
-const MORE_KEYWORDS = new Set(['let', 'yield', 'async', 'await', 'of', 'static', 'get', 'set'])
-const LITERALS = new Set(['true', 'false', 'null', 'this', 'super', 'undefined', 'NaN', 'Infinity'])
+// The words Orca's editor colours as keywords in a script beyond the engine's own keywords
+// (Monaco's JavaScript grammar, which colours them wherever they stand, `map.get` too), and
+// Rhino's `for each`.
+const MORE_KEYWORDS = new Set(['let', 'yield', 'async', 'await', 'of', 'static', 'get', 'set', 'constructor', 'from', 'symbol'])
+// Coloured as keywords too, under a class of their own. `NaN` and `Infinity` are capitalised
+// names, a `type` as any other.
+const LITERALS = new Set(['true', 'false', 'null', 'this', 'super', 'undefined'])
+/** A capitalised name: Monaco's `type.identifier` (`Resource`, `URLUtils`, `NaN`). */
+const TYPE_NAME = /^[A-Z]/
 const VALUE_KEYWORDS = new Set(['this', 'super', 'null', 'true', 'false'])
 
 /** What one part of a line ended in: the state, and where an ISML `${` closed (just after its `}`), if it did. */
@@ -155,7 +162,7 @@ export function lexJs(text: string, from: number, to: number, state: string, out
       case 'identifier': {
         const word = token.value
         const keyword = MORE_KEYWORDS.has(word) || (word === 'each' && previousWord === 'for')
-        push(out, token.start, token.end, LITERALS.has(word) ? C.literal : keyword ? C.keyword : C.plain)
+        push(out, token.start, token.end, LITERALS.has(word) ? C.literal : keyword ? C.keyword : TYPE_NAME.test(word) ? C.type : C.plain)
         break
       }
       case 'number':

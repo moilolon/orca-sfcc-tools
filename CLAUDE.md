@@ -828,6 +828,38 @@ Changing it needs the owner's yes.
       drawn answer on 3,000-line files, with canned answers and with the real engine, each
       feature's median held to its bound by its best of up to three rounds (a round runs only
       while a bound is missed), so one loaded moment of a busy machine fails nothing.
+      **Colours, descriptions and completion** (phase 11.1). The colours are those Orca's own
+      editor gives each token with its default colours (Monaco's `vs` for the light scheme,
+      `vs-dark` for the dark one, spike S12; a frame cannot read them): one palette per scheme,
+      `SYNTAX_COLOURS` of `styles.ts`, a test holding every class of `highlight/tokens.ts` to a
+      colour in both; plain text in `var(--orca-foreground)`; a capitalised name a `type`;
+      `true`, `false`, `null`, `this` and `undefined` as keywords (`literal`); no italics. A
+      markup attribute's value (`value`) and a tag's `<`, `>`, `/>` and `=` (`html-delim` in a
+      template, `xml-delim` in XML) have classes of their own, as Monaco colours them apart; a
+      `.properties` value and a CDATA section are plain, as in Orca. A class with no counterpart
+      takes the nearest one's: `istag` a tag's, in bold; `expr` a script's delimiter; `escape` a
+      string's; `meta` a metatag's. A template has no grammar in Orca's editor: its colours follow
+      HTML's. A person whose Orca takes the editor's colours from the terminal sees other colours
+      there. A `dw.*` description (Markdown, as `b2c docs read` gives it) is read by
+      `features/markdown.ts` (pure, no imports) into blocks of plain text and code runs
+      (paragraphs, list items, code): a link by its words only, emphasis and escapes gone, the
+      signature a member's section repeats over its description dropped, a text cut short kept as
+      it is; the whole text is read, then cut to `MAX_TEXT` (`cutBlocks`), and the hover and the
+      completion list's description draw the blocks with `textContent` (`descriptionSection` of
+      `words.ts`). The completion list draws the selected item's documentation page under its
+      description: an ISML tag's own `link`, else the hover's. The engine offers every ISML tag of
+      Salesforce's list (`ISML_TAG_ATTRIBUTES` of `isml-tags.ts`; the ISML page of
+      `b2c docs read b2c-commerce/b2c-isml` and the tag pages it links; a test holds the list),
+      each item with its page (`ismlTagLink`) and a line of the plugin's own words in both
+      languages (`ismlTagDescription` of the engine's `i18n.ts`, shown in its description and its
+      hover; Salesforce's text is not copied); the parser's `ISML_TAGS` lacks four of them
+      (`isapplepay`, `isbuynow`, `ispayment`, `ispaymentmessages`), so an ISML tag's attributes
+      are looked for there before a custom tag's. At the start of a name in a template's
+      JavaScript (an empty `${`, after an operator, a name typed with no dot before it; never on a
+      name being declared or in a number), `complete.ts` answers the context `name`: the
+      template's own names visible there (`<isset>`, an `<isloop>`'s, an `<isscript>`'s), then
+      `TEMPLATE_GLOBALS` (`pdict`, `dw`, `Resource`, `URLUtils`, `StringUtils`, `request`,
+      `session`, `customer`). A script gets no such list.
       **Breakpoints** (phase 7.3, `debug/`, started by `attachDebug` in `app.ts`): for a named
       file only, `controller.ts` draws the store's lines in the mark column, by shape and in a
       tooltip (a disc verified, a ring not verified, a ring with a dot with no session, a dashed

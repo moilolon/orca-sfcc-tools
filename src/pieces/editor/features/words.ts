@@ -2,16 +2,17 @@
 // entries, a problem's code and names), worded here from the engine's own texts
 // (src/pieces/engine/i18n.ts) and the editor's (../i18n.ts). Pure: no DOM, no Orca.
 import { t } from '../../../core/i18n'
-import { messages as engineMessages, problemMessage, type EngineMessageKey } from '../../engine/i18n'
+import { messages as engineMessages, ismlTagDescription, problemMessage, type EngineMessageKey } from '../../engine/i18n'
 import type { CompletionKind, EngineHoverResult, Problem, Target } from '../../engine/protocol'
 import { messages } from '../i18n'
+import { blocksText, cutBlocks, readMarkdown } from './markdown'
 import type { ListItemView, Section } from './ui'
 
 export type EditorWord = keyof (typeof messages)['en']
 
 /** The most entries a hover lists of one kind (copies, definitions, steps); the rest are counted. */
 export const HOVER_ENTRIES = 8
-/** The longest description, JSDoc or value a pop-up shows. */
+/** The longest description, JSDoc or value a pop-up shows, in characters of its words. */
 export const MAX_TEXT = 900
 
 export const word = (locale: string, key: EditorWord, vars?: Record<string, string | number>): string => t(messages, locale, key, vars)
@@ -25,6 +26,13 @@ function engineCode(locale: string, code: string, fallback: EngineMessageKey): s
 const cut = (text: string, max = MAX_TEXT): string => {
   const plain = text.replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
   return plain.length <= max ? plain : `${plain.slice(0, max - 1).trimEnd()}…`
+}
+
+/** A `dw.*` description, read whole from its Markdown and then cut to `MAX_TEXT`; null when it holds no words. */
+export function descriptionSection(markdown: string): Section | null {
+  const blocks = cutBlocks(readMarkdown(markdown), MAX_TEXT)
+  const text = blocksText(blocks)
+  return text ? { tone: 'text', text, blocks } : null
 }
 
 export const fileName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
@@ -61,7 +69,8 @@ function copy(locale: string, storefront: string | null, path: string | null): S
 export function hoverSections(locale: string, hover: EngineHoverResult, describing = false): Section[] {
   const out: Section[] = []
   const description = (): void => {
-    if (hover.description) out.push({ tone: 'text', text: cut(hover.description) })
+    const read = hover.description ? descriptionSection(hover.description) : null
+    if (read) out.push(read)
     else if (describing) out.push({ tone: 'muted', text: word(locale, 'readingDescription') })
     else if (hover.descriptionError) out.push({ tone: 'muted', text: engineCode(locale, hover.descriptionError, 'describe_failed') })
   }
@@ -151,6 +160,8 @@ export function hoverSections(locale: string, hover: EngineHoverResult, describi
     }
     case 'tag': {
       out.push({ tone: 'code', text: `<${hover.name}>` })
+      const line = hover.custom ? null : ismlTagDescription(locale, hover.name)
+      if (line) out.push({ tone: 'text', text: line })
       if (hover.attributes.length > 0) out.push({ tone: 'muted', text: word(locale, 'attributes', { names: hover.attributes.slice(0, 20).join(', ') }) })
       if (hover.custom && hover.template) out.push({ tone: 'muted', text: word(locale, 'customTag', { template: hover.template }) })
       out.push(...capped(locale, hover.copies, (entry) => [copy(locale, entry.storefront, entry.path)]))

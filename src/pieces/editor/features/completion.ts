@@ -7,7 +7,8 @@
 // said, moved through each change since by the change's place: typing inside it moves its end, a
 // change after it (an outside write below) moves nothing, and one before it or across its edge,
 // or one in it the caret did not end after (a write from outside at the caret), closes the list.
-// The selected item's description (`engine.hover` with its id) is asked once the selection rests.
+// The selected item's description (`engine.hover` with its id) is asked once the selection rests,
+// with its documentation page: the item's own (an ISML tag's), else the hover's (a `dw.*` one's).
 // Pure: no DOM.
 import type { Completion, CompletionContext, CompletionItem, EngineCompletion } from '../../engine/protocol'
 import type { Change } from '../surface/buffer'
@@ -25,7 +26,7 @@ export const DESCRIBE_DELAY_MS = 120
 export const PAGE_ROWS = 8
 
 /** Contexts whose range is a name (filtered by name characters); the others are a string's content. */
-const NAME_CONTEXTS: ReadonlySet<CompletionContext> = new Set(['member', 'tag', 'tag-attribute', 'custom', 'site-preference'])
+const NAME_CONTEXTS: ReadonlySet<CompletionContext> = new Set(['member', 'name', 'tag', 'tag-attribute', 'custom', 'site-preference'])
 
 /**
  * Whether the list opens by itself after `typed`, with `before` the line up to the caret (the
@@ -74,6 +75,8 @@ type Open = {
   shown: CompletionItem[]
   selected: number
   description: Section[] | null
+  /** The documentation page drawn under the description. */
+  link: string | null
 }
 
 export class CompletionController {
@@ -204,6 +207,7 @@ export class CompletionController {
     if (!open || index < 0 || index >= open.shown.length || index === open.selected) return
     open.selected = index
     open.description = null
+    open.link = null
     this.draw()
     this.describeLater()
   }
@@ -280,7 +284,8 @@ export class CompletionController {
     }
     const kept = previous ? shown.findIndex((item) => item.id === previous) : -1
     const { start, end } = completion.range
-    this.open = { completion, start, end, shown, selected: Math.max(0, kept), description: kept >= 0 ? (this.open?.description ?? null) : null }
+    const same = kept >= 0 ? this.open : null
+    this.open = { completion, start, end, shown, selected: Math.max(0, kept), description: same?.description ?? null, link: same?.link ?? null }
     this.draw()
     this.ctx.measured('complete', this.ctx.now() - startedAt)
     if (kept < 0) this.describeLater()
@@ -302,8 +307,9 @@ export class CompletionController {
       const answer = await this.ctx.requests.hover({ ...plain(query), id: item.id })
       if (!current() || this.open !== open || open.shown[open.selected] !== item || !answer.hover) return
       open.description = hoverSections(this.ctx.locale, answer.hover)
+      open.link = item.link ?? hoverLink(answer.hover)
       // The item's own label and kind are on its row: the description adds what they do not say.
-      if (hoverLink(answer.hover) === null && open.description.length === 0) open.description = null
+      if (open.link === null && open.description.length === 0) open.description = null
       this.draw()
     } catch {
       // No description: the row says what the item is.
@@ -319,7 +325,8 @@ export class CompletionController {
       title: null,
       items: open.shown.map((item) => ({ label: item.label, detail: item.detail, note: kindWord(this.ctx.locale, item.kind), deprecated: item.deprecated === true })),
       selected: open.selected,
-      description: open.description
+      description: open.description,
+      link: open.link
     }
     this.ctx.ui.list(view)
   }

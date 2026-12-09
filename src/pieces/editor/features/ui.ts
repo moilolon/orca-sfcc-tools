@@ -2,9 +2,14 @@
 // Node), and dom.ts draws it in the surface's pop-up layer and underline layer.
 import type { Pos } from '../surface/buffer'
 import type { Underline } from '../surface/view'
+import type { Block } from './markdown'
 
-/** A line of a pop-up: code (a signature, a name), text, a muted note, or a problem by its severity. */
-export type Section = { tone: 'code' | 'text' | 'muted' | 'error' | 'warning' | 'info'; text: string }
+/**
+ * A line of a pop-up: code (a signature, a name), text, a muted note, or a problem by its severity.
+ * A description read from Markdown (markdown.ts) holds its `blocks`, drawn in place of `text`,
+ * which is then their words for a test.
+ */
+export type Section = { tone: 'code' | 'text' | 'muted' | 'error' | 'warning' | 'info'; text: string; blocks?: Block[] }
 
 export type ListItemView = {
   label: string
@@ -25,6 +30,8 @@ export type ListView = {
   selected: number
   /** The selected completion item's description, once read. */
   description: Section[] | null
+  /** The documentation page of the selected completion item, once its description is read. */
+  link?: string | null
 }
 
 /**

@@ -4,7 +4,8 @@
 // keys through the surface's key handlers (`addKeyHandler`, as 7.3's F9), before the surface's own
 // commands and only when a feature wants them. The pointer pop-up is one box: while a thread is
 // halted, the debugger's value first (`setValueSource`), the language hover under it. Every text is set
-// with `textContent`: nothing the engine answers is read as HTML. Nothing is logged or stored.
+// with `textContent`: nothing the engine answers is read as HTML, a description's blocks
+// (markdown.ts) included. Nothing is logged or stored.
 import type { OrcaFrameApi } from 'orca/frame'
 import type { Language } from '../highlight/language'
 import type { IdentityStore } from '../identity'
@@ -16,6 +17,7 @@ import { fileFor, QueryDocument } from './document'
 import { Features } from './features'
 import { HOVER_DELAY_MS } from './hover'
 import type { KeyPress } from './keys'
+import type { Block } from './markdown'
 import { frameRequests, type EngineRequests } from './requests'
 import type { FeatureUi, HintView, HoverView, ListView, Section, SignatureView, ValueAt } from './ui'
 import { word } from './words'
@@ -65,6 +67,11 @@ ${popupWidths}
 .ed-sections { padding: 6px 8px; max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
 .ed-list .ed-sections { border-top: 1px solid var(--orca-border, #d1d9e0); }
 .ed-sections > div { white-space: pre-wrap; overflow-wrap: break-word; }
+.ed-sections > .ed-doc { white-space: normal; display: flex; flex-direction: column; gap: 4px; }
+.ed-doc-item { position: relative; padding-left: 12px; }
+.ed-doc-item::before { content: ''; position: absolute; left: 3px; top: 0.62em; width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: 0.7; }
+.ed-doc-code { font-family: var(--ed-font); white-space: pre-wrap; padding: 3px 6px; border-radius: 3px; background: var(--orca-muted, #f6f8fa); }
+.ed-doc-run { font-family: var(--ed-font); font-size: 0.95em; padding: 0 3px; border-radius: 3px; background: var(--orca-muted, #f6f8fa); }
 .ed-tone-error, .ed-tone-warning, .ed-tone-info { padding-left: 14px; position: relative; }
 .ed-tone-error::before, .ed-tone-warning::before, .ed-tone-info::before { content: ''; position: absolute; left: 0; top: 0.45em; width: 8px; height: 8px; border-radius: 50%; }
 .ed-tone-error::before { background: var(--ed-error); } .ed-tone-warning::before { background: var(--ed-warning); } .ed-tone-info::before { background: var(--ed-info); }
@@ -148,12 +155,50 @@ export class PopupLayer implements FeatureUi {
     const box = document.createElement('div')
     box.className = 'ed-sections'
     for (const section of sections) {
+      if (section.blocks) {
+        box.appendChild(this.blocks(section.blocks))
+        continue
+      }
       const line = document.createElement('div')
       line.className = section.tone === 'code' ? 'ed-code' : section.tone === 'muted' ? 'ed-muted' : section.tone === 'text' ? '' : `ed-tone-${section.tone}`
       line.textContent = section.text
       box.appendChild(line)
     }
     return box
+  }
+
+  /** A description's blocks: paragraphs, list items and code, each run's text as a text node or a code span. */
+  private blocks(blocks: readonly Block[]): HTMLDivElement {
+    const box = document.createElement('div')
+    box.className = 'ed-doc'
+    for (const block of blocks) {
+      const element = document.createElement('div')
+      element.className = block.kind === 'code' ? 'ed-doc-code' : block.kind === 'item' ? 'ed-doc-item' : 'ed-doc-p'
+      for (const run of block.runs) {
+        if (run.code && block.kind !== 'code') {
+          const code = document.createElement('code')
+          code.className = 'ed-doc-run'
+          code.textContent = run.text
+          element.appendChild(code)
+        } else element.appendChild(document.createTextNode(run.text))
+      }
+      box.appendChild(element)
+    }
+    return box
+  }
+
+  /** The button that opens a documentation page outside Orca, in a row of its own; none without a shell. */
+  private documentation(link: string | null | undefined): HTMLDivElement | null {
+    const shell = this.api.shell
+    if (!link || !shell) return null
+    const open = document.createElement('button')
+    open.type = 'button'
+    open.textContent = word(this.api.locale, 'documentation')
+    open.addEventListener('click', () => void shell.openExternal(link).catch(() => undefined))
+    const footer = document.createElement('div')
+    footer.className = 'ed-sections'
+    footer.appendChild(open)
+    return footer
   }
 
   list(view: ListView | null): void {
@@ -197,6 +242,8 @@ export class PopupLayer implements FeatureUi {
     })
     children.push(rows)
     if (view.description && view.description.length > 0) children.push(this.sections(view.description))
+    const documentation = this.documentation(view.link)
+    if (documentation) children.push(documentation)
     element.replaceChildren(...children)
     element.hidden = false
     ;(selected as HTMLElement | null)?.scrollIntoView({ block: 'nearest' })
@@ -207,18 +254,8 @@ export class PopupLayer implements FeatureUi {
     if (!view) return this.hide('hover')
     const element = this.element('hover')
     const children: HTMLElement[] = [this.sections(view.sections)]
-    const shell = this.api.shell
-    if (view.link && shell) {
-      const link = view.link
-      const open = document.createElement('button')
-      open.type = 'button'
-      open.textContent = word(this.api.locale, 'documentation')
-      open.addEventListener('click', () => void shell.openExternal(link).catch(() => undefined))
-      const footer = document.createElement('div')
-      footer.className = 'ed-sections'
-      footer.appendChild(open)
-      children.push(footer)
-    }
+    const documentation = this.documentation(view.link)
+    if (documentation) children.push(documentation)
     element.replaceChildren(...children)
     element.hidden = false
     element.setAttribute('role', 'tooltip')

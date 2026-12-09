@@ -1,6 +1,6 @@
 // Completion: first where the offset is (an ISML tag's name, its attributes, a `template="…"`
-// value, a string argument of a call the engine knows, a member after a dot), then what to offer
-// there. Nothing is offered where nothing is known: a member of an unknown value, a custom
+// value, a string argument of a call the engine knows, a member after a dot, the start of a name in
+// a template's JavaScript), then what to offer there. Nothing is offered where nothing is known: a member of an unknown value, a custom
 // attribute of an object whose type is not known (but for a short list of names, and only for
 // `name.custom.`). Every item has a label, a kind, a detail (a signature or a type) and an id
 // hover can expand. At most `MAX_COMPLETION_ITEMS`, filtered by what is typed. Pure.
@@ -14,7 +14,7 @@ import type { DwClass, DwIndex, DwMember } from '../dw/index'
 import { signature } from '../dw/index'
 import { walkTemplate, type Element } from '../isml/parser'
 import { pathAt, rootAt, stringContent, wordAround, type Analysis, type Root } from './analysis'
-import { ISML_TAG_ATTRIBUTES, ismlTags, TEMPLATE_ATTRIBUTE_TAGS } from './isml-tags'
+import { ISML_TAG_ATTRIBUTES, ismlTagLink, ismlTags, TEMPLATE_ATTRIBUTE_TAGS } from './isml-tags'
 import { moduleMembers, type QueryContext } from './modules'
 import { cartridgeRoutes } from './routes'
 import { guessedClass, membersFor, memberName, metadataTypeOf, subPackages, Types, type QType } from './types'
@@ -47,10 +47,12 @@ export type CompletionItem = {
   /** What `engine.hover` expands with `{ id }` (`dw:dw.catalog.ProductMgr#getProduct(String)`, `template:product/tile`, …). */
   id: string
   deprecated?: true
+  /** The documentation page of one of ISML's own tags. */
+  link?: string
 }
 
 /** Where the offset was found: what the items are. `none` when nothing is offered there. */
-export type CompletionContext = 'none' | 'tag' | 'tag-attribute' | 'member' | 'custom' | 'resource-key' | 'bundle' | 'template' | 'module' | 'route' | 'site-preference'
+export type CompletionContext = 'none' | 'tag' | 'tag-attribute' | 'member' | 'name' | 'custom' | 'resource-key' | 'bundle' | 'template' | 'module' | 'route' | 'site-preference'
 
 export type Completion = {
   context: CompletionContext
@@ -146,7 +148,8 @@ function completeTemplate(ctx: QueryContext, analysis: Analysis, offset: number)
       }
       if (!element.isml) return none(offset)
       const word = wordAround(text, offset, /[\w-]/)
-      const known = element.custom ? (customTags(ctx, analysis).get(element.name)?.attributes ?? []) : (ISML_TAG_ATTRIBUTES[element.name] ?? [])
+      // ISML's own tags first: the parser takes a tag it does not know (`isbuynow`) as a custom one.
+      const known = ISML_TAG_ATTRIBUTES[element.name] ?? (element.custom ? (customTags(ctx, analysis).get(element.name)?.attributes ?? []) : [])
       const written = new Set(element.attributes.filter((a) => !(a.nameStart <= offset && offset <= a.nameEnd)).map((a) => a.name))
       const items = known.filter((name) => !written.has(name)).map((name): CompletionItem => ({ label: name, kind: 'tag-attribute', detail: element.name, id: `tag:${element.name}` }))
       return answer('tag-attribute', { start: word.start, end: word.end }, word.prefix, items)
@@ -159,7 +162,7 @@ function completeTemplate(ctx: QueryContext, analysis: Analysis, offset: number)
 }
 
 function tagNames(ctx: QueryContext, analysis: Analysis, range: Range, prefix: string): Completion {
-  const items: CompletionItem[] = ismlTags().map((name) => ({ label: name, kind: 'tag', detail: (ISML_TAG_ATTRIBUTES[name] ?? []).join(', ') || null, id: `tag:${name}` }))
+  const items: CompletionItem[] = ismlTags().map((name) => ({ label: name, kind: 'tag', detail: (ISML_TAG_ATTRIBUTES[name] ?? []).join(', ') || null, id: `tag:${name}`, link: ismlTagLink(name) ?? undefined }))
   for (const [name, tag] of customTags(ctx, analysis)) {
     if (!ISML_TAG_ATTRIBUTES[name]) items.push({ label: name, kind: 'tag', detail: tag.template, id: `tag:${name}` })
   }
@@ -254,7 +257,52 @@ function completeScript(ctx: QueryContext, analysis: Analysis, root: Root, offse
     if (role === 'preference' && argument.index === 0) return attributes(ctx, SITE_PREFERENCES, range, typed, false)
     return none(offset)
   }
-  return completeMember(ctx, analysis, root, types, offset)
+  const member = completeMember(ctx, analysis, root, types, offset)
+  if (member.context === 'none' && analysis.kind === 'template') return completeName(ctx, analysis, offset) ?? member
+  return member
+}
+
+/** The names a template's JavaScript reads without declaring them, offered at the start of a name. */
+export const TEMPLATE_GLOBALS = ['pdict', 'dw', 'Resource', 'URLUtils', 'StringUtils', 'request', 'session', 'customer'] as const
+
+/** The classes a template reads by name (`Resource.msg(…)`), as types.ts reads them. */
+const TEMPLATE_GLOBAL_CLASSES: Readonly<Record<string, string>> = { Resource: 'dw.web.Resource', URLUtils: 'dw.web.URLUtils', StringUtils: 'dw.util.StringUtils' }
+
+/**
+ * At the start of a name in a template's JavaScript (an empty `${`, the start of an expression, a
+ * name being typed that no dot follows): the template's own names visible there (`<isset>`, an
+ * `<isloop>`'s, an `<isscript>`'s), then what every template can read. Null when the offset is
+ * not at a name: after a dot, inside a number, on a name being declared.
+ */
+function completeName(ctx: QueryContext, analysis: Analysis, offset: number): Completion | null {
+  const text = analysis.text
+  const word = wordAround(text, offset)
+  let before = word.start - 1
+  while (before >= 0 && /\s/.test(text[before])) before--
+  if (text[before] === '.' || /^\d/.test(word.prefix) || analysis.declarations.has(word.start)) return null
+  const own = new Map<string, CompletionItem>()
+  const scopes = analysis.facts.scopes
+  for (const declaration of analysis.facts.declarations) {
+    const scope = scopes[declaration.scope]
+    if (!scope || scope.start > offset || offset > scope.end || declaration.visibleFrom > offset || declaration.start === word.start) continue
+    if (own.has(declaration.name)) continue
+    own.set(declaration.name, { label: declaration.name, kind: declaration.kind === 'function' ? 'function' : 'value', detail: declaration.kind, id: `name:${declaration.name}` })
+  }
+  const globals: CompletionItem[] = []
+  const dw = ctx.dw
+  const global = dw?.findClass('TopLevel.global')
+  for (const name of TEMPLATE_GLOBALS) {
+    if (own.has(name)) continue
+    if (name === 'dw') globals.push({ label: name, kind: 'package', detail: 'dw', id: 'dwpackage:dw' })
+    else if (TEMPLATE_GLOBAL_CLASSES[name]) globals.push({ label: name, kind: 'class', detail: TEMPLATE_GLOBAL_CLASSES[name], id: `dwclass:${TEMPLATE_GLOBAL_CLASSES[name]}` })
+    else {
+      const member = dw && global ? dw.member(global, name).find((each) => each.kind === 'property') : undefined
+      if (dw && global && member) globals.push(...dwItems(dw, global, [member]))
+      else globals.push({ label: name, kind: 'value', detail: null, id: `name:${name}` })
+    }
+  }
+  const items = [...[...own.values()].sort(byLabel), ...globals.sort(byLabel)]
+  return answer('name', { start: word.start, end: word.end }, word.prefix, items)
 }
 
 function completeMember(ctx: QueryContext, analysis: Analysis, root: Root, types: Types, offset: number): Completion {

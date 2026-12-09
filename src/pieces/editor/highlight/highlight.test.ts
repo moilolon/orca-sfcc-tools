@@ -36,6 +36,24 @@ test('JavaScript: keywords, literals, strings, numbers, regexes and comments, wi
   assert.ok(has(each, 'each', 'keyword'), 'Rhino’s for each')
 })
 
+test('JavaScript: what Orca colours as a keyword, a type or plain', () => {
+  const [line] = lexAll(javascript, 'var p = new Product(); if (this.ok === undefined || x === NaN) return map.get(Infinity, false, null);')
+  for (const word of ['true', 'false', 'null', 'this', 'undefined']) {
+    const [own] = lexAll(javascript, `x = ${word};`)
+    assert.ok(has(own, word, 'literal'), `${word} is a literal, coloured as a keyword`)
+  }
+  assert.ok(has(line, 'Product', 'type') && has(line, 'NaN', 'type') && has(line, 'Infinity', 'type'), 'a capitalised name is a type')
+  assert.ok(has(line, 'get', 'keyword'), 'Monaco colours get wherever it stands')
+  assert.ok(has(line, 'p', 'plain') && has(line, 'map', 'plain') && has(line, 'ok', 'plain'))
+  assert.ok(has(line, '(', 'punct') && has(line, '===', 'punct'))
+})
+
+test('XML: the / of an empty tag is the tag’s, its > a delimiter; a declaration and an entity', () => {
+  const [line] = lexAll(LEXERS.xml, '<field formid="a"/><!DOCTYPE x>')
+  assert.ok(has(line, '/', 'tag') && has(line, '>', 'xml-delim'))
+  assert.ok(has(line, '<!DOCTYPE x>', 'meta'))
+})
+
 test('JavaScript: a block comment and a template literal go on to the next lines', () => {
   const lines = lexAll(javascript, ['/** doc', ' * more', ' */ var a = `one', 'two ${b + `in', 'ner`} three', '` + c;'].join('\n'))
   assert.deepEqual(lines[1], [[' * more', 'comment']])
@@ -51,9 +69,11 @@ test('ISML: tags, ISML tags, attributes, values, ${} in text and in values', () 
   assert.ok(has(line, 'div', 'tag'))
   assert.ok(has(line, 'isprint', 'istag'))
   assert.ok(has(line, 'class', 'attr'))
-  assert.ok(has(line, '"tile ', 'string'))
+  assert.ok(has(line, '"tile ', 'value'), 'a value is coloured as markup’s, not as a script’s string')
+  assert.ok(has(line, '<', 'html-delim') && has(line, '>', 'html-delim') && has(line, '/>', 'html-delim') && has(line, '=', 'html-delim'))
   assert.ok(has(line, '${', 'expr') && has(line, '}', 'expr'))
   assert.ok(has(line, 'pdict', 'plain'))
+  assert.ok(has(line, 'Resource', 'type'), 'a capitalised name is a type, as Orca colours it')
   assert.ok(has(line, "'a'", 'string'))
   assert.ok(has(line, 'null', 'literal'))
   assert.ok(has(line, '1', 'number'))
@@ -107,16 +127,17 @@ test('XML: declarations, tags, attributes, entities, comments and CDATA across l
     ['<?xml version="1.0" encoding="UTF-8"?>', '<metadata xmlns="http://www.example.com/x">', '  <!-- a', '  b --><name>A &amp; B</name>', '  <![CDATA[ raw', ' ]]></metadata>'].join('\n')
   )
   assert.ok(lines[0].every(([, c]) => c === 'meta'))
-  assert.ok(has(lines[1], 'metadata', 'tag') && has(lines[1], 'xmlns', 'attr') && has(lines[1], '"http://www.example.com/x"', 'string'))
+  assert.ok(has(lines[1], 'metadata', 'tag') && has(lines[1], 'xmlns', 'attr') && has(lines[1], '"http://www.example.com/x"', 'value'))
+  assert.ok(has(lines[1], '<', 'xml-delim') && has(lines[1], '=', 'xml-delim') && has(lines[1], '>', 'xml-delim'))
   assert.ok(has(lines[3], '  b -->', 'comment') && has(lines[3], '&amp;', 'escape') && has(lines[3], 'name', 'tag'))
-  assert.ok(has(lines[5], ' ]]>', 'string'))
+  assert.ok(has(lines[4], '  <![CDATA[ raw', 'plain') && has(lines[5], ' ]]>', 'plain'), 'a CDATA section is plain, as in Orca')
   assert.deepEqual(lexXmlLine('<a', 'x').state, 't')
 })
 
 test('.properties: keys, separators, values, escapes, placeholders and continued values', () => {
   const lines = lexAll(LEXERS.properties, ['# a comment', 'cart.title=Your basket', 'cart.items = {0} items\\u00e9 \\', '    continued {1}', 'key\\ with\\:escapes: value'].join('\n'))
   assert.deepEqual(lines[0], [['# a comment', 'comment']])
-  assert.ok(has(lines[1], 'cart.title', 'key') && has(lines[1], '=', 'punct') && has(lines[1], 'Your basket', 'string'))
+  assert.ok(has(lines[1], 'cart.title', 'key') && has(lines[1], '=', 'punct') && has(lines[1], 'Your basket', 'plain'), 'a value is plain, as in Orca')
   assert.ok(has(lines[2], '{0}', 'expr') && has(lines[2], '\\u00e9', 'escape'))
   assert.ok(has(lines[3], '{1}', 'expr'), 'the continued line is a value')
   assert.ok(has(lines[4], 'key\\ with\\:escapes', 'key'))

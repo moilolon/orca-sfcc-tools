@@ -284,3 +284,83 @@ export function openFailureKey(reason: string | undefined): EngineMessageKey {
   const key = `openFailed.${reason}`
   return key in messages.en ? (key as EngineMessageKey) : 'openFailed'
 }
+
+/**
+ * One line on each of ISML's own tags (../query/isml-tags.ts), the plugin's own words: shown with a
+ * tag's completion and hover, beside the link to Salesforce's page for it, whose text is not copied.
+ */
+export const ISML_TAG_DESCRIPTIONS = defineMessages(
+  {
+    isactivedatacontext: 'Tells active data which category the page shows.',
+    isactivedatahead: "Adds the active data script to the page's head.",
+    isanalyticsoff: 'Turns analytics off for this page.',
+    isapplepay: 'Draws an Apple Pay button for a product.',
+    isbreak: 'Leaves the enclosing isloop.',
+    isbuynow: 'Draws express checkout buttons to buy one product.',
+    iscache: 'Sets whether and for how long the page is cached.',
+    iscomment: 'Content left out of the page, never sent to the browser.',
+    iscomponent: 'Inserts what a pipeline or controller renders.',
+    iscontent: "Sets the response's content type, encoding and charset.",
+    iscontinue: 'Ends this round of the enclosing isloop and goes on.',
+    iscookie: 'Sets a cookie on the response.',
+    isdecorate: 'Wraps its content in a decorator template.',
+    iselse: 'The branch taken when no condition before it held.',
+    iselseif: 'Another condition, tried when those before it failed.',
+    isif: 'Renders its content only when its condition holds.',
+    isinclude: 'Includes another template, or what a URL renders.',
+    isloop: 'Repeats its content for each item of a collection.',
+    ismodule: 'Declares a custom tag made of a template.',
+    isnext: 'Jumps to the next round of the enclosing isloop.',
+    isobject: 'Wraps a product or content shown, for analytics and the toolkit.',
+    ispayment: 'Draws payment methods or express buttons for the basket.',
+    ispaymentmessages: 'Shows payment messages, such as pay-later offers.',
+    isprint: 'Writes a value, formatted and encoded.',
+    isredirect: 'Sends the browser to another URL.',
+    isremove: 'Removes a variable from a scope.',
+    isreplace: "Where the decorated template's content goes.",
+    isscript: 'Server script run while the template renders.',
+    isselect: 'Draws a select box from a collection.',
+    isset: 'Gives a variable a value in a scope.',
+    isslot: 'A content slot, filled in Business Manager.',
+    isstatus: 'Sets the HTTP status of the response.'
+  },
+  {
+    isactivedatacontext: 'Indica a los datos activos qué categoría muestra la página.',
+    isactivedatahead: 'Añade el script de datos activos al head de la página.',
+    isanalyticsoff: 'Desactiva la analítica en esta página.',
+    isapplepay: 'Dibuja un botón de Apple Pay para un producto.',
+    isbreak: 'Sale del isloop que la contiene.',
+    isbuynow: 'Dibuja botones de pago exprés para comprar un producto.',
+    iscache: 'Fija si se cachea la página y durante cuánto tiempo.',
+    iscomment: 'Contenido que no sale en la página ni llega al navegador.',
+    iscomponent: 'Inserta lo que genera un pipeline o un controlador.',
+    iscontent: 'Fija el tipo de contenido, la codificación y el charset.',
+    iscontinue: 'Termina esta vuelta del isloop que la contiene y sigue.',
+    iscookie: 'Pone una cookie en la respuesta.',
+    isdecorate: 'Envuelve su contenido en una plantilla decoradora.',
+    iselse: 'La rama que se toma si ninguna condición anterior se cumplió.',
+    iselseif: 'Otra condición, probada si las anteriores no se cumplieron.',
+    isif: 'Muestra su contenido solo si su condición se cumple.',
+    isinclude: 'Incluye otra plantilla, o lo que genera una URL.',
+    isloop: 'Repite su contenido por cada elemento de una colección.',
+    ismodule: 'Declara una etiqueta propia hecha con una plantilla.',
+    isnext: 'Salta a la siguiente vuelta del isloop que la contiene.',
+    isobject: 'Envuelve un producto o contenido, para analítica y el toolkit.',
+    ispayment: 'Dibuja los métodos de pago o botones exprés de la cesta.',
+    ispaymentmessages: 'Muestra mensajes de pago, como ofertas de pago aplazado.',
+    isprint: 'Escribe un valor, con formato y codificado.',
+    isredirect: 'Envía el navegador a otra URL.',
+    isremove: 'Quita una variable de un ámbito.',
+    isreplace: 'Dónde va el contenido de la plantilla decorada.',
+    isscript: 'Script de servidor que se ejecuta al generar la plantilla.',
+    isselect: 'Dibuja un desplegable a partir de una colección.',
+    isset: 'Da valor a una variable en un ámbito.',
+    isslot: 'Un slot de contenido, que se rellena en Business Manager.',
+    isstatus: 'Fija el estado HTTP de la respuesta.'
+  }
+)
+
+/** The line on one of ISML's own tags, in a locale; null for any other name. */
+export function ismlTagDescription(locale: string, name: string): string | null {
+  return Object.hasOwn(ISML_TAG_DESCRIPTIONS.en, name) ? t(ISML_TAG_DESCRIPTIONS, locale, name as keyof (typeof ISML_TAG_DESCRIPTIONS)['en']) : null
+}

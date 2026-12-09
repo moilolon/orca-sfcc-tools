@@ -1,12 +1,16 @@
-// The attributes each of ISML's own tags takes, for completion and hover. The tag set is the
-// parser's (`ISML_TAGS`); a custom tag takes the attributes its `<ismodule>` declares. Pure.
-import { ISML_TAGS } from '../isml/parser'
+// ISML's own tags and the attributes each takes, for completion and hover; a custom tag takes the
+// attributes its `<ismodule>` declares. The tags are Salesforce's list (`b2c docs read
+// b2c-commerce/b2c-isml` and the tag pages it links, a test holds them), each with its page in the
+// documentation (`ismlTagLink`), whose text is not copied: each tag's line is the plugin's own
+// (`ismlTagDescription` of ../i18n.ts). Pure.
 
 export const ISML_TAG_ATTRIBUTES: Readonly<Record<string, readonly string[]>> = {
   isactivedatacontext: ['category'],
   isactivedatahead: [],
   isanalyticsoff: [],
+  isapplepay: ['sku', 'class', 'id'],
   isbreak: [],
+  isbuynow: ['payment-request'],
   iscache: ['type', 'hour', 'minute', 'varyby', 'if', 'status'],
   iscomment: [],
   iscomponent: ['pipeline', 'locale', 'encoding'],
@@ -22,6 +26,8 @@ export const ISML_TAG_ATTRIBUTES: Readonly<Record<string, readonly string[]>> = 
   ismodule: ['template', 'name', 'attribute'],
   isnext: [],
   isobject: ['object', 'view'],
+  ispayment: ['payment-request'],
+  ispaymentmessages: ['payment-request'],
   isprint: ['value', 'encoding', 'timezone', 'padding', 'formatter', 'style'],
   isredirect: ['location', 'permanent'],
   isremove: ['name', 'scope'],
@@ -38,5 +44,13 @@ export const TEMPLATE_ATTRIBUTE_TAGS: ReadonlySet<string> = new Set(['isinclude'
 
 /** Every ISML tag, sorted. */
 export function ismlTags(): string[] {
-  return [...ISML_TAGS].sort()
+  return Object.keys(ISML_TAG_ATTRIBUTES).sort()
+}
+
+/** Where Salesforce documents ISML's own tags: one page per tag, `b2c-<tag>.html`. */
+export const ISML_TAG_PAGES = 'https://developer.salesforce.com/docs/commerce/b2c-commerce/guide/'
+
+/** The documentation page of one of ISML's own tags; null for any other name. */
+export function ismlTagLink(name: string): string | null {
+  return Object.hasOwn(ISML_TAG_ATTRIBUTES, name) ? `${ISML_TAG_PAGES}b2c-${name}.html` : null
 }
