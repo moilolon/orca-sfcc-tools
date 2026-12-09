@@ -26,12 +26,11 @@ What is built is what `main` holds; this file is the plan for the rest.
    one of its `configs` chosen in the setup view), the workspace that uploads is picked by hand and
    never follows the focused workspace. Each workspace has its own code version: activated when
    the workspace is picked, deleted when the workspace is removed. The workspace the plugin works
-   on (whose `dw.json` is read and whose checkout is indexed) is the uploading one; else the
-   focused one when it has a `dw.json`; else the last local workspace focused with one (each
-   focus change is heard), kept across worker restarts and let go when it is removed, no longer
-   local or without its `dw.json`; else the focused one. Moving to a project that is not an SFCC
-   one loses neither the environments nor the index. An operation over several `b2c` calls (a
-   debug session, a log read) chooses the workspace once and names its folder in each call.
+   on (whose `dw.json` is read and whose checkout is indexed) is the uploading one; with none
+   uploading, the one `CLAUDE.md` says (*Structure*, `workspaces.ts`). Moving to a project that
+   is not an SFCC one loses neither the environments nor the index. An operation over several
+   `b2c` calls (a debug session, a log read) chooses the workspace once and names its folder in
+   each call.
 6. The error diff is the plugin's own: a signature per error and a list of seen signatures per
    instance. Log content stays on the machine: in the plugin's storage and its own data folder.
 7. The `dw.*` API index is committed on `main` without descriptions: classes, inheritance,
@@ -71,14 +70,14 @@ Facts taken from the plugin guide of the installed Orca; the design below is bui
 
 ```
 orca-plugin.json            generated from the fragments below, committed
-scripts/                    development scripts (manifest merge, index generator)
+scripts/                    development scripts (manifest merge, index generator, site build)
 src/manifest.base.json      identity, engine, access list
 src/protocol.ts             shared types; imports every piece's protocol
 src/core/                   what pieces share (see contracts)
 src/worker/worker.ts        activate(): starts every piece in src/worker/pieces.ts
 src/panel/panel.tsx         one sidebar panel, one section per piece (src/panel/sections.ts)
 src/pieces/<piece>/
-  manifest.json             the piece's commands, settings, hooks, events, status bar items
+  manifest.json             the piece's commands, hooks, events, status bar items
   protocol.ts               its requests and panel events
   worker.ts                 its worker half
   section.tsx               its panel section
@@ -91,24 +90,22 @@ data/dw-api.json            the committed dw.* index
 Pieces: `isml`, `sandbox`, `errors`, `debugger`, `engine`, `editor`.
 
 **How phases stay out of each other's files.** Phase 0 creates every piece folder as an empty
-stub and lists all of them in the two registries, so a later phase edits only files inside its
-own folder. The one file every piece must change is the manifest, so it is generated:
-`npm run manifest` merges `src/manifest.base.json` with every `src/pieces/*/manifest.json` into
-`orca-plugin.json`, and a test fails when the committed file differs from the merge. Two phases
-that land in a row conflict only in that generated file, and the conflict is resolved by running
-the script again.
+stub and lists all of them in the three registries and in `src/protocol.ts`, so a later phase
+edits only files inside its own folder. The one file every piece must change is the manifest, so
+it is generated from a fragment per piece: how, and what two phases that conflict in it do, is in
+`CLAUDE.md` (*Structure*, `orca-plugin.json`).
 
 ### Contracts every piece relies on (`src/core/`, delivered by phase 0)
 
 | Module | Promise |
 | --- | --- |
-| `piece.ts` | `WorkerPiece { id; activate(ctx): Disposable \| void }` and `PanelSection { id; title; icon; delivered; setup?(ctx); render() }`. `ctx` carries the worker API, the `b2c` runner, settings, the store, the translator and a logger. A section listens to its own events in `setup`, says itself whether its piece is delivered, and brings its own scenarios, so delivering a piece changes nothing outside its folder but the generated manifest. |
+| `piece.ts` | `WorkerPiece`, `PanelSection` and the `ctx` each is handed, with the shape `src/core/piece.ts` declares. A section listens to its own events in `setup`, says itself whether its piece is delivered, and brings its own scenarios, so delivering a piece changes nothing outside its folder but the generated manifest. |
 | `b2c.ts` | The only place that starts `b2c`. `run(args, { role, cwd, signal, timeoutMs })` for one-shot commands (adds `--json`), `start(args, …)` for long-lived ones. It puts the role's host and credentials in the environment of the process (`SFCC_SERVER`, `SFCC_CLIENT_ID`, …), never in its arguments, tells `b2c` to load no configuration or `.env` file of its own, and pins the authentication methods. It starts no instance command for a role without credentials, sets the working folder itself, and takes only exit 0 as success. It runs only the commands and flags on its own lists, and refuses an argument a command shim could turn into another command. `start()` hands its caller the error stream line by line, the output stream as raw chunks, and the input stream. What the runner hands out or logs has every value read from `dw.json` masked; `mask(text)` does the same for whatever a piece wants to show, and `isHost(role, value)` lets a piece find its own instance in a list without holding the host. |
-| `dw-config.ts` | The only place that reads `dw.json`: the one at the root of the workspace, or of the project's main checkout when a worktree has none; a setting can name another file. It answers `resolve(role)` with what `b2c.ts` needs and exposes nothing else: other modules learn only whether a role is configured. |
-| `instances.ts` | Four roles: `sandbox`, `development`, `staging`, `production`. The sandbox uses the plain keys of `dw.json` (`hostname`, `client-id`, …); each other role uses the same keys with a suffix, a setting per role (`-dev`, `-stg` and `-prd` by default). A guard in the runner is a list of whole commands per role: on the sandbox, `code list`, `deploy`, `watch`, `activate` and `delete`, `logs get`, `list` and `tail`, `sandbox list`, `start` and `stop`, and `debug`; on the other roles the three `logs` commands and nothing else. The guard is tested against every command `b2c` has. |
+| `dw-config.ts` | The only place that reads `dw.json`: the one at the root of the workspace, or of the project's main checkout when a worktree has none, and never another file. `loadConfig(options)` answers with what `b2c.ts` needs: other modules learn only whether a role is configured. |
+| `instances.ts` | Four roles: `sandbox`, `development`, `staging`, `production`. The sandbox uses the plain keys of `dw.json` (`hostname`, `client-id`, …); each other role uses the same keys with a suffix, a setting per role. A guard in the runner is a list of whole commands per role: the sandbox has its own, and the other roles the three `logs` commands and nothing else (the lists and the default suffixes are in `CLAUDE.md`, *Rules of the plugin*). The guard is tested against every command `b2c` has. |
 | `settings.ts` | Typed reads of the plugin's settings and change notifications. |
 | `store.ts` | Typed access to the plugin's own storage, one namespace per piece. |
-| `workspaces.ts` | The workspace list, the workspace that uploads (read by `sandbox`, `debugger` and `engine`), and the workspace the plugin works on and why (`active()`, rule 5 of section 1: uploading, focused with a `dw.json`, or kept from before), whose folder `configRoot()` names. |
+| `workspaces.ts` | The workspace list, the workspace that uploads (read by `sandbox`, `debugger` and `engine`), and the workspace the plugin works on and why (`active()`, rule 5 of section 1), whose folder `configRoot()` names. |
 | `i18n.ts` | `t(key, vars)` over per-piece tables; Spanish must have every English key (enforced by types). Worker error codes are worded by the panel. |
 | `open-file.ts` | Opens a file of a workspace at a line, through `orca file open` with the workspace named explicitly. Lands with phase 3, the first to use it. |
 
@@ -120,31 +117,32 @@ Request names are prefixed with the piece id (`sandbox.status`, `errors.list`, �
 The roles, what a phase is and what waits for the owner are in `.claude/rules/orchestration.md`.
 In this repo:
 
-Each phase, or each numbered part of phases 6 and 7, is one pull request.
+Phases 6 and 7 go in numbered parts.
 
 **Done** means, besides the independent review the rule asks for, all of:
 
-1. `npm run typecheck`, `orca plugin test .`, `orca plugin check .` and `orca plugin validate .`
-   pass, with their output in the pull request.
+1. The checks `CLAUDE.md` lists (*Development*) pass, with their output in the pull request.
 2. A capture from `orca plugin shot`, looked at by whoever took it.
 3. From phase 2 on, a real run: against the sandbox where the phase talks to an instance,
    against a real checkout (read-only) where it only analyses code.
 
-There is no hosted CI for these checks: they need Orca, which the hosted runners do not have.
 The evidence is the output recorded in the pull request, re-run by the reviewer.
 
 **Live checks run one at a time.** Unit tests, `check`, `validate` and scenario captures run in
 any worktree with no approval. Loading the plugin into Orca (needed for status bar, editor and
-real-instance checks) needs the owner's approval and is done for one branch at a time, after the
-review, by the coordinator's verifier task.
+real-instance checks) is done as `CLAUDE.md` says (*Development*, *Loading the plugin*), after
+the review, by the coordinator.
 
 **What waits for the owner here**, beyond the common rule.
 
 - Approving the plugin in Orca: the access list is shown and nothing is approved on the
-  owner's behalf. The access list is fixed in phase 0 (`storage:own`, `settings:own`,
-  `workspace:read`, `workspace:write`, `notifications:show`); a phase that needs more stops.
-- Creating the bot and its automation.
+  owner's behalf. The access list is fixed in phase 0 (`CLAUDE.md`, *Development*, has it); a
+  phase that needs more stops.
 - Activating a code version on the sandbox over the one in use.
+
+And what the common rule's "anything outside this repository" means here:
+
+- Creating the bot and its automation.
 - Publishing the plugin in the catalog.
 
 **On real instances.** Tests on the sandbox use a code version of their own. Development,

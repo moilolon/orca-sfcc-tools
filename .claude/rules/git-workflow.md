@@ -26,8 +26,9 @@ type(scope): description
 
 ## Versions
 
-- The version lives in `package.json` (and, where they exist, in `package-lock.json` and
-  `orca-plugin.json`). It is never changed by hand: the `moilolon-release` app writes it.
+- The version lives in `package.json` (and, where they exist, in `package-lock.json`,
+  `orca-plugin.json` and `src/manifest.base.json`). It is never changed by hand: the
+  `moilolon-release` app writes it.
 - The pull request's title decides the version: `feature` bumps the minor, `bugfix` and `hotfix`
   the patch, and a `!` after the type (`feature!: …`) the major. Any other type, and Dependabot's
   pull requests, release nothing. A repo's first version is `0.1.0`.

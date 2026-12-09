@@ -1146,7 +1146,8 @@ control, ASCII boxes).
 - `npm run typecheck`, `npm test` (`orca plugin test .`), `npm run check`
   (`orca plugin check .`), `npm run validate` (`orca plugin validate .`) and
   `npm run manifest -- --check`: all five must exit 0 before a pull request, with their output
-  in it. There is no hosted CI: the checks need Orca.
+  in it. The hosted job `checks` (`.github/workflows/checks.yml`) runs only the last, which needs
+  only Node: the other four need Orca and run on the owner's machine.
 - `npm run docs` builds the project site **outside the repository**, in
   `orca-sfcc-tools-docs/site/` of the temporary folder (`$RUNNER_TEMP` in the workflow), and
   prints where (`scripts/build-site.ts`, `scripts/docs-paths.ts`): the home page of `pages/` and
