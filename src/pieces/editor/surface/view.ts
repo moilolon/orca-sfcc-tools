@@ -6,7 +6,9 @@
 // marks (the breakpoints of 7.3). The hooks the language features (7.2, ../features/) draw with: a
 // layer of underlines drawn from ranges, a layer for pop-ups, a place's box on screen, the place
 // under the pointer, and a callback when the caret moves. The features take keys and clicks before
-// the surface does, in the capture phase on `root`, so the surface knows nothing of them.
+// the surface does, in the capture phase on `root`, so the surface knows nothing of them. The
+// editing commands (../commands/) draw their ranges (find's matches, the occurrences of the word at
+// the caret, the matching bracket or tag) through range sources, asked only for the lines drawn.
 import { comparePos, type Pos } from './buffer'
 import { Highlighter } from '../highlight/highlighter'
 import { CLASSES, type LineLexer } from '../highlight/tokens'
@@ -30,6 +32,12 @@ export type LineMark = { kinds: readonly string[]; title: string }
 
 /** A whole line drawn behind the text (7.3's stopped line), with a label after its end. */
 export type LineHighlight = { line: number; kind: string; label: string }
+
+/** A range drawn behind the text (a find match, an occurrence, a matching bracket), as `ed-range ed-range-<kind>`. */
+export type RangeMark = { from: Pos; to: Pos; kind: string }
+
+/** The ranges a source has on lines `first..last`, the lines drawn: asked on every draw. */
+export type RangeSource = (first: number, last: number) => readonly RangeMark[]
 
 const escapeHtml = (text: string) => text.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'))
 const escapeAttribute = (text: string) => escapeHtml(text).replace(/"/g, '&quot;')
@@ -102,6 +110,9 @@ export class SurfaceView implements Geometry {
   private highlight: LineHighlight | null = null
   private highlightKey = ''
   private readonly highlightLayer: HTMLDivElement
+  private readonly rangeLayer: HTMLDivElement
+  private readonly rangeSources = new Map<string, RangeSource>()
+  private rangeHtml = ''
   private readonly keyHandlers: ((event: KeyboardEvent) => boolean)[] = []
   /** How long the last draw took, for the measurements of a live check. */
   lastRenderMs = 0
@@ -119,6 +130,7 @@ export class SurfaceView implements Geometry {
     this.gutterLines = element('div', 'ed-gutter-lines', this.gutter)
     this.textLayer = element('div', 'ed-text', this.inner)
     this.highlightLayer = element('div', 'ed-highlight', this.textLayer)
+    this.rangeLayer = element('div', 'ed-ranges', this.textLayer)
     this.selectionLayer = element('div', 'ed-selection', this.textLayer)
     this.lineLayer = element('div', 'ed-lines', this.textLayer)
     this.underlineLayer = element('div', 'ed-underlines', this.textLayer)
@@ -173,6 +185,18 @@ export class SurfaceView implements Geometry {
     this.highlight = highlight
     // Never a key drawHighlight makes: the next draw puts it, or takes it away.
     this.highlightKey = '\u0000'
+    this.queue()
+  }
+
+  /** Sets (or with null removes) a named source of ranges drawn behind the text; drawn at the next frame. */
+  setRangeSource(name: string, source: RangeSource | null): void {
+    if (source) this.rangeSources.set(name, source)
+    else this.rangeSources.delete(name)
+    this.queue()
+  }
+
+  /** The ranges a source gives changed: drawn again at the next frame. */
+  refreshRanges(): void {
     this.queue()
   }
 
@@ -345,6 +369,7 @@ export class SurfaceView implements Geometry {
     this.textDirty = false
     this.drawGutter()
     this.drawHighlight()
+    this.drawRanges()
     this.drawSelection()
     this.lastRenderMs = performance.now() - started
   }
@@ -396,6 +421,31 @@ export class SurfaceView implements Geometry {
       }
     }
     this.underlineLayer.innerHTML = html
+  }
+
+  /** Every source's ranges on the lines drawn; the layer is written only when they changed. */
+  private drawRanges(): void {
+    const { first, last } = this.slab
+    let html = ''
+    if (first >= 0) {
+      for (const source of this.rangeSources.values()) {
+        for (const range of source(first, last)) {
+          const from = range.from.line < first ? { line: first, col: 0 } : range.from
+          const to = range.to.line > last ? { line: last, col: this.model.buffer.line(last).length } : range.to
+          const kind = escapeAttribute(range.kind)
+          for (let line = Math.max(from.line, first); line <= Math.min(to.line, last); line++) {
+            const a = line === from.line ? from.col : 0
+            const b = line === to.line ? to.col : this.model.buffer.line(line).length
+            const x0 = this.x(line, a)
+            const width = Math.max(this.x(line, b) - x0, 2)
+            html += `<div class="ed-range ed-range-${kind}" style="transform:translate(${x0}px,${line * this.lineHeight}px);width:${width}px"></div>`
+          }
+        }
+      }
+    }
+    if (html === this.rangeHtml) return
+    this.rangeHtml = html
+    this.rangeLayer.innerHTML = html
   }
 
   private drawGutter(): void {
@@ -463,12 +513,14 @@ export class SurfaceView implements Geometry {
     } else if (this.compositionLayer.firstChild) this.compositionLayer.innerHTML = ''
   }
 
-  /** Scrolls so the caret is in view. */
-  revealCaret(): void {
+  /** Scrolls so the caret is in view; with `center`, a caret out of view comes to the middle (a find's match). */
+  revealCaret(center = false): void {
     const head = this.model.selection.head
     const top = head.line * this.lineHeight
     const scroller = this.scroller
-    if (top < scroller.scrollTop) scroller.scrollTop = top
+    const outside = top < scroller.scrollTop || top + this.lineHeight > scroller.scrollTop + scroller.clientHeight
+    if (center && outside) scroller.scrollTop = Math.max(0, top - scroller.clientHeight / 2)
+    else if (top < scroller.scrollTop) scroller.scrollTop = top
     else if (top + this.lineHeight > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = top + this.lineHeight - scroller.clientHeight
     const x = this.x(head.line, head.col)
     const visible = scroller.clientWidth - this.gutterWidth

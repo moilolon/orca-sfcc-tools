@@ -1,6 +1,10 @@
 // The editing model: the text, the selection and every command a key or the clipboard runs on
 // them, with no DOM. The view (view.ts) turns events into these calls and draws the result, so
-// what typing does is tested here in Node. One selection (no multiple cursors).
+// what typing does is tested here in Node. One selection (no multiple cursors). The editing
+// commands of ../commands/ (find and replace, moving, duplicating and commenting lines) change the
+// text through `command`, one undo step each, and the brackets and quotes closed as they are opened
+// through `typingAid`, which the model asks before it types a character, deletes one back or breaks
+// a line.
 import { comparePos, diffRange, pos, samePos, TextBuffer, type Change, type Pos } from './buffer'
 import { History, type ChangeKind, type Selection } from './history'
 import { merge3 } from '../merge'
@@ -63,6 +67,18 @@ export function detectIndent(lines: readonly string[]): string {
 /** What a model reports after a change: whether it is provisional (a composition in progress). */
 export type ModelEvent = { textChanged: boolean; provisional: boolean }
 
+/**
+ * Asked before the model types one character, deletes one back (Backspace with no selection) or
+ * breaks a line: true when the aid did it itself, through the model (../commands/pairs.ts closes a
+ * bracket or a quote, types over a closer it put, removes an empty pair). Never asked while read
+ * only or during a composition.
+ */
+export interface TypingAid {
+  type(model: EditorModel, text: string): boolean
+  deleteBack(model: EditorModel): boolean
+  enter(model: EditorModel): boolean
+}
+
 export class EditorModel {
   readonly buffer: TextBuffer
   readonly history: History
@@ -74,6 +90,8 @@ export class EditorModel {
   /** An IME composition: where it started and the provisional text it has put in. */
   composition: { from: Pos; text: string } | null = null
   geometry: Geometry | null = null
+  /** What closes brackets and quotes as they are typed; none by default. */
+  typingAid: TypingAid | null = null
   /**
    * Whether the file starts with a byte order mark. It is held apart from the editable text, so
    * no key, selection or paste can delete it or put text before it, and `text()` puts it back.
@@ -260,6 +278,25 @@ export class EditorModel {
     return change
   }
 
+  /**
+   * One edit of an editing command (a replace, lines moved, duplicated or commented): its own undo
+   * step, sealed both sides, leaving `after` selected (positions in the text after the edit).
+   * Undo puts back the text and the selection before it.
+   */
+  command(from: Pos, to: Pos, text: string, after: Selection): Change | null {
+    if (this.readOnly) return null
+    this.cancelComposition()
+    const before = this.selection
+    this.history.seal()
+    const change = this.buffer.replace(from, to, text)
+    this.selection = { anchor: this.buffer.clip(after.anchor), head: this.buffer.clip(after.head) }
+    this.goal = null
+    this.history.record([change], before, this.selection, 'command')
+    this.history.seal()
+    this.emit(true)
+    return change
+  }
+
   /** Replaces the selection. */
   replaceSelection(text: string, kind: ChangeKind): Change | null {
     const [a, b] = ordered(this.selection)
@@ -269,6 +306,7 @@ export class EditorModel {
   /** Typed text: one character joins the typing step, more (an autocorrection, a commit) is its own. */
   type(text: string): void {
     if (!text) return
+    if (this.typingAid && !this.readOnly && !this.composition && [...text].length === 1 && this.typingAid.type(this, text)) return
     this.replaceSelection(this.normalize(text), [...text].length === 1 ? 'type' : 'insert')
   }
 
@@ -295,6 +333,7 @@ export class EditorModel {
       this.replaceSelection('', 'delete')
       return
     }
+    if (dir < 0 && !word && this.typingAid && !this.readOnly && !this.composition && this.typingAid.deleteBack(this)) return
     const head = this.selection.head
     const other = word ? this.wordStep(head, dir) : this.charStep(head, dir)
     if (samePos(other, head)) return
@@ -304,6 +343,7 @@ export class EditorModel {
 
   /** Enter: a line break, and the indentation of the line it breaks (up to the caret). */
   enter(): void {
+    if (this.typingAid && !this.readOnly && !this.composition && this.typingAid.enter(this)) return
     const [a] = ordered(this.selection)
     const indent = (/^[ \t]*/.exec(this.buffer.line(a.line))?.[0] ?? '').slice(0, a.col)
     this.history.seal()

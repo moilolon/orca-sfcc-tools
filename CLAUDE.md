@@ -853,6 +853,43 @@ Changing it needs the owner's yes.
       and walks it (`inspect.ts`). `attachDebug` draws no pop-up of its own: its `valueAt` gives
       the value to the language features' hover, which shows it first, and its `onState` closes a
       value shown when the session changes.
+      **Editing commands** (phase 11.2, `commands/`, started by `startCommands` in `app.ts` after
+      the features, so their key handler runs first and an open pop-up takes Escape, Enter and the
+      arrows; an Escape no pop-up took closes the find bar and stays in the editor). The keys are
+      S13's, read in the frame (`keys.ts`, no manifest keybinding): `Mod+F` find, `Mod+H` replace,
+      `Mod+G` go to line, `Mod+/` (on a Spanish layout `key` `/` with Ctrl+Shift, `code` `Digit7`;
+      or `NumpadDivide`) toggle comment, `Alt+Up`/`Alt+Down` move lines, `Shift+Alt+Down`
+      duplicate them; never with Ctrl+Alt (AltGr text), never `Ctrl+P` or `Ctrl+K` (Orca's, which
+      never reach a frame). Every command is a function over the model, tested in Node: each edit
+      goes through `EditorModel.command` (one undo step, sealed both sides, with the selection it
+      leaves), so undo, the sync with outside writes and the breakpoints' marks (by the line diff,
+      as for any edit) keep working. `find.ts`: a plain-text search (no regular expressions
+      offered), match case and whole word as options, the matches found again on every change of
+      the text in one pass, at most `MAX_MATCHES`, drawn only on the lines drawn (`inLines`);
+      replace one only replaces the match selected (after an outside write that changed it, it
+      only selects the next), replace all only when the text is the version the bar's count was
+      last taken of (`FindSession.seen`), as one edit. `session.ts` is the bar's logic (the query it
+      starts from: a one-line selection, else the last query, else the word at the caret; where an
+      incremental search starts; the count's words), `bar.ts` its DOM (a bar at the top right,
+      Enter and Shift+Enter next and previous, Enter in the replacement replaces, Escape closes,
+      every text from the editor's `i18n.ts` with `textContent`), `goto.ts` what go to line reads
+      (`line` or `line:column`, 1-based). `lines.ts` moves and duplicates whole lines, the breaks
+      left in place (a move swaps the lines' texts), the copy selected; `comment.ts` comments with
+      `//` in a script and in a template's `<isscript>` (`syntax.ts`'s `inScript`), `#` in a
+      `.properties`, `<iscomment>…</iscomment>` around the lines of a template and `<!-- … -->` in
+      an `.xml`. `pairs.ts` is the model's `typingAid`: brackets and quotes close as they open,
+      only before a space, a closer or the line's end, never inside a string or a comment as the
+      highlighter's tokens tell (read only), a quote after a letter never (an apostrophe), no quote
+      in a `.properties`, a backtick only in a script, `${` in a template even in a value; a closer
+      it put is typed over while the caret stays on its line before it; Backspace in an empty pair
+      removes both (a quote pair only when it opens a string); an opener wraps a selection; Enter
+      between brackets puts the closer on its own line. `syntax.ts` reads the matching bracket
+      (punctuator tokens of the engine's lexer: a script whole, a template's `${…}` and
+      `<isscript>` each apart) and the matching tag (the ISML parser's elements with an end tag)
+      once per version of the text, only when the caret rests (`MATCH_DELAY_MS`), not past
+      `MAX_SYNTAX_CHARACTERS`; `occurrences.ts` the word at the caret on the lines drawn. They are
+      drawn by the surface's range sources (`setRangeSource`, `ed-range-<kind>`, asked only for
+      the lines in the DOM), with their CSS and the bar's in `commands/styles.ts`.
     - `scripts/build-manifest.ts`: the manifest merge (run by Node, which strips the types).
 - **Rules of the plugin:**
     - Upload, logs, the sandbox, debugging and API documentation go through the official `b2c`
