@@ -173,7 +173,7 @@ thrown away; an answered spike moves to the second table with what follows from 
 | Id | Question | Before | If no |
 | --- | --- | --- | --- |
 | S13 | Do `Ctrl+F`, `Ctrl+H`, `Ctrl+G`, `Ctrl+/`, `Alt+Up`, `Alt+Down` and `Shift+Alt+Down` reach an isolated editor frame, and is any of them one of Orca's shortcuts or AltGr text on a Spanish layout? | 11.2 | A command whose usual key does not reach the frame, or is taken, gets another key that is free, named by the spike; the find bar's buttons do the same without a key. |
-| S14 | What does an entry of a `service-` log look like through `b2c logs get`, does it carry a call's payload, and how often does a read of one hit the 64 KB limit? Read on the sandbox, nothing copied: the fixture is invented in the shape found. | Phase 13 | The service logs are not offered, and the phase is dropped. |
+| S14 | What does an entry of a `service-` log look like through `b2c logs get`, does it carry a call's payload, and how often does a read of one hit the 64 KB limit? Read on the sandbox, nothing copied: the fixture is invented in the shape found. | Phase 13 | "No" is any of: an entry carries a call's payload that a masked, bounded sample cannot leave out; its errors cannot be told from its other lines; or most reads hit the 64 KB limit. Then the service logs are not offered, and the phase is dropped. |
 
 ### Answered
 
@@ -685,9 +685,11 @@ the checkout it ran on has no complete path.
 ### Phase 11. A complete editor
 
 What a person expects of any code editor, and colours that match Orca's own. Three parts, each
-one pull request. 11.1 and 11.2 run side by side (their files do not meet but in `CLAUDE.md` and
-`README.md`, where each adds its own lines; the second to finish brings `main` in and runs the
-checks again); 11.3 follows 11.2.
+one pull request. 11.1 and 11.2 may run side by side: they share only `app.ts` (each adds the
+line that starts its part), `CLAUDE.md` and `README.md` (each adds its own lines), and the second
+to finish brings `main` in and runs the checks again. 11.1 owns `styles.ts` and writes its texts
+in the engine's `i18n.ts`; 11.2 keeps its CSS in its own folder and owns the editor's `i18n.ts`.
+11.3 follows 11.2.
 
 **Out, for the three.** Multiple cursors, a minimap, refactoring, a command palette of the
 editor's own.
@@ -720,10 +722,11 @@ new approval), and none takes one of Orca's shortcuts.
   every ISML tag is offered (checked against the official list) with a description written here
   and a link to Salesforce's page for it (its text is not copied).
 
-**Files.** `src/pieces/editor/highlight/`, the editor's styles, `src/pieces/editor/features/`
-(`markdown.ts`, `words.ts`, `hover.ts`, `completion.ts`, `ui.ts`), the engine's
-`query/complete.ts` and `query/isml-tags.ts`, tests beside each, `CLAUDE.md`, `README.md`.
-Nothing of `src/pieces/editor/surface/`.
+**Files.** `src/pieces/editor/highlight/`, `src/pieces/editor/styles.ts`,
+`src/pieces/editor/features/` (`markdown.ts`, `words.ts`, `hover.ts`, `completion.ts`, `ui.ts`),
+the engine's `query/complete.ts`, `query/isml-tags.ts` and `i18n.ts` (the tags' descriptions, in
+both languages), tests beside each, `CLAUDE.md`, `README.md`. Nothing of
+`src/pieces/editor/surface/`, and not the editor's `i18n.ts`.
 
 **Accepted when.** Tests of the highlighter's classes per language; the reader on invented
 pages of each shape (links, lists, code, a repeated signature, a text cut short); completion in
@@ -754,16 +757,19 @@ The keys are the ones S13 found to reach the frame and to be free; a command who
 not gets the key S13 names for it.
 
 **Files.** `src/pieces/editor/surface/` (the model, the view, the history), a new
-`src/pieces/editor/commands/` for the find bar and the commands, `app.ts` to start them, the
-editor's `i18n.ts`, tests beside each, `CLAUDE.md`, `README.md`. Nothing of `highlight/` or
-`features/` but the one line that hands the features' key handler its place after the new keys.
+`src/pieces/editor/commands/` for the find bar and the commands, with their CSS in a `styles.ts`
+of its own there (the find bar, the occurrences, the matching bracket and tag), `app.ts` to start
+them, the editor's `i18n.ts`, tests beside each, `CLAUDE.md`, `README.md`. Nothing of
+`highlight/`, `features/` or the editor's own `styles.ts`: the new keys are added with the
+surface's `addKeyHandler`, as the features' are.
 
 **Contract.** Find and replace work in the buffer and its history, so undo and the sync with
 outside writes keep working; breakpoints' marks follow a moved or duplicated line as
 `line-diff.ts` already has them.
 
 **Accepted when.** Tests of each command through the model (no DOM); find and replace on a
-3,000-line file within a time bound; with the plugin loaded and the owner typing, every new key
+3,000-line file within a time bound; with the plugin loaded, a capture of the editor with the
+find bar open (an invented file), opened and looked at, and, the owner typing, every new key
 behaves, on a Spanish layout too.
 
 **Spikes.** S13. **Depends on** phase 10.
@@ -780,14 +786,16 @@ only: the text, the selection's offsets, the history and what is saved are uncha
 
 **Files.** `src/pieces/editor/surface/` (the view and its gutter; the model only for the lines
 hidden from caret movement), a new `folding.ts` beside it for the ranges, read from the engine's
-parsers, tests beside each, `CLAUDE.md`. It rewrites parts of the view 11.2 changed: it runs
+parsers, `src/pieces/editor/styles.ts` for the gutter's mark and the folded line, tests beside
+each, `CLAUDE.md`. It rewrites parts of the view 11.2 changed: it runs
 after 11.2 is merged.
 
 **Accepted when.** Tests of the folding ranges of a script and a template (invented fixtures,
 and the broken ones the parsers recover from); of caret movement and selection across a folded
 range through the model; scrolling a 3,000-line file with folded ranges within phase 7.1's
 bound; the breakpoint marks and the problems' underlines stay on their lines with ranges folded;
-with the plugin loaded, the owner folds and unfolds in a template and a script.
+with the plugin loaded, a capture of the editor with a range folded (an invented file), opened
+and looked at, and the owner folds and unfolds in a template and a script.
 
 **Spikes.** None. **Depends on** 11.2.
 
@@ -802,8 +810,8 @@ count that fold; compact rows with a title, a subtitle and pills. As far as S11'
 the tabs are the underline strip, the header and the rich row are built once in
 `src/panel/ui.tsx`, a section's count is written in its title and its actions sit in the header
 above it. Two parts, each one pull request, 12.2 after 12.1. Phase 12 runs after phase 11: both
-rewrite parts of `CLAUDE.md`, both end in a check by the owner with the plugin loaded, and one
-copy of the plugin is loaded at a time.
+rewrite parts of `CLAUDE.md` and of the editor piece's texts and scenarios, and the owner asked
+for the editor first.
 
 **Out, for both.** New features in any view beyond those listed; a second window or a dialog,
 which Orca gives a panel none of.
@@ -830,11 +838,12 @@ groups and words read plainly: *Workspace* for what was *dw.json file*; one *Err
 and field; every other text read again the same way. *Panel look* in `CLAUDE.md` rewritten for
 the new style, saying which blocks are the old ones and that they go with 12.2.
 
-**Files.** `src/panel/` (the shell, `ui.tsx`, the setup view, core's scenarios and texts), tests
-beside each, `CLAUDE.md` (*Panel look*). No piece's folder.
+**Files.** `src/panel/` (the shell, `ui.tsx`, the setup view, core's scenarios),
+`src/core/i18n.ts` (the setup view's words), tests beside each, `CLAUDE.md` (*Panel look*). No piece's folder.
 
 **Accepted when.** Core's scenarios captured at the default width, each capture opened and
-looked at; a test of the cost of each new block at its cap; the shared tests
+looked at; a test of the cost (`treeCost`) of each new block with the longest content its texts
+allow, and of a list of `MAX_ROWS` of each row; the shared tests
 (`panel.test.tsx`) and each piece's still pass, the pieces' views unchanged; with the plugin
 loaded, the owner checks the setup view at the default width and with the sidebar at the
 narrowest Orca lets it go, in both languages (a capture can neither draw a narrow panel nor set
@@ -856,9 +865,11 @@ the language).
 - **Debugger:** no *Scripts* section and no source table; breakpoints are set in the editor,
   and the view keeps the session, the threads, the stack, the variables and the breakpoints
   (plain rows, the variables a `Tree` as today). The requests only that section made (the list
-  of scripts, a script's lines) are removed with `source.ts` and the listing of `files.ts`;
-  `isScriptPath`, `debugger.breakpoint`, `debugger.setBreakpoints`, `debugger.file` and
-  `debugger.hover`, which the editor and the Errors view use, stay.
+  of scripts, a script's lines: `debugger.scripts`, `debugger.source`) are removed with
+  `source.ts` and what of `files.ts` only they used (the list by cartridge and folder). The walk
+  that finds the workspace's cartridges and their scripts stays, since `isScriptPath`,
+  `debugger.breakpoint`, `debugger.setBreakpoints`, `debugger.file` and `debugger.hover`, which
+  the editor and the Errors view use, read it.
 - **Problems:** rich rows, a file's name as the title and its path under it. A new scenario,
   the notice of the names not looked for over no problems at all, whose empty state says only
   that nothing else was found, so the two do not contradict each other.
@@ -866,7 +877,7 @@ the language).
 **Files.** Every piece's `section.tsx`, `i18n.ts` and `scenarios.ts`; `src/pieces/sandbox/`
 `protocol.ts` and `worker.ts` for the project's file; `src/pieces/debugger/` `protocol.ts`,
 `worker.ts`, `files.ts`, `source.ts` for what is removed; `src/panel/ui.tsx` for the old blocks
-removed; tests beside each, `CLAUDE.md`. It rewrites every view: nothing runs beside it.
+removed; tests beside each, `CLAUDE.md`. It rewrites every view: no other phase runs beside it.
 
 **Accepted when.** Every scenario captured at the default width, each capture opened and looked
 at; a test of the cost of each view's fullest scenario, every list in it filled to its cap
@@ -885,17 +896,19 @@ log files a read can take (`LOG_FILES`), offered in the setup view with the othe
 
 **Out.** Reading any level but ERROR and FATAL; showing a call's payload.
 
-**Files.** `src/core/settings.ts` (`LOG_FILES`), the setup view's texts,
+**Files.** `src/core/settings.ts` (`LOG_FILES`), `src/core/i18n.ts` (the file's name in the setup
+view) and core's scenarios,
 `src/pieces/errors/reader.ts` and its fixtures where a `service-` entry's first line differs,
 tests beside each, `CLAUDE.md`.
 
 **Contract.** A sample stays what a sample is today: masked, bounded, never a raw entry, so
 nothing of a call's payload is kept.
 
-**Accepted when.** The reader's tests on invented entries of the shapes S14 found; a read of
+**Accepted when.** The reader's tests on invented entries of the shapes S14 found; a capture of
+the setup view's scenario with the file offered, opened and looked at; a read of
 the sandbox with the file chosen, with the plugin loaded, shows its errors and no payload.
 
-**Spikes.** S14. **Depends on** phase 12.1 (the setup view).
+**Spikes.** S14. **Depends on** phase 12 (it runs after 12.2, alone).
 
 **Risks.** These files hold every level and are large: a read sees only their last 64 KB, so
 "some entries may have been missed" could show on nearly every read (S14 says how often).
@@ -934,7 +947,7 @@ graph TD
   P113 --> P121
   S11[S11 Panel components] --> P121
   P121 --> P122[12.2 The pieces' views]
-  P121 --> P13[13 The service logs]
+  P122 --> P13[13 The service logs]
   S14[S14 Service logs] --> P13
 ```
 
@@ -944,11 +957,11 @@ approves, live check, merge, report.
 | Wave | In parallel (at most four workers) | Waits for the owner |
 | --- | --- | --- |
 | Done | 0, 1, 2, 3, 4, 5, 6.1 to 6.5, 7.1 to 7.3, 8, 9, the live run of phase 7, 10, S11, S12 | |
-| Next | S13, 11.1 | the owner looking at the colours and a hover |
-| Then | 11.2 | the owner typing the new keys |
+| Next | S13, 11.1; 11.2 once S13 is answered, beside 11.1 if it is still open | approving the load of S13's frame and typing its keys on a Spanish layout; then looking at 11.1's colours and a hover; then typing 11.2's keys. Live checks take turns (section 4) |
 | Then | 11.3 | the owner folding |
 | Then | 12.1, S14 | the owner checking the setup view |
-| Last | 12.2, 13 | the owner checking each view |
+| Then | 12.2 | the owner checking each view |
+| Last | 13 | the owner reading the sandbox's service log |
 
 At the end of each phase the owner gets: what went in, the proof (check output and capture),
 what was not verified, the problems found and what comes next.
