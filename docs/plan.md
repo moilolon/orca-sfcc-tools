@@ -909,7 +909,7 @@ nothing of a call's payload is kept.
 the setup view's scenario with the file offered, opened and looked at; a read of
 the sandbox with the file chosen, with the plugin loaded, shows its errors and no payload.
 
-**Spikes.** S14. **Depends on** phase 12 (it runs after 12.2, alone).
+**Spikes.** S14. **Depends on** phase 12 (it runs after 12.2; phase 14 may run beside it).
 
 **Risks.** These files hold every level and are large: a read sees only their last 64 KB, so
 "some entries may have been missed" could show on nearly every read (S14 says how often).
@@ -949,7 +949,8 @@ bundles and form includes too, and a count where there were names.
   and the hover's section for it says the same words.
 - **First, the numbers.** Before anything is drawn, the implementer counts on the real checkout
   (read-only, printing numbers only) how many names the rule gives, per code, and the owner
-  sees them: the phase goes on only with the owner's yes to that amount.
+  sees them: the phase goes on only with the owner's yes to that amount. With a no it stops
+  there, nothing is merged, and the notice stays as phase 10 left it.
 
 **Out.** Reading a cartridge the checkout lacks from anywhere else (another folder, a git ref,
 the sandbox); a setting to turn the rule on or off.
@@ -968,8 +969,9 @@ existing code changes its meaning or its severity: the problems of `fixtures/pro
 are today are committed as an expected list first, and a test compares against it after, the
 new codes aside.
 
-**Accepted when.** Tests over an invented checkout with one complete path and one that names a
-missing cartridge, by file: a file on the complete path only (the name missing everywhere is a
+**Accepted when.** The numbers of the real checkout, per code, given to the owner, and the
+owner's yes to them, before the rest. Tests over an invented checkout with one complete path
+and one that names a missing cartridge, by file: a file on the complete path only (the name missing everywhere is a
 warning, as today), one on the incomplete path only (unconfirmed), one on both (`*_partial`,
 unchanged), a name present in a cartridge of the incomplete path (nothing), a name present only
 in a cartridge on no path (nothing), a file on no path (nothing); the cap of their own, with a
