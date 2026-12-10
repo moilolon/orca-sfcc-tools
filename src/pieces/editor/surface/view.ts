@@ -10,8 +10,18 @@
 // editing commands (../commands/) draw their ranges (find's matches, the occurrences of the word at
 // the caret, the matching bracket or tag) through range sources, asked only for the lines drawn and
 // the columns in view (ranges.ts); a column's place costs the same on a line of any length (geometry.ts).
+// Folding (11.3) is the view's only: the ranges a text can fold are read with the engine's parsers
+// once typing pauses (folding.ts), and which are folded turns each line into its row on screen
+// (folds.ts) for every layer, the gutter, a pop-up's box, the place under the pointer and scrolling.
+// A mark in the gutter folds and unfolds a range, a sign after a folded line unfolds it, and a
+// folded range unfolds by itself when the caret lands in it or the text changes in it.
+import { format } from '../../../core/i18n'
+import { messages } from '../i18n'
 import { comparePos, type Pos } from './buffer'
 import { Highlighter } from '../highlight/highlighter'
+import type { Language } from '../highlight/language'
+import { foldRanges } from './folding'
+import { FoldState } from './folds'
 import { CLASSES, type LineLexer } from '../highlight/tokens'
 import { LineGeometry, LONG_LINE } from './geometry'
 import { EditorModel, isEmpty, ordered, visualColumn, type Geometry } from './model'
@@ -40,6 +50,15 @@ export type LineHighlight = { line: number; kind: string; label: string }
 
 /** Pixels either side of the visible width whose columns a range source is asked for, on a long line. */
 export const RANGE_MARGIN_PX = 200
+
+/** How long typing pauses before the ranges that can fold are read again. */
+export const FOLD_DELAY_MS = 400
+
+/** The texts folding draws: the gutter mark's tooltip and the folded line's sign (the editor's i18n.ts). */
+export type FoldWord = (key: 'foldRange' | 'unfoldRange' | 'foldedLines', vars?: { count: number }) => string
+
+/** English, until app.ts gives the editor's words in Orca's language (`setFoldWords`). */
+const englishFoldWord: FoldWord = (key, vars) => format(messages.en[key], vars)
 
 const escapeHtml = (text: string) => text.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'))
 const escapeAttribute = (text: string) => escapeHtml(text).replace(/"/g, '&quot;')
@@ -120,6 +139,16 @@ export class SurfaceView implements Geometry {
   private readonly rangeSources = new Map<string, RangeSource>()
   private rangeHtml = ''
   private readonly keyHandlers: ((event: KeyboardEvent) => boolean)[] = []
+  /** Which ranges are folded, and the row each line is drawn on. */
+  readonly folds: FoldState
+  /** The language whose ranges fold; none folds nothing. */
+  private foldLanguage: Language | null = null
+  private foldTimer: ReturnType<typeof setTimeout> | null = null
+  private foldWord: FoldWord = englishFoldWord
+  private readonly foldLayer: HTMLDivElement
+  private foldHtml = ''
+  /** The lines shown on the slab's first and last rows. */
+  private slabLines = { first: -1, last: -1 }
   /** How long the last draw took, for the measurements of a live check. */
   lastRenderMs = 0
 
@@ -129,6 +158,8 @@ export class SurfaceView implements Geometry {
     this.isMac = options.isMac ?? /Mac|iPhone|iPad/.test(navigator.platform)
     this.highlighter = new Highlighter(model.buffer, options.lexer)
     model.geometry = this
+    this.folds = new FoldState(model.buffer.lineCount)
+    model.hidden = this.folds
     root.classList.add('ed')
     this.scroller = element('div', 'ed-scroller', root)
     this.inner = element('div', 'ed-inner', this.scroller)
@@ -141,6 +172,8 @@ export class SurfaceView implements Geometry {
     // the selection) is drawn over the selection's fill, never dimmed by it.
     this.rangeLayer = element('div', 'ed-ranges', this.textLayer)
     this.lineLayer = element('div', 'ed-lines', this.textLayer)
+    // Over the text: the sign after a folded line takes a click.
+    this.foldLayer = element('div', 'ed-folds', this.textLayer)
     this.underlineLayer = element('div', 'ed-underlines', this.textLayer)
     this.compositionLayer = element('div', 'ed-composition', this.textLayer)
     this.caret = element('div', 'ed-caret', this.textLayer)
@@ -153,16 +186,102 @@ export class SurfaceView implements Geometry {
     this.input.setAttribute('aria-multiline', 'true')
     this.popupLayer = element('div', 'ed-popups', root)
     this.probe = element('span', 'ed-probe', this.textLayer)
-    model.buffer.onChange(() => {
+    model.buffer.onChange((fromLine, oldEnd, newEnd) => {
       this.textDirty = true
+      // An edit in a folded range unfolds it; ranges after it move with the text.
+      if (this.folds.applyChange(fromLine, oldEnd, newEnd)) this.gutterKey = ''
+      this.scheduleFolds()
     })
     model.onUpdate(() => {
+      // A caret that lands in a folded range (a find, a go to line, a definition, an undo) unfolds it.
+      this.revealSelection()
       this.queue()
       for (const listener of this.caretListeners) listener(model.selection.head)
     })
     this.listen()
     this.measure()
     this.render()
+    this.scheduleFolds()
+  }
+
+  // ---- folding ----
+
+  /** Folding's texts (the gutter mark's tooltip, the folded line's sign), in Orca's language. */
+  setFoldWords(word: FoldWord): void {
+    this.foldWord = word
+    this.foldHtml = ''
+    this.foldsChanged()
+  }
+
+  /** The language whose ranges fold (the named file's, once it is named); null folds nothing. */
+  setFoldLanguage(language: Language | null): void {
+    if (language === this.foldLanguage) return
+    this.foldLanguage = language
+    this.scheduleFolds()
+  }
+
+  /** Reads the ranges again once typing pauses for `FOLD_DELAY_MS`. */
+  private scheduleFolds(): void {
+    if (this.foldTimer !== null) clearTimeout(this.foldTimer)
+    this.foldTimer = setTimeout(() => {
+      this.foldTimer = null
+      this.readFolds()
+    }, FOLD_DELAY_MS)
+  }
+
+  /** Reads the ranges the text can fold now; a folded range stays folded only where it is read again. */
+  readFolds(): void {
+    if (this.foldTimer !== null) {
+      clearTimeout(this.foldTimer)
+      this.foldTimer = null
+    }
+    const lines = this.model.buffer.lines
+    this.folds.setRanges(this.foldLanguage ? foldRanges(lines, this.foldLanguage) : [], lines.length)
+    this.foldsChanged()
+  }
+
+  /** Folds the range line `line` opens; a caret or a selection's end in it goes to the end of that line. */
+  fold(line: number): boolean {
+    if (!this.folds.fold(line)) return false
+    const selection = this.model.selection
+    const end = { line, col: this.model.buffer.line(line).length }
+    const anchor = this.folds.isHidden(selection.anchor.line) ? end : selection.anchor
+    const head = this.folds.isHidden(selection.head.line) ? end : selection.head
+    this.foldsChanged()
+    if (anchor !== selection.anchor || head !== selection.head) this.model.setSelection(anchor, head)
+    return true
+  }
+
+  /** Unfolds the range folded at line `line`. */
+  unfold(line: number): boolean {
+    if (!this.folds.unfold(line)) return false
+    this.foldsChanged()
+    return true
+  }
+
+  /** Folds or unfolds the range line `line` opens (a click on its mark). */
+  toggleFold(line: number): boolean {
+    return this.folds.isFolded(line) ? this.unfold(line) : this.fold(line)
+  }
+
+  /** Unfolds whatever hides the selection's ends. */
+  private revealSelection(): void {
+    const { anchor, head } = this.model.selection
+    const byHead = this.folds.reveal(head.line)
+    const byAnchor = this.folds.reveal(anchor.line)
+    if (byHead || byAnchor) this.foldsChanged()
+  }
+
+  /** What is folded changed: every row drawn again at the next frame. */
+  private foldsChanged(): void {
+    this.textDirty = true
+    this.gutterKey = ''
+    this.queue()
+  }
+
+  /** The y of a line's row in the text layer: a line folded away is drawn nowhere, its fold's line in its place. */
+  private rowY(line: number): number {
+    return this.folds.rowOf(line) * this.lineHeight
   }
 
   // ---- hooks for 7.2 and 7.3 ----
@@ -191,6 +310,8 @@ export class SurfaceView implements Geometry {
   /** The line drawn behind the text, or none (7.3's stopped line). */
   setLineHighlight(highlight: LineHighlight | null): void {
     this.highlight = highlight
+    // The halted line is always in view: a fold that hides it opens.
+    if (highlight && this.folds.reveal(highlight.line)) this.foldsChanged()
     // Never a key drawHighlight makes: the next draw puts it, or takes it away.
     this.highlightKey = '\u0000'
     this.queue()
@@ -216,8 +337,9 @@ export class SurfaceView implements Geometry {
   /** The position of the text under a point of the window, or null outside the text or past a line's end. */
   posAtPoint(clientX: number, clientY: number): Pos | null {
     const box = this.textLayer.getBoundingClientRect()
-    const line = Math.floor((clientY - box.top) / this.lineHeight)
-    if (clientX < box.left || line < 0 || line >= this.model.buffer.lineCount) return null
+    const row = Math.floor((clientY - box.top) / this.lineHeight)
+    if (clientX < box.left || row < 0 || row >= this.folds.rowCount) return null
+    const line = this.folds.lineOfRow(row)
     const x = clientX - box.left
     if (x > this.x(line, this.model.buffer.line(line).length)) return null
     return { line, col: this.colAt(line, x) }
@@ -227,7 +349,7 @@ export class SurfaceView implements Geometry {
   boxAt(p: Pos): { x: number; y: number; height: number } {
     const text = this.textLayer.getBoundingClientRect()
     const root = this.root.getBoundingClientRect()
-    return { x: text.left - root.left + this.x(p.line, p.col), y: text.top - root.top + p.line * this.lineHeight, height: this.lineHeight }
+    return { x: text.left - root.left + this.x(p.line, p.col), y: text.top - root.top + this.rowY(p.line), height: this.lineHeight }
   }
 
   /** The caret's box in the editor's own coordinates (for a pop-up). */
@@ -283,7 +405,8 @@ export class SurfaceView implements Geometry {
 
   private sizeGutter(): void {
     const digits = Math.max(3, String(this.model.buffer.lineCount).length)
-    const width = Math.round(this.charWidth * digits + 34)
+    // The marks' column, the numbers and the fold marks' column.
+    const width = Math.round(this.charWidth * digits + 48)
     if (width !== this.gutterWidth) {
       this.gutterWidth = width
       this.gutterKey = ''
@@ -314,7 +437,7 @@ export class SurfaceView implements Geometry {
 
   private posFromPoint(clientX: number, clientY: number): Pos {
     const box = this.textLayer.getBoundingClientRect()
-    const line = Math.max(0, Math.min(this.model.buffer.lineCount - 1, Math.floor((clientY - box.top) / this.lineHeight)))
+    const line = this.folds.lineOfRow(Math.floor((clientY - box.top) / this.lineHeight))
     return { line, col: this.colAt(line, clientX - box.left) }
   }
 
@@ -332,7 +455,8 @@ export class SurfaceView implements Geometry {
   render(): void {
     const started = performance.now()
     const buffer = this.model.buffer
-    const count = buffer.lineCount
+    // Rows on screen: a folded range's hidden lines take none.
+    const count = this.folds.rowCount
     const height = this.lineHeight
     const top = this.scroller.scrollTop
     const viewHeight = this.scroller.clientHeight || 400
@@ -357,11 +481,13 @@ export class SurfaceView implements Geometry {
       }
       this.slab.last = Math.min(Math.max(this.slab.last, lastVisible), count - 1)
       this.slab.first = Math.min(this.slab.first, this.slab.last)
+      this.slabLines = { first: this.folds.lineOfRow(this.slab.first), last: this.folds.lineOfRow(this.slab.last) }
       this.drawLines()
     }
     this.textDirty = false
     this.drawGutter()
     this.drawHighlight()
+    this.drawFoldSigns()
     this.drawRanges()
     this.drawSelection()
     this.lastRenderMs = performance.now() - started
@@ -369,9 +495,9 @@ export class SurfaceView implements Geometry {
 
   private drawLines(): void {
     const { first, last } = this.slab
-    this.highlighter.ensure(last)
+    this.highlighter.ensure(this.slabLines.last)
     const nodes: HTMLDivElement[] = []
-    for (let i = first; i <= last; i++) {
+    this.folds.forEachShown(first, last, (i) => {
       const entry = this.highlighter.entry(i)
       let node = entry ? this.lineCache.get(entry) : undefined
       if (!node) {
@@ -381,7 +507,7 @@ export class SurfaceView implements Geometry {
         if (entry) this.lineCache.set(entry, node)
       }
       nodes.push(node)
-    }
+    })
     this.lineLayer.style.transform = `translateY(${first * this.lineHeight}px)`
     let current = this.lineLayer.firstChild
     for (const node of nodes) {
@@ -399,39 +525,92 @@ export class SurfaceView implements Geometry {
     this.drawUnderlines()
   }
 
+  /** Calls `visit` on each line shown from `from` to `to`, skipping the lines folded away. */
+  private forEachShownLine(from: number, to: number, visit: (line: number) => void): void {
+    let line = this.folds.isHidden(from) ? this.folds.nextShown(from) : from
+    while (line >= 0 && line <= to) {
+      visit(line)
+      line = this.folds.nextShown(line)
+    }
+  }
+
+  /** The underlines on the lines drawn; one on a line folded away is not drawn. */
   private drawUnderlines(): void {
-    const { first, last } = this.slab
+    const { first, last } = this.slabLines
     let html = ''
     for (const underline of this.underlines) {
       const from = underline.from.line < first ? { line: first, col: 0 } : underline.from
       const to = underline.to.line > last ? { line: last, col: this.model.buffer.line(last).length } : underline.to
-      for (let line = Math.max(from.line, first); line <= Math.min(to.line, last); line++) {
+      this.forEachShownLine(Math.max(from.line, first), Math.min(to.line, last), (line) => {
         const a = line === from.line ? from.col : 0
         const b = line === to.line ? to.col : this.model.buffer.line(line).length
         const x0 = this.x(line, a)
         const width = Math.max(this.x(line, b) - x0, this.charWidth)
-        html += `<div class="ed-underline ed-${underline.tone}" style="transform:translate(${x0}px,${line * this.lineHeight}px);width:${width}px"></div>`
-      }
+        html += `<div class="ed-underline ed-${underline.tone}" style="transform:translate(${x0}px,${this.rowY(line)}px);width:${width}px"></div>`
+      })
     }
     this.underlineLayer.innerHTML = html
   }
 
+  /** The sign after each folded line drawn: it says how many lines are folded and unfolds them on a click. */
+  private drawFoldSigns(): void {
+    let html = ''
+    if (this.folds.any) {
+      this.folds.forEachShown(this.slab.first, this.slab.last, (line, row) => {
+        const hidden = this.folds.hiddenBy(line)
+        if (hidden === 0) return
+        const x = Math.round(this.x(line, this.model.buffer.line(line).length) + this.charWidth * 0.6)
+        const label = escapeAttribute(this.foldWord('foldedLines', { count: hidden }))
+        html += `<span class="ed-fold-sign" data-line="${line}" role="button" title="${label}" aria-label="${label}" style="transform:translate(${x}px,${row * this.lineHeight}px);width:${Math.round(this.charWidth * 2.6)}px"></span>`
+      })
+    }
+    if (html === this.foldHtml) return
+    this.foldHtml = html
+    this.foldLayer.innerHTML = html
+  }
+
   /** Every source's ranges on the lines drawn; the layer is written only when they changed. */
   private drawRanges(): void {
-    const { first, last } = this.slab
+    const { first, last } = this.slabLines
     let html = ''
     const boxes = rangeBoxes(this.rangeSources.values(), {
       first,
       last,
+      // A source is asked for each run of lines shown, never for the lines a fold hides.
+      runs: this.folds.any ? this.folds.shownRuns(this.slab.first, this.slab.last) : undefined,
       lineLength: (line) => this.model.buffer.line(line).length,
       columns: (line) => this.columnsInView(line),
       x: (line, col) => this.x(line, col)
     })
+    const selection = this.model.selection
+    const [from, to] = ordered(selection)
+    const selected = !isEmpty(selection)
     for (const box of boxes) {
-      // On whole pixels, so a frame's line is drawn crisp, not spread over two pixels at half strength.
-      const left = Math.round(box.x)
-      const width = Math.max(1, Math.round(box.x + box.width) - left)
-      html += `<div class="ed-range ed-range-${escapeAttribute(box.kind)}" style="transform:translate(${left}px,${box.line * this.lineHeight}px);width:${width}px"></div>`
+      // Where the selection covers it, a range is drawn as its frame alone (`ed-range-selected`):
+      // its tint is never laid over the selection's, so the text keeps its contrast (commands/styles.ts).
+      let inside: [number, number] | null = null
+      if (selected && box.line >= from.line && box.line <= to.line) {
+        const x0 = box.line === from.line ? this.x(box.line, from.col) : 0
+        const x1 = box.line === to.line ? this.x(box.line, to.col) : this.x(box.line, this.model.buffer.line(box.line).length) + this.charWidth / 2
+        if (x1 > box.x && x0 < box.x + box.width) inside = [Math.max(x0, box.x), Math.min(x1, box.x + box.width)]
+      }
+      const parts: [number, number, boolean][] = inside
+        ? [
+            [box.x, inside[0], false],
+            [inside[0], inside[1], true],
+            [inside[1], box.x + box.width, false]
+          ]
+        : [[box.x, box.x + box.width, false]]
+      const kind = escapeAttribute(box.kind)
+      const y = this.rowY(box.line)
+      for (const [x0, x1, covered] of parts) {
+        // On whole pixels, so a frame's line is drawn crisp, not spread over two pixels at half
+        // strength; the parts of a range split at the selection share their edges.
+        const left = Math.round(x0)
+        const right = Math.round(x1)
+        if (right <= left && (covered || parts.length > 1)) continue
+        html += `<div class="ed-range ed-range-${kind}${covered ? ' ed-range-selected' : ''}" style="transform:translate(${left}px,${y}px);width:${Math.max(1, right - left)}px"></div>`
+      }
     }
     if (html === this.rangeHtml) return
     this.rangeHtml = html
@@ -441,16 +620,22 @@ export class SurfaceView implements Geometry {
   private drawGutter(): void {
     const { first, last } = this.slab
     const head = this.model.selection.head.line
-    const key = `${first}:${last}:${head}:${this.gutterWidth}:${this.lineHeight}:${this.marks.size}`
+    const key = `${first}:${last}:${head}:${this.gutterWidth}:${this.lineHeight}:${this.marks.size}:${this.folds.version}`
     if (key === this.gutterKey) return
     this.gutterKey = key
     let html = ''
-    for (let i = first; i <= last; i++) {
+    const unfoldWord = escapeAttribute(this.foldWord('unfoldRange'))
+    const foldWord = escapeAttribute(this.foldWord('foldRange'))
+    // One row per line shown: a line folded away has none, the line that folds it has a closed mark.
+    this.folds.forEachShown(first, last, (i) => {
       const mark = this.marks.get(i)
       const kinds = mark ? mark.kinds.map((kind) => ` ed-mark-${kind}`).join('') : ''
       const title = mark ? ` title="${escapeAttribute(mark.title)}" aria-label="${escapeAttribute(mark.title)}"` : ''
-      html += `<div class="ed-gutter-line${i === head ? ' ed-current' : ''}" data-line="${i}"><span class="ed-mark${kinds}"${title}></span>${i + 1}</div>`
-    }
+      const range = this.folds.rangeAt(i)
+      const folded = range !== null && this.folds.isFolded(i)
+      const fold = range ? `<span class="ed-fold ${folded ? 'ed-fold-closed' : 'ed-fold-open'}" role="button" aria-expanded="${!folded}" title="${folded ? unfoldWord : foldWord}" aria-label="${folded ? unfoldWord : foldWord}"></span>` : ''
+      html += `<div class="ed-gutter-line${i === head ? ' ed-current' : ''}" data-line="${i}"><span class="ed-mark${kinds}"${title}></span>${i + 1}${fold}</div>`
+    })
     this.gutterLines.style.transform = `translateY(${first * this.lineHeight}px)`
     this.gutterLines.innerHTML = html
   }
@@ -458,36 +643,35 @@ export class SurfaceView implements Geometry {
   /** The highlighted line, with its label after the line's text; drawn again only when it moved. */
   private drawHighlight(): void {
     const highlight = this.highlight
-    const line = highlight && highlight.line < this.model.buffer.lineCount ? highlight.line : -1
-    const x = line >= 0 ? this.x(line, this.model.buffer.line(line).length) + this.charWidth * 3 : 0
-    const key = highlight && line >= 0 ? `${line}:${highlight.kind}:${highlight.label}:${x}:${this.lineHeight}` : ''
+    const line = highlight && highlight.line < this.model.buffer.lineCount && !this.folds.isHidden(highlight.line) ? highlight.line : -1
+    // Past the sign of a folded line.
+    const x = line >= 0 ? this.x(line, this.model.buffer.line(line).length) + this.charWidth * (this.folds.isFolded(line) ? 6 : 3) : 0
+    const y = line >= 0 ? this.rowY(line) : 0
+    const key = highlight && line >= 0 ? `${line}:${highlight.kind}:${highlight.label}:${x}:${y}:${this.lineHeight}` : ''
     if (key === this.highlightKey) return
     this.highlightKey = key
     if (!highlight || line < 0) {
       this.highlightLayer.innerHTML = ''
       return
     }
-    this.highlightLayer.innerHTML = `<div class="ed-highlight-line ed-highlight-${escapeAttribute(highlight.kind)}" style="transform:translateY(${line * this.lineHeight}px)"><span class="ed-highlight-label" style="left:${x}px">${escapeHtml(highlight.label)}</span></div>`
+    this.highlightLayer.innerHTML = `<div class="ed-highlight-line ed-highlight-${escapeAttribute(highlight.kind)}" style="transform:translateY(${y}px)"><span class="ed-highlight-label" style="left:${x}px">${escapeHtml(highlight.label)}</span></div>`
   }
 
   private drawSelection(): void {
     const selection = this.model.selection
     const [from, to] = ordered(selection)
-    const height = this.lineHeight
     let html = ''
     if (!isEmpty(selection)) {
-      const first = Math.max(from.line, this.slab.first)
-      const last = Math.min(to.line, this.slab.last)
-      for (let line = first; line <= last; line++) {
+      this.forEachShownLine(Math.max(from.line, this.slabLines.first), Math.min(to.line, this.slabLines.last), (line) => {
         const x0 = line === from.line ? this.x(line, from.col) : 0
         const x1 = line === to.line ? this.x(line, to.col) : this.x(line, this.model.buffer.line(line).length) + this.charWidth / 2
-        html += `<div style="transform:translate(${x0}px,${line * height}px);width:${Math.max(x1 - x0, 2)}px"></div>`
-      }
+        html += `<div style="transform:translate(${x0}px,${this.rowY(line)}px);width:${Math.max(x1 - x0, 2)}px"></div>`
+      })
     }
     this.selectionLayer.innerHTML = html
     const head = selection.head
     const x = this.x(head.line, head.col)
-    const y = head.line * height
+    const y = this.rowY(head.line)
     this.caret.style.transform = `translate(${x}px,${y}px)`
     this.input.style.transform = `translate(${x}px,${y}px)`
     // The caret shows steadily after a move, then blinks.
@@ -499,14 +683,14 @@ export class SurfaceView implements Geometry {
       const end = this.model.buffer.clip({ line: composition.from.line, col: composition.from.col + composition.text.length })
       const x0 = this.x(composition.from.line, composition.from.col)
       const x1 = end.line === composition.from.line ? this.x(end.line, end.col) : x0 + this.charWidth
-      this.compositionLayer.innerHTML = `<div style="transform:translate(${x0}px,${composition.from.line * height}px);width:${Math.max(x1 - x0, 2)}px"></div>`
+      this.compositionLayer.innerHTML = `<div style="transform:translate(${x0}px,${this.rowY(composition.from.line)}px);width:${Math.max(x1 - x0, 2)}px"></div>`
     } else if (this.compositionLayer.firstChild) this.compositionLayer.innerHTML = ''
   }
 
   /** Scrolls so the caret is in view; with `center`, a caret out of view comes to the middle (a find's match). */
   revealCaret(center = false): void {
     const head = this.model.selection.head
-    const top = head.line * this.lineHeight
+    const top = this.rowY(head.line)
     const scroller = this.scroller
     const outside = top < scroller.scrollTop || top + this.lineHeight > scroller.scrollTop + scroller.clientHeight
     if (center && outside) scroller.scrollTop = Math.max(0, top - scroller.clientHeight / 2)
@@ -521,8 +705,9 @@ export class SurfaceView implements Geometry {
   /** Puts the caret on a line (1-based, as a stack trace names it) and centres it. */
   revealLine(line: number, column = 1): void {
     const target = this.model.buffer.clip({ line: line - 1, col: Math.max(0, column - 1) })
+    // Setting the caret unfolds a range that hides the line, before its row is read.
     this.model.setSelection(target)
-    this.scroller.scrollTop = Math.max(0, target.line * this.lineHeight - this.scroller.clientHeight / 2)
+    this.scroller.scrollTop = Math.max(0, this.rowY(target.line) - this.scroller.clientHeight / 2)
     this.render()
   }
 
@@ -689,6 +874,11 @@ export class SurfaceView implements Geometry {
     if (event.button !== 0) return
     event.preventDefault()
     this.focus()
+    const target = event.target as HTMLElement | null
+    if (target?.classList?.contains('ed-fold-sign')) {
+      this.unfold(Number(target.getAttribute('data-line')))
+      return
+    }
     const model = this.model
     model.history.seal()
     const at = this.posFromPoint(event.clientX, event.clientY)
@@ -744,9 +934,14 @@ export class SurfaceView implements Geometry {
     event.preventDefault()
     this.focus()
     const box = this.inner.getBoundingClientRect()
-    const line = Math.floor((event.clientY - box.top) / this.lineHeight)
-    if (line < 0 || line >= this.model.buffer.lineCount) return
+    const row = Math.floor((event.clientY - box.top) / this.lineHeight)
+    if (row < 0 || row >= this.folds.rowCount) return
+    const line = this.folds.lineOfRow(row)
     const target = event.target as HTMLElement | null
+    if (target?.classList.contains('ed-fold')) {
+      this.toggleFold(line)
+      return
+    }
     if (target?.classList.contains('ed-mark') && this.onMarkClick) {
       this.onMarkClick(line)
       return

@@ -3,27 +3,31 @@
 // occurrences of the word at the caret, the matching bracket and tag). Chrome from Orca's theme
 // variables (`--orca-*`); the controls' shapes drawn with borders, never with text characters.
 //
-// The ranges' layer lies over the selection's and under the text's (../surface/view.ts), so a fill
-// tints what is behind a letter and never covers it, and a frame is never dimmed by the selection.
-// Find's tint alone, over the editor backgrounds the syntax colours were taken with (Monaco's
-// white and #1e1e1e), keeps every syntax colour of both schemes (SYNTAX_COLOURS of ../styles.ts)
-// at 3:1 or more (styles.test.ts). No occurrence is drawn while the bar shows matches (dom.ts,
-// dom.test.ts), so no other range's tint is laid over a match. The current match is always the
-// selection: it adds no fill of its own, which would stack on the selection's and dim the text,
-// but a 2px frame in find's colour, at 3:1 or more against the background and against the other
-// matches' tint, so it is the match seen first. What the selection's fill leaves of the text's
-// contrast depends on Orca's theme and is not measured here.
+// The text is read over at most two tints, whatever is drawn together, so every syntax colour of
+// both schemes (SYNTAX_COLOURS of ../styles.ts) keeps 3:1 or more over any of them (styles.test.ts):
+// the halted line's faint tint (../styles.ts), and over it either the selection's or one range's.
+// The layers lie background, halted line, selection, ranges, text (../surface/view.ts), and:
+// - a range where the selection covers it is drawn as its frame alone (`ed-range-selected`, the
+//   view splits its box at the selection's edges), never as a tint over the selection's;
+// - the matching bracket and tag are frames only, so they add no tint over a find match or over
+//   the occurrence their tag's name is;
+// - no occurrence is drawn while the bar shows matches (dom.ts), so find's and an occurrence's
+//   tints never meet.
+// Every find match has a 1px frame in find's colour, so a match shows on the halted line too; the
+// current match, always the selection, has no tint of its own but a 2px frame. Each frame keeps
+// 3:1 or more against what can lie behind it.
 
 export const COMMAND_STYLES = `
-:root { --ed-find: rgba(234, 92, 0, 0.16); --ed-find-border: #b34700; --ed-occurrence: rgba(87, 96, 106, 0.18); --ed-bracket: rgba(9, 105, 218, 0.22); }
-html.dark { --ed-find: rgba(234, 92, 0, 0.2); --ed-find-border: #ff8c32; --ed-occurrence: rgba(139, 148, 158, 0.24); --ed-bracket: rgba(88, 166, 255, 0.28); }
+:root { --ed-find: rgba(234, 92, 0, 0.14); --ed-find-border: #b34700; --ed-occurrence: rgba(87, 96, 106, 0.14); --ed-occurrence-border: #57606a; --ed-bracket-border: #6e7781; }
+html.dark { --ed-find: rgba(234, 92, 0, 0.16); --ed-find-border: #ff8c32; --ed-occurrence: rgba(139, 148, 158, 0.14); --ed-occurrence-border: #8b949e; --ed-bracket-border: #8b949e; }
 .ed-ranges { position: absolute; left: 0; top: 0; height: 0; pointer-events: none; }
 .ed-range { position: absolute; left: 0; top: 0; height: var(--ed-line); box-sizing: border-box; border-radius: 2px; }
-.ed-range-find { background: var(--ed-find); }
+.ed-range-find { background: var(--ed-find); border: 1px solid var(--ed-find-border); }
 .ed-range-find-current { background: none; border: 2px solid var(--ed-find-border); }
 .ed-range-occurrence { background: var(--ed-occurrence); }
-.ed-range-bracket { background: var(--ed-bracket); outline: 1px solid color-mix(in srgb, var(--orca-foreground, #1f2328) 35%, transparent); }
-.ed-range-tag { background: var(--ed-bracket); }
+.ed-range-bracket, .ed-range-tag { background: none; border: 1px solid var(--ed-bracket-border); }
+.ed-range-selected { background: none; }
+.ed-range-occurrence.ed-range-selected { border: 1px solid var(--ed-occurrence-border); }
 
 .ed-findbar { position: absolute; top: 0; right: 18px; z-index: 9; box-sizing: border-box; max-width: calc(100% - 24px); width: 460px; padding: 4px 6px; display: flex; flex-direction: column; gap: 4px;
   font: 12px/1.4 var(--orca-font-sans, system-ui, sans-serif); color: var(--orca-popover-foreground, var(--orca-foreground, #1f2328));
