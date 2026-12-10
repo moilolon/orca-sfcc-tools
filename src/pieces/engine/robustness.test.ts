@@ -7,6 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { largeScript, mutate, seeded } from './fixtures/generate'
 import { fixture, SCRIPT_FIXTURES, TEMPLATE_FIXTURES } from './fixtures/read'
+import { settledTime, timed } from './fixtures/timing'
 import { forEachChild, parseExpression, parseScript, parseTemplate, scriptFacts, templateScript, tokenize, type IsmlNode, type Node, type Problem } from './index'
 
 const HERE = new URL('./', import.meta.url)
@@ -141,24 +142,16 @@ test('pathological input: deep nesting and long chains are bounded, not a stack 
 test('a 5,000-line script parses well under 100 ms', () => {
   const text = largeScript(5000)
   assert.ok(text.split('\n').length >= 5000)
-  // Warm up on the fixtures, then time the large script a few times: the machine running the
-  // tests may be busy, so the best run is what the parser costs.
+  // Warm up on the fixtures, then time the large script in this thread's time, as the parser's
+  // limits are timed (./fixtures/timing.ts): one run, and only when it misses the bound, blocks of
+  // runs, the best of them. The machine running the tests may be busy; it does not count.
   for (const fixtureText of SCRIPTS) scriptFacts(parseScript(fixtureText).program)
-  const times: number[] = []
-  let problems = -1
-  for (let run = 0; run < 5; run++) {
-    const started = performance.now()
-    const parsed = parseScript(text)
-    times.push(performance.now() - started)
-    problems = parsed.problems.length
-  }
-  const factsStarted = performance.now()
-  scriptFacts(parseScript(text).program)
-  const factsTime = performance.now() - factsStarted
-  const best = Math.min(...times)
-  console.log(`parse of ${text.split('\n').length} lines (${text.length} characters): first ${times[0].toFixed(1)} ms, best ${best.toFixed(1)} ms; facts ${factsTime.toFixed(1)} ms`)
-  assert.equal(problems, 0)
-  assert.ok(best < 100, `best of 5 took ${best.toFixed(1)} ms`)
+  const first = timed(() => parseScript(text))
+  const parse = settledTime(first.ms, () => parseScript(text), (ms) => ms < 100)
+  const facts = timed(() => scriptFacts(parseScript(text).program)).ms
+  console.log(`parse of ${text.split('\n').length} lines (${text.length} characters), this thread's time: first ${first.ms.toFixed(1)} ms, settled ${parse.toFixed(1)} ms; facts and a parse ${facts.toFixed(1)} ms`)
+  assert.equal(first.value.problems.length, 0)
+  assert.ok(parse < 100, `${parse.toFixed(1)} ms`)
 })
 
 test('the syntax modules import nothing but each other: no Node, no Orca', () => {

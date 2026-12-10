@@ -14,7 +14,7 @@ import { largeScript } from '../../engine/fixtures/generate'
 import type { FeatureName } from './context'
 import type { EngineRequests } from './requests'
 import { harness, located, realEngine, type Harness } from './testing'
-import { ROUND_PAUSE_MS, TIMED_ROUNDS } from '../../../core/test-support'
+import { EVENT_WAIT_MS, ROUND_PAUSE_MS, TIMED_ROUNDS } from '../../../core/test-support'
 
 /** Each way of the bridge between the editor frame and the worker: an assumption, measured live. */
 export const HOP_MS = 4
@@ -59,23 +59,27 @@ async function sleep(ms: number): Promise<void> {
   while (performance.now() < end) await new Promise((resolve) => setImmediate(resolve))
 }
 
+/** How many answers each request has had from the worker, so a sample never drawn says whether one came. */
+const answers: Partial<Record<string, number>> = {}
+
 /** The requests behind a modelled bridge: cloned both ways, `HOP_MS` each way. */
 function bridged(inner: EngineRequests): EngineRequests {
-  const cross = <I, O>(run: (input: I) => Promise<O>) => async (input: I): Promise<O> => {
+  const cross = <I, O>(name: string, run: (input: I) => Promise<O>) => async (input: I): Promise<O> => {
     const sent = structuredClone(input)
     await sleep(HOP_MS)
     const answer = await run(sent)
     await sleep(HOP_MS)
+    answers[name] = (answers[name] ?? 0) + 1
     return structuredClone(answer)
   }
   return {
-    complete: cross(inner.complete),
-    hover: cross(inner.hover),
-    definition: cross(inner.definition),
-    references: cross(inner.references),
-    signature: cross(inner.signature),
-    problems: cross(inner.problems),
-    open: cross(inner.open)
+    complete: cross('complete', inner.complete),
+    hover: cross('hover', inner.hover),
+    definition: cross('definition', inner.definition),
+    references: cross('references', inner.references),
+    signature: cross('signature', inner.signature),
+    problems: cross('problems', inner.problems),
+    open: cross('open', inner.open)
   }
 }
 
@@ -123,11 +127,16 @@ const stats = (samples: readonly number[]): Stats => {
   return { median: sorted[Math.floor(sorted.length / 2)], p95: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))], worst: sorted[sorted.length - 1] }
 }
 
-/** Waits until the feature has drawn one more answer than `before`. */
+/**
+ * Waits until the feature has drawn one more answer than `before`; it ends when the answer is
+ * drawn, and fails past `EVENT_WAIT_MS`, saying whether the worker answered meanwhile (an answer
+ * dropped) or not (none came).
+ */
 async function drawn(h: Harness, feature: FeatureName, before: number): Promise<void> {
-  const end = performance.now() + 15_000
+  const end = performance.now() + EVENT_WAIT_MS
+  const answered = answers[feature] ?? 0
   while ((h.times[feature]?.length ?? 0) <= before) {
-    if (performance.now() > end) throw new Error(`${feature}: no answer drawn`)
+    if (performance.now() > end) throw new Error(`${feature}: no answer drawn in ${EVENT_WAIT_MS} ms; the worker answered ${(answers[feature] ?? 0) - answered} time(s) meanwhile`)
     await wait(1)
   }
 }

@@ -2,6 +2,7 @@
 // editor between saves. The lines are invented.
 import { assert, test } from 'orca/testing'
 import { MAX_DIFF_EDITS, mapLines, remapLines, similarity, textLines } from './line-diff'
+import { threadTime, timedRounds } from '../../core/test-support'
 
 const BEFORE = ['var a = 1;', 'var b = 2;', 'function show() {', '  return a + b;', '}']
 
@@ -43,31 +44,35 @@ test('round 2, finding 2: a line rewritten in place keeps its breakpoint, howeve
 /** A file of `n` invented lines, every one different. */
 const numbered = (n: number) => Array.from({ length: n }, (_, i) => `statement${i + 1}();`)
 
-/** The best of a few runs, so a busy machine's pause does not count. */
+/**
+ * The best of a few runs in this thread's time, so a busy machine's pause does not count; a test
+ * holds it to its bound by `timedRounds`, so a loaded moment through all three runs fails nothing
+ * either.
+ */
 function fastest(work: () => void): number {
   let best = Infinity
   for (let run = 0; run < 3; run++) {
-    const started = performance.now()
+    const started = threadTime()
     work()
-    best = Math.min(best, performance.now() - started)
+    best = Math.min(best, threadTime() - started)
   }
   return best
 }
 
-test('round 2, finding 1: in files of 1,000, 10,000 and 50,000 lines, edits at both ends and in the middle move every breakpoint, in bounded time', () => {
+test('round 2, finding 1: in files of 1,000, 10,000 and 50,000 lines, edits at both ends and in the middle move every breakpoint, in bounded time', async () => {
   for (const n of [1_000, 10_000, 50_000]) {
     const before = numbered(n)
     const mid = n / 2
     // Two lines at the top, one in the middle, the last line changed.
     const after = ['// one', '// two', ...before.slice(0, mid), '// added', ...before.slice(mid, -1), 'changed();']
     let moved: number[] = []
-    const ms = fastest(() => (moved = remapLines([10, mid - 5, mid + 5, n], before, after)))
+    const { over } = await timedRounds({ ms: 250 }, () => ({ ms: fastest(() => (moved = remapLines([10, mid - 5, mid + 5, n], before, after))) }))
     assert.deepEqual(moved, [12, mid - 3, mid + 8, n + 3], `${n} lines`)
-    assert.ok(ms < 250, `${n} lines took ${ms.toFixed(1)} ms`)
+    assert.deepEqual(over, [], `${n} lines`)
   }
 })
 
-test('past the exact diff’s bound, unchanged lines still keep their breakpoints, in bounded time', () => {
+test('past the exact diff’s bound, unchanged lines still keep their breakpoints, in bounded time', async () => {
   const n = 50_000
   const before = numbered(n)
   // A third of the lines rewritten: far more edits than the exact diff takes on.
@@ -76,9 +81,9 @@ test('past the exact diff’s bound, unchanged lines still keep their breakpoint
   after.splice(100, 0, '// a', '// b')
   assert.ok(n / 3 > MAX_DIFF_EDITS)
   let moved: number[] = []
-  const ms = fastest(() => (moved = remapLines([2, 500, 25_001, 49_999], before, after)))
+  const { over } = await timedRounds({ ms: 1_000 }, () => ({ ms: fastest(() => (moved = remapLines([2, 500, 25_001, 49_999], before, after))) }))
   assert.deepEqual(moved, [2, 502, 25_003, 50_001])
-  assert.ok(ms < 1_000, `took ${ms.toFixed(1)} ms`)
+  assert.deepEqual(over, [])
 })
 
 test('round 3: on a tie, an unchanged unique statement keeps its breakpoint over a brace or a blank line', () => {
