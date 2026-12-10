@@ -1,12 +1,15 @@
 // Typing in a 3,000-line template, as the surface does it on every key with no DOM: the model's
 // edit, the history, the incremental highlighting of the lines in view, and the whole text handed
 // to the document sync. A key must leave most of a frame (16.7 ms) to the drawing: after a few keys
-// to warm up, the median is held to 2 ms and 95 keys in 100 to 8 ms, each by its best of up to
-// three rounds (`timedRounds`), a further round only while one is missed, so one loaded moment of a
-// busy machine fails nothing. A key is timed by the wall clock: it is far below the tick of the
-// thread's time on Windows. The slowest key is printed, not held: it is a garbage collection
-// landing on it, as long as the machine is busy (the whole suite runs in parallel), and S9 measured
-// it inside Orca's frame.
+// to warm up, the median is held to 2 ms and 95 keys in 100 to 8 ms. A key is timed by the wall
+// clock, being far below the tick of the thread's time on Windows, so another process that takes
+// the core while a key runs lands on it: inside the whole suite (every file in parallel) on a busy
+// machine, that was one key in twenty, in every round. So each key counts by its best of up to
+// three rounds (`timedRounds`: the same keys typed again, a further round only while a bound is
+// missed, after a pause), and the median and the 95th of those bests are held: other work lands on
+// one key in one round, where a key the code makes slow is slow in every round. The slowest key is
+// printed, not held: it is a garbage collection landing on it, as long as the machine is busy, and
+// S9 measured it inside Orca's frame.
 import { assert, test } from 'orca/testing'
 import { timedRounds } from '../../../core/test-support'
 import { Highlighter } from '../highlight/highlighter'
@@ -33,9 +36,9 @@ function template(lines: number): string {
   return out.slice(0, lines).join('\n')
 }
 
-function stats(samples: number[]): { median: number; p95: number; worst: number } {
+function stats(samples: number[]): { median: number; p95: number } {
   const sorted = [...samples].sort((a, b) => a - b)
-  return { median: sorted[Math.floor(sorted.length / 2)], p95: sorted[Math.floor(sorted.length * 0.95)], worst: sorted[sorted.length - 1] }
+  return { median: sorted[Math.floor(sorted.length / 2)], p95: sorted[Math.floor(sorted.length * 0.95)] }
 }
 
 /** Types `keys` at a line, as the view does: edit, colour what is in view, hand the text to the sync. */
@@ -66,13 +69,20 @@ test('typing 200 keys in the middle and at the end of a 3,000-line template stay
   highlighter.ensure(model.buffer.lineCount - 1)
   typeAt(model, highlighter, 100, 'warm up '.repeat(3))
   const keys = 'var subtotal = basket.getAdjustedMerchandizeTotalPrice(false); ${x} '.repeat(4).slice(0, 200)
+  // Each key's best time so far, by its place in `keys`, at each place typed in.
+  const bestOf = { middle: [] as number[], end: [] as number[] }
+  const keep = (into: number[], samples: number[]) => samples.forEach((ms, k) => (into[k] = Math.min(into[k] ?? Infinity, ms)))
   const worst = { middle: 0, end: 0 }
   // Each round types the keys again after those of the round before; undo takes them all away below.
   const { best, rounds, over } = await timedRounds({ middleMedian: 2, endMedian: 2, middleP95: 8, endP95: 8 }, () => {
-    const middle = stats(typeAt(model, highlighter, 1_500, keys))
-    const end = stats(typeAt(model, highlighter, model.buffer.lineCount - 2, keys))
-    worst.middle = Math.max(worst.middle, middle.worst)
-    worst.end = Math.max(worst.end, end.worst)
+    const typedMiddle = typeAt(model, highlighter, 1_500, keys)
+    const typedEnd = typeAt(model, highlighter, model.buffer.lineCount - 2, keys)
+    worst.middle = Math.max(worst.middle, ...typedMiddle)
+    worst.end = Math.max(worst.end, ...typedEnd)
+    keep(bestOf.middle, typedMiddle)
+    keep(bestOf.end, typedEnd)
+    const middle = stats(bestOf.middle)
+    const end = stats(bestOf.end)
     return { middleMedian: middle.median, endMedian: end.median, middleP95: middle.p95, endP95: end.p95 }
   })
   // A quote that opens a value changes the state of the lines after it: only those in view are lexed.
