@@ -1,6 +1,7 @@
 // The panel <-> worker contract, declared once: src/panel/panel.tsx and src/worker/worker.ts both
 // read it. Core declares its own requests here; each piece declares its own in
 // src/pieces/<piece>/protocol.ts, prefixed with the piece id (`sandbox.status`, `errors.list`).
+import type { B2cVersionState } from './core/b2c-version'
 import type { ConfigState, Role, RoleState } from './core/instances'
 import type { ActiveReason, PieceId } from './core/piece'
 import type { ProjectValues } from './core/settings'
@@ -13,10 +14,13 @@ import './pieces/editor/protocol'
 /** What the panel shows of the setup. Never a host, a path or a credential. */
 export type CoreStatus = {
   /**
-   * `found` once `b2c --version` printed a version. Otherwise `reason` says why, as a code the
-   * panel words: `b2c_not_found`, `b2c_failed`, `b2c_timeout` or `no_version`.
+   * `found` once `b2c --version` printed a version (src/core/b2c-version.ts: read once per b2c, and
+   * kept while that b2c does not answer in time). Otherwise `reason` says why, as a code the panel
+   * words: `b2c_not_found` (no executable), `b2c_failed`, `no_version`, or `b2c_timeout`, b2c slow
+   * to answer, never said as missing; or `checking`, with no reason: a first read still runs, and
+   * `core.changed` comes when it ends.
    */
-  b2c: { found: boolean; version: string | null; reason?: string }
+  b2c: B2cVersionState
   /** The dw.json file itself: read, not found for the workspace, or not a JSON object. */
   config: ConfigState
   /**
@@ -70,8 +74,9 @@ declare module 'orca' {
     /**
      * The setup: whether b2c starts and its version, the state of dw.json and of each role, the
      * pieces. `locale` is the panel's language, kept so the worker words notifications alike.
+     * `recheck` reads b2c's version again (the setup's refresh); left out, a version read is reused.
      */
-    'core.status': { input: { locale?: string }; output: CoreStatus }
+    'core.status': { input: { locale?: string; recheck?: boolean }; output: CoreStatus }
     /**
      * Chooses the sandbox of the workspace's dw.json: a name its `configs` lists, or null for its
      * plain keys. Answers the setup after it. Refused, with nothing chosen, for any other name
@@ -93,7 +98,10 @@ declare module 'orca' {
     'core.setSetting': { input: { key: string; value: string | number | boolean | string[]; token?: string }; output: CoreStatus }
   }
   interface PluginPanelEvents {
-    /** A setting changed, or the workspace worked on: the panel asks for `core.status` again. */
+    /**
+     * A setting changed, the workspace worked on, or what is known of b2c (`b2c`): the panel asks
+     * for `core.status` again.
+     */
     'core.changed': { key: string }
   }
 }

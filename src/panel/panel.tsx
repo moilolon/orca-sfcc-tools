@@ -127,10 +127,11 @@ function adopt(next: CoreStatus): void {
   set(status, next)
 }
 
-async function load(): Promise<void> {
+/** Reads the setup; `recheck` reads b2c's version again too (the refresh, b2c's *Check again*). */
+async function load({ recheck = false }: { recheck?: boolean } = {}): Promise<void> {
   set(loading, true)
   try {
-    adopt(await plugin.request('core.status', { locale: env.locale }, { timeoutMs: 60_000 }))
+    adopt(await plugin.request('core.status', recheck ? { locale: env.locale, recheck: true } : { locale: env.locale }, { timeoutMs: 60_000 }))
     set(problem, null)
   } catch (error) {
     set(problem, codeOf(error))
@@ -191,14 +192,27 @@ function sandboxMissing(current: CoreStatus | null): boolean {
   return chosen !== null && !(current?.sandbox?.names ?? []).includes(chosen)
 }
 
+/**
+ * What is known of b2c, as drawn: found; a first read of its version still running; slow to answer
+ * (`b2c_timeout` with no version known), which is not missing; or missing (any other reason).
+ */
+type B2cShown = 'found' | 'checking' | 'slow' | 'missing'
+
+function b2cShown(value: CoreStatus['b2c']): B2cShown {
+  if (value.found) return 'found'
+  if (value.checking) return 'checking'
+  return value.reason === 'b2c_timeout' ? 'slow' : 'missing'
+}
+
 /** What needs the person's attention first, worded in a few words for the status line. */
 type Attention = { key: CoreMessageKey; tone: StateTone }
 
 function attentionOf(current: CoreStatus | null, failure: string | null, failedPieces: number): Attention | null {
   if (failure) return { key: 'attentionUnreadable', tone: 'failed' }
   if (current?.config === 'invalid') return { key: 'attentionConfigInvalid', tone: 'failed' }
-  if (current && !current.b2c.found) return { key: 'attentionB2c', tone: 'failed' }
+  if (current && b2cShown(current.b2c) === 'missing') return { key: 'attentionB2c', tone: 'failed' }
   if (failedPieces > 0) return { key: 'attentionPiece', tone: 'failed' }
+  if (current && b2cShown(current.b2c) === 'slow') return { key: 'attentionB2cSlow', tone: 'attention' }
   if (current?.config === 'missing') return { key: 'attentionConfigMissing', tone: 'attention' }
   if (current?.config === 'ok' && sandboxMissing(current)) return { key: 'attentionSandboxMissing', tone: 'attention' }
   if (current && ROLES.some((role) => current.instances[role] === 'incomplete')) return { key: 'attentionIncomplete', tone: 'attention' }
@@ -206,7 +220,7 @@ function attentionOf(current: CoreStatus | null, failure: string | null, failedP
 }
 
 function RefreshButton({ busy }: { busy: boolean }) {
-  return <IconButton icon="refresh" size="sm" variant="ghost" label={text('refresh')} disabled={busy} onPress={() => void load()} />
+  return <IconButton icon="refresh" size="sm" variant="ghost" label={text('refresh')} disabled={busy} onPress={() => void load({ recheck: true })} />
 }
 
 /**
@@ -223,8 +237,8 @@ function StatusChip({ name, tooltip, icon, tone, onPress }: { name: string; tool
 }
 
 /**
- * The line under the bar: each environment as a `StatusChip`; b2c only when it is missing (its
- * version is in the setup view); and, when something needs attention, what in a few words and a
+ * The line under the bar: each environment as a `StatusChip`; b2c only when it is missing or slow
+ * to answer (its version is in the setup view); and, when something needs attention, what in a few words and a
  * button to the setup view (Orca's buttons take no warning tone, so the words go in a badge).
  */
 function StatusLine({ current, failure, busy, attention, onAttention }: { current: CoreStatus | null; failure: string | null; busy: boolean; attention: Attention | null; onAttention?: () => void }) {
@@ -245,16 +259,7 @@ function StatusLine({ current, failure, busy, attention, onAttention }: { curren
           />
         )
       }),
-      current.b2c.found ? null : (
-        <StatusChip
-          key="b2c"
-          name={text('b2cShort')}
-          tooltip={text('stateTooltip', { name: text('b2c'), state: text('b2cMissing') })}
-          icon="close"
-          tone="failed"
-          onPress={toSetup}
-        />
-      )
+      b2cChip(current.b2c, toSetup)
     ]
   } else if (!failure) {
     // A skeleton has no width of its own: the box gives it room in the line.
@@ -273,6 +278,23 @@ function StatusLine({ current, failure, busy, attention, onAttention }: { curren
       {attention && onAttention ? <IconButton icon="settings" size="sm" variant="ghost" label={text('openSetup')} onPress={onAttention} /> : null}
       <RefreshButton busy={busy} />
     </Row>
+  )
+}
+
+/** The status line's b2c: only when it is missing or slow to answer, each with its own icon. */
+function b2cChip(value: CoreStatus['b2c'], toSetup: () => void): OrcaNode {
+  const shown = b2cShown(value)
+  if (shown !== 'missing' && shown !== 'slow') return null
+  const slow = shown === 'slow'
+  return (
+    <StatusChip
+      key="b2c"
+      name={text('b2cShort')}
+      tooltip={text('stateTooltip', { name: text('b2c'), state: text(slow ? 'b2cSlow' : 'b2cMissing') })}
+      icon={slow ? 'warning' : 'close'}
+      tone={slow ? 'attention' : 'failed'}
+      onPress={toSetup}
+    />
   )
 }
 
@@ -532,26 +554,35 @@ function ConfigFile({ config, busy, workspace, kept, unknown, stale }: { config:
   )
 }
 
+const B2C_BADGES: Record<B2cShown, { key: CoreMessageKey; tone: StateTone }> = {
+  found: { key: 'b2cFoundNoVersion', tone: 'ok' },
+  checking: { key: 'b2cChecking', tone: 'busy' },
+  slow: { key: 'b2cSlow', tone: 'attention' },
+  missing: { key: 'b2cMissing', tone: 'failed' }
+}
+
 /**
- * b2c found, with its version; or not found, why, and how to fix it: a field for its path, kept for
- * this machine. The field shows while b2c is not found, or while a path is set, so it can be cleared.
+ * b2c found, with its version; its version still being read; slow to answer, with a way to check
+ * again; or not found, why, and how to fix it: a field for its path, kept for this machine. The
+ * field shows while b2c is not found, or while a path is set, so it can be cleared; b2c slow to
+ * answer is no reason to show it.
  */
 function B2cState({ value, busy, path }: { value: CoreStatus['b2c']; busy: boolean; path: string | null }) {
-  const state = value.found ? (value.version ? text('b2cFound', { version: value.version }) : text('b2cFoundNoVersion')) : text('b2cMissing')
+  const shown = b2cShown(value)
+  const badge = B2C_BADGES[shown]
+  const state = shown === 'found' && value.version ? text('b2cFound', { version: value.version }) : text(badge.key)
+  const recheck = { label: text('recheck'), icon: 'refresh' as const, disabled: busy, onPress: () => void load({ recheck: true }) }
   return (
     <Group title={text('b2c')}>
       <LabelledRow label={text('configState')}>
-        <StateBadge tone={value.found ? 'ok' : 'failed'}>{state}</StateBadge>
+        <StateBadge tone={badge.tone}>{state}</StateBadge>
       </LabelledRow>
-      {value.found ? null : (
-        <Notice
-          tone="failed"
-          title={text('b2cMissingTitle')}
-          detail={`${wordError(env.locale, value.reason ?? 'b2c_not_found')} ${text('b2cMissingFix')}`}
-          action={{ label: text('recheck'), icon: 'refresh', disabled: busy, onPress: () => void load() }}
-        />
-      )}
-      {path !== null && (!value.found || path !== '') ? <SettingText name="b2cPath" label={text('b2cPath')} kept={path} maxLength={MAX_B2C_PATH} disabled={busy || read(saving) !== null} /> : null}
+      {shown === 'missing' ? (
+        <Notice tone="failed" title={text('b2cMissingTitle')} detail={`${wordError(env.locale, value.reason ?? 'b2c_not_found')} ${text('b2cMissingFix')}`} action={recheck} />
+      ) : shown === 'slow' ? (
+        <Notice tone="attention" title={text('b2cSlowTitle')} detail={text('b2cSlowFix')} action={recheck} />
+      ) : null}
+      {path !== null && (shown === 'missing' || path !== '') ? <SettingText name="b2cPath" label={text('b2cPath')} kept={path} maxLength={MAX_B2C_PATH} disabled={busy || read(saving) !== null} /> : null}
     </Group>
   )
 }

@@ -23,7 +23,18 @@ Changing it needs the owner's yes.
       may declare the same hook or event: it is emitted once, and fails when their options
       differ.
     - `src/core/`: what every piece shares. `piece.ts` (the piece contracts and `PIECE_IDS`),
-      `b2c.ts` (the only module that starts `b2c`), `dw-config.ts` (the only module that
+      `b2c.ts` (the only module that starts `b2c`), `b2c-version.ts` (what `core.status` says
+      of b2c: `b2c --version`, run by `version()` with `VERSION_TIMEOUT_MS`, 100 s, read once per
+      executable (`executable()` of `CoreB2c`, the `b2cPath` setting else PATH, found on every
+      status with no process, so a b2c removed or another path is told at once) and shared by every
+      status meanwhile, one process at a time; a status waits for it at most `VERSION_WAIT_MS`
+      (3 s), then answers what is known (`checking` with nothing) and `core.changed` (`b2c`)
+      follows when the read ends with something else. A version read is reused with no process for
+      `VERSION_TTL_MS` (15 minutes), then answered at once and read again behind it, so a b2c
+      upgraded in place is told then, or at once by the setup's refresh (`core.status { recheck }`);
+      a timeout keeps a version known, and with none is `b2c_timeout`, slow to answer, never not
+      found; `b2c_failed` is kept like a version, any other refusal read again; `dispose()` stops
+      the read running), `dw-config.ts` (the only module that
       reads `dw.json`, called only by `b2c.ts`; the sandbox role reads the plain keys or the entry
       of `configs` chosen, see *Rules*), `instances.ts` (the four roles, the role guard
       with `ALLOWED_COMMANDS`, and `ALLOWED_FLAGS`), `settings.ts` (the plugin's own settings,
@@ -202,8 +213,8 @@ Changing it needs the owner's yes.
       suffixes as three text fields in a `Collapsible` of the environments, folded away, its state
       a persisted atom (`SUFFIXES_OPEN_KEY`); the errors'
       interval as a `Select` and their log files as `Checkbox`es; the metadata ref as a `Switch`
-      and a text field that keeps the ref while it is off; under b2c, while it is not found or a
-      path is set, a text field for its path: empty with no example path until one is saved, then
+      and a text field that keeps the ref while it is off; under b2c, while it is not found (slow
+      to answer is not missing: a notice with *Check again*) or a path is set, a text field for its path: empty with no example path until one is saved, then
       the path saved (the home folder as `~`), still editable, and emptied and saved, `b2c` on
       PATH again; the one place the panel shows a path, the one the person typed. A text field
       (`TextField` of `ui.tsx`) keeps a draft while typing and sends it only on Enter or its
@@ -1132,7 +1143,7 @@ one per delivered piece with `hasView` and then *Setup*; it wraps onto a second 
 narrow. Under it, the status line: one chip per environment (`SBX`, `DEV`, `STG`, `PRD`), each a
 small ghost button with an icon for its state (check ready, warning incomplete, minus not
 configured), its state in the tooltip, opening *Setup*; a `b2c` chip only when `b2c` is missing
-(its version is in *Setup*, never here); and, only when something is wrong, a badge saying what
+(a cross) or slow to answer (a warning; its version is in *Setup*, never here); and, only when something is wrong, a badge saying what
 in two or three words with a button to *Setup*. Then the open view: the piece's
 `render(locale)`, or *Setup*. A piece not delivered is not shown; one with no view (`isml`) is
 only listed in *Setup*. Write a view only with the blocks of `src/panel/ui.tsx` and Orca's own
@@ -1272,7 +1283,7 @@ control, ASCII boxes).
   to the commands, needs the owner's approval in Orca again; a phase that needs more stops.
 - **Captures:** `orca plugin shot . --scenario <name> --json` draws a scenario of
   `src/panel/checks.ts` (core's `found`, `configured`, `missing`, `invalidConfig`,
-  `settings`, `settingsSuffixes`, `b2cNotFound`, `b2cPathSaved` (an invented path, plainly a
+  `settings`, `settingsSuffixes`, `b2cNotFound`, `b2cSlow`, `b2cPathSaved` (an invented path, plainly a
   fixture), `settingsNotKept`, `keptWorkspace`,
   `uploadingWorkspace`, the `selector…` ones and `workerTimeout`, plus each piece's, drawn over a ready setup, each on
   the view it names) with the worker on a stand-in host, without loading the plugin, into

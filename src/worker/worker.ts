@@ -4,7 +4,8 @@
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { createB2c, B2cError, type B2cDeps } from '../core/b2c'
+import { createB2c, type B2cDeps } from '../core/b2c'
+import { createVersionProbe } from '../core/b2c-version'
 import { translator } from '../core/i18n'
 import { PIECE_IDS, type Disposable, type PieceContext, type PieceId, type WorkerPiece } from '../core/piece'
 import { bridgedOrca } from '../core/bridge'
@@ -22,6 +23,8 @@ import { WORKER_PIECES } from './pieces'
 export type WorkerOverrides = Pick<B2cDeps, 'spawn' | 'platform' | 'env' | 'isFile' | 'isDirectory' | 'killTree' | 'homedir'> & {
   pieces?: readonly WorkerPiece[]
   disposeBoundMs?: number
+  /** How long a status waits for b2c's version (`VERSION_WAIT_MS`). */
+  versionWaitMs?: number
 }
 
 /** How long deactivation waits for one piece to stop before it goes on without it. */
@@ -73,13 +76,22 @@ export function createActivate(overrides: WorkerOverrides = {}) {
     const log = (message: string) => orca.log(message)
     logLine = log
     // The bound was read above; the rest of the overrides describe the machine b2c runs on.
-    const { pieces = WORKER_PIECES, disposeBoundMs: _bound, ...machine } = overrides
+    const { pieces = WORKER_PIECES, disposeBoundMs: _bound, versionWaitMs, ...machine } = overrides
     // A call may name only the folder of a local workspace Orca lists (or its main checkout).
     const knownRoots = async () => (await workspaces.list()).filter(isLocal).map((workspace) => workspace.path)
     // The sandbox chosen per configuration file, and the salt of the sandbox ids, in core's storage.
     const choices = createSandboxChoices(coreStore)
     const b2c = createB2c({ ...machine, settings, configRoot: () => workspaces.configRoot(), knownRoots, choices, log: (message) => log(`[core] ${message}`) })
     const t = translator(() => locale)
+    // b2c's version, read once per b2c and shared by every status (src/core/b2c-version.ts): a
+    // status waits for a read a few seconds at most, and the panel reads the setup again when the
+    // read ends with something else than what it was told.
+    const versions = createVersionProbe({
+      executable: () => b2c.executable(),
+      read: (signal) => b2c.version({ signal }),
+      onChange: () => orca.panels.post('core.changed', { key: 'b2c' }),
+      ...(versionWaitMs === undefined ? {} : { waitMs: versionWaitMs })
+    })
     /** Whether a `core.changed` for a change of the settings is already on its way. */
     let changePosted = false
     /** The drain of focus changes the last `workspaceMoved` waits for (`focusMoved`'s promise). */
@@ -88,12 +100,14 @@ export function createActivate(overrides: WorkerOverrides = {}) {
     const handlers: Disposable[] = [
       // Its retry, while no project was told yet.
       settings,
+      // The read of the version running, stopped; none started after.
+      versions,
       orca.panels.handle('core.status', async (input) => {
         if (typeof input?.locale === 'string' && input.locale && input.locale !== locale) {
           locale = input.locale
           await coreStore.set('locale', locale)
         }
-        return status()
+        return status({ recheck: input?.recheck === true })
       }),
       // The sandbox the sandbox role reads, in the file of the workspace the plugin works on.
       // Only for the file whose names the view showed: `file` is that file's token (`core.status`).
@@ -156,19 +170,12 @@ export function createActivate(overrides: WorkerOverrides = {}) {
     }
     for (const disposable of handlers) owned.push({ owner: 'core', disposable })
 
-    /** b2c counts as found once `--version` printed a version; never throws. */
-    async function probe(): Promise<CoreStatus['b2c']> {
-      try {
-        const version = await b2c.version()
-        return version ? { found: true, version } : { found: false, version: null, reason: 'no_version' }
-      } catch (error) {
-        return { found: false, version: null, reason: error instanceof B2cError ? error.code : 'b2c_failed' }
-      }
-    }
-
-    async function status(): Promise<CoreStatus> {
-      const found = await probe()
-      const { config, instances, sandbox } = await b2c.instances()
+    /**
+     * The setup. b2c counts as found once `--version` printed a version; `recheck` (the setup's
+     * refresh) reads it again. The version and the rest are asked side by side.
+     */
+    async function status({ recheck = false }: { recheck?: boolean } = {}): Promise<CoreStatus> {
+      const [found, { config, instances, sandbox }] = await Promise.all([versions.state({ fresh: recheck }), b2c.instances()])
       const active = await workspaces.active?.().catch(() => null)
       const workspace = active ? { name: active.workspace.name, reason: active.reason } : null
       shownWorkspace = active?.workspace.id ?? null

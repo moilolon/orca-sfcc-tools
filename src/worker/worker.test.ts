@@ -96,6 +96,52 @@ test('core.status never throws: a missing or failing b2c is not found, with a re
   }
 })
 
+/** A worker whose `b2c --version` answers only when the test says, and whose status waits for it briefly. */
+async function mountSlowVersion() {
+  const held: SpawnCall[] = []
+  const spawn = fakeSpawner((call) => {
+    if (call.args[0] === '--version') held.push(call)
+    else call.child.finish(0, '{}')
+  })
+  const worker = throughOrca(
+    await mountWorker({ default: createActivate({ ...MACHINE, spawn: spawn.spawn, killTree: (child) => child.kill(), pieces: [], versionWaitMs: 5 }), deactivate }, { host: hostFor(null) })
+  )
+  const told = () => worker.posts.filter((post) => post.event === 'core.changed' && (post.payload as { key?: string }).key === 'b2c').length
+  return { worker, held, told }
+}
+
+/** Lets what an answered process sets off settle. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+}
+
+test('core.status: several at once start one b2c --version, and none waits for a slow one; the panel is told when it answers', async () => {
+  const { worker, held, told } = await mountSlowVersion()
+  const answers = await Promise.all([worker.request('core.status', {}), worker.request('core.status', {}), worker.request('core.status', {})])
+  // Answered without the version: a first read still runs, which is no b2c missing.
+  for (const status of answers) assert.deepEqual(status.b2c, { found: false, version: null, checking: true })
+  assert.equal(held.length, 1, 'one process for every status')
+  held[0].child.finish(0, VERSION)
+  await settle()
+  assert.equal(told(), 1, 'core.changed once the version is read')
+  assert.deepEqual((await worker.request('core.status', {})).b2c, { found: true, version: '9.8.7' })
+  assert.equal(held.length, 1, 'a version read is reused: no process')
+  // The setup's refresh reads it again; a timeout then keeps the version known.
+  assert.deepEqual((await worker.request('core.status', { recheck: true })).b2c, { found: true, version: '9.8.7' })
+  assert.equal(held.length, 2)
+  await worker.deactivate()
+})
+
+test('deactivation stops a b2c --version still running, and tells the panel nothing after', async () => {
+  const { worker, held, told } = await mountSlowVersion()
+  assert.equal((await worker.request('core.status', {})).b2c.checking, true)
+  await worker.deactivate()
+  assert.equal(held[0].child.killed, true, 'no process left')
+  held[0].child.finish(0, VERSION)
+  await settle()
+  assert.equal(told(), 0)
+})
+
 test('core.status says a dw.json that is not JSON is invalid, not that four roles are absent', async () => {
   const root = makeWorkspace(`{ "hostname": "${INVENTED_DW.hostname}", "password": "${INVENTED_DW.password}" broken`)
   try {

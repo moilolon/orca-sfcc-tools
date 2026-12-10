@@ -803,7 +803,7 @@ test('every check scenario of the plugin draws the view it names', async () => {
 
 test('the panel’s checks hold core’s scenarios first, then only scenarios named after a piece', () => {
   const names = Object.keys(CHECKS)
-  const core = ['found', 'configured', 'missing', 'invalidConfig', 'settings', 'settingsSuffixes', 'b2cNotFound', 'b2cPathSaved', 'settingsNotKept', 'keptWorkspace', 'uploadingWorkspace', 'selectorPlainKeys', 'selectorPlainNamed', 'selectorEntry', 'selectorNotListed', 'workerTimeout']
+  const core = ['found', 'configured', 'missing', 'invalidConfig', 'settings', 'settingsSuffixes', 'b2cNotFound', 'b2cSlow', 'b2cPathSaved', 'settingsNotKept', 'keptWorkspace', 'uploadingWorkspace', 'selectorPlainKeys', 'selectorPlainNamed', 'selectorEntry', 'selectorNotListed', 'workerTimeout']
   assert.deepEqual(names.slice(0, core.length), core)
   // However many the pieces have added from their folders, each one is a piece's and is drawn
   // over a stubbed setup.
@@ -1306,6 +1306,57 @@ test('b2c not found: a field for its path, empty and with no example path; the p
   panel.unmount()
   panel = await mount(CORE, { host: hostSetting({ ...status, b2c: FOUND.b2c }).host, locale: 'es' })
   assert.equal(panel.find({ type: 'Input', label: 'Ruta de b2c' }), null, 'found on PATH with no path set: no setting')
+})
+
+test('b2c slow to answer is said as such, never as missing: no path field, a way to check again, in both languages', async () => {
+  const slow: CoreStatus = { ...ALL_READY, b2c: { found: false, version: null, reason: 'b2c_timeout' }, settings: SETTINGS }
+  const expected = {
+    en: { state: 'Slow to answer', title: 'b2c is slow to answer', detail: 'It did not print its version in time. The machine may be busy.', attention: 'b2c slow', chip: 'b2c CLI: Slow to answer', recheck: 'Check again', path: 'b2c path' },
+    es: { state: 'Tarda en responder', title: 'b2c tarda en responder', detail: 'No ha mostrado su versión a tiempo. El equipo puede estar ocupado.', attention: 'b2c lento', chip: 'CLI b2c: Tarda en responder', recheck: 'Comprobar', path: 'Ruta de b2c' }
+  } as const
+  for (const locale of ['en', 'es'] as const) {
+    const words = expected[locale]
+    const host = hostSetting(slow).host
+    panel = await mount(VIEWS, { host, locale })
+    // The status line: its own chip, with a warning, and an attention badge that is not "not found".
+    assert.deepEqual(chipsOf(panel).at(-1), ['b2c', 'warning', 'warning', words.chip], locale)
+    assert.equal(panel.find({ type: 'Badge', text: words.attention })?.props.tone, 'warning', locale)
+    assert.equal(panel.find({ text: /not found|no encontrado/ }), null, locale)
+    await panel.press({ role: 'button', label: /^(Open setup|Abrir configuración)$/ })
+    assert.ok(panel.find({ type: 'Badge', text: words.state }), locale)
+    assert.equal(panel.find({ type: 'Callout' })?.props.title, words.title, locale)
+    assert.ok(panel.find({ text: words.detail }), locale)
+    for (const text of [words.state, words.title, words.detail, words.attention, words.chip]) assert.ok(text.length <= NOTICE_MAX_CHARS, `${locale}: ${text}`)
+    assert.ok(words.state.length <= LABEL_MAX_CHARS)
+    assert.equal(panel.find({ type: 'Input', label: words.path }), null, 'slow is no reason to offer the path')
+    // Checking again reads the version again.
+    const before = host.calls.length
+    await panel.press({ type: 'Button', text: words.recheck })
+    const asked = host.calls.slice(before).filter((call) => call.method === 'plugin.request').map((call) => (call.params as { input: unknown }).input)
+    assert.ok(asked.some((input) => (input as { recheck?: boolean }).recheck === true), locale)
+    panel.unmount()
+  }
+  // With a path set, its field stays, so it can be cleared.
+  panel = await mount(CORE, { host: hostSetting({ ...slow, settings: { ...SETTINGS, b2cPath: '~/tools/b2c' } }).host, locale: 'en' })
+  assert.equal(panel.find({ type: 'Input', label: 'b2c path' })?.props.value, '~/tools/b2c')
+})
+
+test('b2c still being read is said as checking: no chip, no attention, no notice', async () => {
+  for (const [locale, words] of [
+    ['en', 'Checking…'],
+    ['es', 'Comprobando…']
+  ] as const) {
+    panel = await mount(VIEWS, { host: hostAnswering({ ...ALL_READY, b2c: { found: false, version: null, checking: true } }), locale })
+    assert.equal(attentionOf(panel), null, locale)
+    assert.equal(chipsOf(panel).length, 4, 'the environments only')
+    panel.unmount()
+    panel = await mount(CORE, { host: hostAnswering({ ...ALL_READY, b2c: { found: false, version: null, checking: true }, settings: SETTINGS }), locale })
+    assert.ok(panel.find({ type: 'Badge', text: words }), locale)
+    assert.equal(panel.findAll({ type: 'Callout' }).length, 0, locale)
+    assert.equal(panel.find({ type: 'Input', label: /b2c/ }), null, locale)
+    panel.unmount()
+  }
+  panel = undefined
 })
 
 test('the interval of the error reads is labelled Read errors, in both languages', async () => {

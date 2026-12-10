@@ -68,6 +68,15 @@ const CORE_SCENARIOS: PieceScenarios = {
       'core.status': (): CoreStatus => ({ ...READY_STATUS, b2c: { found: false, version: null, reason: 'b2c_not_found' }, settings: DEFAULT_SETTINGS_STATUS })
     }
   },
+  /**
+   * A stubbed answer: b2c is installed but did not print its version in time and none was read
+   * before: slow to answer, with a way to check again, and no field for its path.
+   */
+  b2cSlow: {
+    requests: {
+      'core.status': (): CoreStatus => ({ ...READY_STATUS, b2c: { found: false, version: null, reason: 'b2c_timeout' }, settings: DEFAULT_SETTINGS_STATUS })
+    }
+  },
   /** A stubbed answer: b2c found through a path the person saved, an invented one, shown in its field. */
   b2cPathSaved: {
     requests: { 'core.status': (): CoreStatus => ({ ...READY_STATUS, settings: { ...DEFAULT_SETTINGS_STATUS, b2cPath: '~/invented-fixture/b2c' } }) }

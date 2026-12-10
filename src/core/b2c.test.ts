@@ -2151,8 +2151,8 @@ async function installedShim(): Promise<string | null> {
 test('on Windows, starts the installed b2c for --version', async () => {
   if (!(await installedB2c())) return // b2c is not installed on this machine: the shim test above still covers the path.
   const b2c = createB2c({ settings: plainSettings(), configRoot: async () => null })
-  // As `version()` runs it, with the room a loaded machine needs to start b2c (`version()` gives
-  // it 30 s, which a start through the shim has been seen to pass under load).
+  // As `version()` runs it, with the room a loaded machine needs to start b2c (a start through the
+  // shim has been seen to take about 35 s under load).
   assert.match(String(parseVersion((await b2c.run(['--version'], { timeoutMs: PROCESS_WAIT_MS })).stdout)), /^\d+\.\d+\.\d+/)
 })
 
