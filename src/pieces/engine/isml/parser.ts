@@ -17,8 +17,9 @@ import type { Problem, ProblemCode, Range } from '../js/ast'
 import { countWork } from '../work'
 
 /**
- * ISML's own tags: Salesforce's list, the one `ISML_TAG_ATTRIBUTES` of ../query/isml-tags.ts holds
- * (a test keeps the two equal). Any other `<is…>` is a custom tag.
+ * ISML's own tags: Salesforce's list, the one `ISML_TAG_ATTRIBUTES` of ../query/isml-tags.ts and
+ * the `isml-tag` rule of the ISML grammar hold (tests keep the three equal). Any other `<is…>` is a
+ * custom tag.
  */
 export const ISML_TAGS: ReadonlySet<string> = new Set([
   'isactivedatacontext', 'isactivedatahead', 'isanalyticsoff', 'isapplepay', 'isbreak', 'isbuynow',
