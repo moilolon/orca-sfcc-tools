@@ -10,6 +10,7 @@ import { assert, test } from 'orca/testing'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { threadTime, timedRounds } from '../../core/test-support'
+import { ISML_TAGS } from '../engine/isml/parser'
 
 type Captures = Record<string, Rule>
 type Rule = {
@@ -359,6 +360,18 @@ test('ISML tags are scoped apart from HTML tags, with their attributes', () => {
     token(doc, 1, name, 'entity.name.tag.isml')
     token(doc, 1, name, 'entity.name.tag.isml', 2)
     token(doc, 1, 'qq', 'entity.other.attribute-name.isml')
+  }
+})
+
+test('the ISML tag rule names every ISML tag the engine’s parser knows, and the payment tags scope as the others', () => {
+  const names = /^\(<\/\?\)\(([a-z|]+)\)/.exec(grammar.repository['isml-tag'].begin ?? '')
+  assert.ok(names, 'the isml-tag rule begins with its list of names')
+  assert.deepEqual((names?.[1] ?? '').split('|').sort(), [...ISML_TAGS].sort())
+  for (const name of ['isapplepay', 'isbuynow', 'ispayment', 'ispaymentmessages']) {
+    const doc = tokenize(`<${name} payment-request="\${request}"></${name}>`)
+    token(doc, 1, name, 'entity.name.tag.isml')
+    token(doc, 1, name, 'entity.name.tag.isml', 2)
+    token(doc, 1, 'payment-request', 'entity.other.attribute-name.isml')
   }
 })
 
