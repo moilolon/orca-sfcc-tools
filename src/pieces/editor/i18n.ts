@@ -1,5 +1,6 @@
-// The editor piece's texts in English and Spanish: the command's answers, and the editor frame's
-// notices (each one line, at most NOTICE_MAX_CHARS characters, like a panel notice).
+// The editor piece's texts in English and Spanish: the command's answers, the editor frame's
+// notices, and the find bar's labels (each one line, at most NOTICE_MAX_CHARS characters, like a
+// panel notice).
 import { defineMessages } from '../../core/i18n'
 
 export const messages = defineMessages(
@@ -54,7 +55,32 @@ export const messages = defineMessages(
     documentation: 'Documentation',
     indexBuilding: 'The checkout is still being indexed: answers may be partial.',
     indexFailed: 'The checkout index failed: only ISML and dw.* answer.',
-    tooLarge: 'The file is too large to analyse: no suggestions or warnings.'
+    tooLarge: 'The file is too large to analyse: no suggestions or warnings.',
+    // The editing commands (11.2): the find bar and go to line.
+    findBar: 'Find and replace',
+    findLabel: 'Find',
+    replaceLabel: 'Replace',
+    matchCase: 'Match case',
+    matchCaseShort: 'Aa',
+    wholeWord: 'Whole word',
+    wholeWordShort: 'ab',
+    previousMatch: 'Previous match (Shift+Enter)',
+    nextMatch: 'Next match (Enter)',
+    closeBar: 'Close (Escape)',
+    toggleReplace: 'Show or hide replace',
+    replaceOne: 'Replace',
+    replaceOneHint: 'Replace this match (Enter)',
+    replaceAll: 'Replace all',
+    matchOf: '{current} of {total}',
+    matchOfMore: '{current} of {total}+',
+    matchCount: '{total} matches',
+    matchCountMore: '{total}+ matches',
+    matchOne: '1 match',
+    noMatches: 'No results',
+    gotoLabel: 'Go to line',
+    gotoPlaceholder: 'Line, or line:column (1 to {count})',
+    gotoInvalid: 'Not a line of this file',
+    replaceAllRefused: 'The text changed since the count: check it, then replace all again'
   },
   {
     title: 'Editor',
@@ -106,6 +132,30 @@ export const messages = defineMessages(
     documentation: 'Documentación',
     indexBuilding: 'El checkout aún se está indexando: las respuestas pueden estar incompletas.',
     indexFailed: 'Falló el índice del checkout: solo responden ISML y dw.*.',
-    tooLarge: 'El fichero es demasiado grande para analizarlo: sin sugerencias ni avisos.'
+    tooLarge: 'El fichero es demasiado grande para analizarlo: sin sugerencias ni avisos.',
+    findBar: 'Buscar y reemplazar',
+    findLabel: 'Buscar',
+    replaceLabel: 'Reemplazar',
+    matchCase: 'Distinguir mayúsculas',
+    matchCaseShort: 'Aa',
+    wholeWord: 'Palabra completa',
+    wholeWordShort: 'ab',
+    previousMatch: 'Coincidencia anterior (Mayús+Intro)',
+    nextMatch: 'Coincidencia siguiente (Intro)',
+    closeBar: 'Cerrar (Esc)',
+    toggleReplace: 'Mostrar u ocultar reemplazar',
+    replaceOne: 'Reemplazar',
+    replaceOneHint: 'Reemplazar esta coincidencia (Intro)',
+    replaceAll: 'Reemplazar todo',
+    matchOf: '{current} de {total}',
+    matchOfMore: '{current} de {total}+',
+    matchCount: '{total} coincidencias',
+    matchCountMore: '{total}+ coincidencias',
+    matchOne: '1 coincidencia',
+    noMatches: 'Sin resultados',
+    gotoLabel: 'Ir a la línea',
+    gotoPlaceholder: 'Línea, o línea:columna (de 1 a {count})',
+    gotoInvalid: 'No es una línea de este fichero',
+    replaceAllRefused: 'El texto cambió tras el recuento: revísalo y reemplaza todo de nuevo'
   }
 )

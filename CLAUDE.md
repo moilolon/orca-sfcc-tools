@@ -899,6 +899,62 @@ Changing it needs the owner's yes.
       and walks it (`inspect.ts`). `attachDebug` draws no pop-up of its own: its `valueAt` gives
       the value to the language features' hover, which shows it first, and its `onState` closes a
       value shown when the session changes.
+      **Editing commands** (phase 11.2, `commands/`, started by `startCommands` in `app.ts` after
+      the features, so their key handler runs first and an open pop-up takes Escape, Enter and the
+      arrows; an Escape no pop-up took closes the find bar and stays in the editor; `dom.test.ts`
+      fails when `app.ts` starts them the other way round). The keys are S13's, read in the frame
+      (`keys.ts`, no manifest keybinding): `Mod+F` find, `Mod+H` replace, `Mod+G` go to line,
+      `Mod+/` (on a Spanish layout `key` `/` with Ctrl+Shift, `code` `Digit7`; or `NumpadDivide`)
+      toggle comment, `Alt+Up`/`Alt+Down` move lines, `Shift+Alt+Down` duplicate them; never with
+      Ctrl+Alt (AltGr text), never `Ctrl+P` or `Ctrl+K` (Orca's, which never reach a frame). Every
+      command is a function over the model, tested in Node: each goes through
+      `EditorModel.commandEdits` (one undo step, sealed both sides, with the selection it leaves),
+      one edit per match of a replace all, per line commented, per tag of a block comment, two for
+      a move and two for a wrapped selection, at most `MAX_COMMAND_EDITS` (one span edit past it).
+      Each is a change of its own, so what follows the text by its changes (the problems'
+      underlines of 7.2, a pending closer) moves with it as with typing; a line passed over by a
+      move loses its underlines at once. Undo, the sync with outside writes and the breakpoints'
+      marks (by the line diff, as for any edit) keep working. `find.ts`: a plain-text search (no
+      regular expressions offered), match case and whole word as options, the matches found again
+      on every change of the text in one pass, at most `MAX_MATCHES`; replace one only replaces
+      the match selected (after an outside write that changed it, it only selects the next),
+      replace all only when the text is the version the bar's count was last taken of
+      (`FindSession.seen`), else refused and said in a line under the replacement
+      (`replaceAllRefused`). `session.ts` is the bar's logic (the query it starts from: a one-line
+      selection, else the last query, else the word at the caret; where an incremental search
+      starts; the count's words), `bar.ts` its DOM (a bar at the top right, Enter and Shift+Enter
+      next and previous, Enter in the replacement replaces, Escape closes, every text from the
+      editor's `i18n.ts` with `textContent`; `bar.test.ts` and `dom.test.ts` drive them through the
+      stand-in document of `testing.ts`), `goto.ts` what go to line reads (`line` or
+      `line:column`, 1-based). `lines.ts` moves and duplicates whole lines, the copy selected; a
+      move takes the line passed over out with its break and writes it on the other side, so it
+      and the block's last line exchange breaks, and the last line of the file keeps having none.
+      `comment.ts` comments with `//` in a script and in a template's `<isscript>` (`syntax.ts`'s
+      `inScript`), `#` in a `.properties`, `<iscomment>…</iscomment>` around the lines of a
+      template and `<!-- … -->` in an `.xml`, taken off only when the text between the outer tags
+      pairs its own (two comments on a line are wrapped whole, their tags kept). `pairs.ts` is the
+      model's `typingAid`: brackets and quotes close as they open, only before a space, a closer or
+      the line's end, never inside a string or a comment as the highlighter's tokens of the line
+      tell (read only, no parse), a quote after a letter never (an apostrophe), no quote in a
+      `.properties`, a backtick only in a script, `${` in a template even in a value; a closer it
+      put is typed over while the caret stays on its line before it; Backspace in an empty pair
+      removes both (a quote pair only when it opens a string); an opener wraps a selection; Enter
+      between brackets puts the closer on its own line. `syntax.ts` reads the matching bracket
+      (punctuator tokens of the engine's lexer: a script whole, a template's `${…}` and
+      `<isscript>` each apart) and the matching tag (the ISML parser's elements with an end tag)
+      at most once per version of the text (`parses` counts it), only once the caret rests
+      (`MATCH_DELAY_MS`) and the frame is idle (`requestIdleCallback`, a key meanwhile calls it
+      off), never past `MAX_SYNTAX_CHARACTERS` (200,000; the size counted line by line up to it,
+      the text not joined): past it there is no matching bracket or tag and no script, with
+      nothing said, while the occurrences and auto-close go on. `occurrences.ts` the word at the
+      caret on the lines drawn. They are drawn by the surface's range sources (`setRangeSource`,
+      `ed-range-<kind>`, `commands/ranges.ts`), asked for the lines in the DOM and, on a line past
+      `LONG_LINE` (1,024 characters), only the columns in view with `RANGE_MARGIN_PX` around them
+      (`surface/ranges.ts` cuts each range to them and lays out at most `MAX_RANGE_BOXES`); the
+      place of a column on such a line comes from checkpoints every `STEP` characters kept per text
+      of the line (`surface/geometry.ts`), so a draw costs what is in view whatever the line's
+      length or its matches out of view (a test holds it by counted work on a 600 KB line). Their
+      CSS and the bar's are in `commands/styles.ts`.
     - `scripts/build-manifest.ts`: the manifest merge (run by Node, which strips the types).
 - **Rules of the plugin:**
     - Upload, logs, the sandbox, debugging and API documentation go through the official `b2c`

@@ -5,8 +5,11 @@
 // the text with the engine's lexers (highlight/), takes Orca's editor typography and theme, and
 // asks the worker which file it shows (locate-client.ts), with a one-line notice when it cannot
 // tell. The language features of 7.2 (features/) start once the surface is drawn.
+// The editing commands of 11.2 (commands/: find and replace, go to line, typing helps, line
+// commands) start after them.
 import { t } from '../../core/i18n'
 import { startFeatures } from './features/dom'
+import { startCommands } from './commands/dom'
 import { attachDebug } from './debug/attach'
 import { guessLanguage, languageOfPath, LEXERS } from './highlight/language'
 import { IdentityStore } from './identity'
@@ -111,6 +114,18 @@ async function main(kind: EditorKind): Promise<void> {
   const identity = new IdentityStore()
   // Completion, hover, warnings, go to definition, signature help and references (7.2).
   const features = startFeatures({ api, view, model, identity, language: () => language })
+  // Find and replace, go to line, typing helps and line commands (11.2): their keys after the
+  // features', so an open pop-up takes Escape, Enter and the arrows first. The language is the named
+  // file's once it is named.
+  startCommands({
+    view,
+    model,
+    word,
+    language: () => {
+      const current = identity.value
+      return (current.state === 'identified' ? languageOfPath(current.path) : null) ?? language
+    }
+  })
 
   // Every edit goes to Orca (the session coalesces them); a composition in progress does not.
   model.onUpdate((event) => {

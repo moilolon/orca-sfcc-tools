@@ -1,13 +1,13 @@
 // The editor's own undo history: Orca keeps none for a plugin's editor, so Ctrl+Z reaches the
 // frame. A step is a group of changes with the selection before and after it. Typing in one place
 // within `GROUP_MS` is one step; anything else (a paste, a cut, Enter, a deletion of a selection,
-// an outside change) is its own. Bounded by steps and by the characters they hold. Pure.
+// an outside change, an editing command of ../commands/) is its own. Bounded by steps and by the characters they hold. Pure.
 import { comparePos, endOf, type Change, type Pos, type TextBuffer } from './buffer'
 
 export type Selection = { readonly anchor: Pos; readonly head: Pos }
 
 /** What made a change: typing groups with typing next to it, deleting with deleting. */
-export type ChangeKind = 'type' | 'delete' | 'insert' | 'paste' | 'cut' | 'enter' | 'indent' | 'compose' | 'outside'
+export type ChangeKind = 'type' | 'delete' | 'insert' | 'paste' | 'cut' | 'enter' | 'indent' | 'compose' | 'outside' | 'command'
 
 export type Step = {
   kind: ChangeKind

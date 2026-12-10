@@ -49,6 +49,10 @@ view that says what is missing and how to fix it.
   for their logs only.
 - **One workspace uploads.** With several worktrees and one sandbox, the workspace that
   uploads is picked by hand; switching tabs never changes what the sandbox runs.
+- **An editor like any other.** Find and replace (`Ctrl+F`, `Ctrl+H`), go to line (`Ctrl+G`),
+  the word at the caret and the matching bracket or tag highlighted, brackets and quotes closed
+  as they are typed, `Ctrl+/` to comment lines, `Alt+Up`/`Alt+Down` to move them and
+  `Shift+Alt+Down` to duplicate them; every key handled in the editor, none of Orca's taken.
 - **The analysis reads your checkout.** Completion, hover, navigation and the problems read the
   workspace's cartridges on this machine, with no `b2c`. A git ref of your metadata, while it
   is on, adds its `meta/*.xml` (the checkout's definition wins per attribute), and gives the

@@ -279,3 +279,65 @@ test('the history is bounded', () => {
   for (let i = 0; i < MAX_STEPS + 50; i++) history.record([change], sel, sel, 'paste')
   assert.equal(history.done.length, MAX_STEPS)
 })
+
+test('an editing command is its own undo step, sealed both sides, leaving the selection it gives', () => {
+  const { model } = modelOf('one two')
+  model.setSelection({ line: 0, col: 7 })
+  model.type('!')
+  model.command({ line: 0, col: 0 }, { line: 0, col: 3 }, 'three', { anchor: { line: 0, col: 0 }, head: { line: 0, col: 5 } })
+  model.type('?')
+  assert.equal(model.text(), '? two!')
+  assert.equal(model.history.done.length, 3, 'typing before and after it are steps of their own')
+  model.undo()
+  assert.equal(model.text(), 'three two!')
+  assert.deepEqual(model.selection, { anchor: { line: 0, col: 0 }, head: { line: 0, col: 5 } })
+  model.undo()
+  assert.equal(model.text(), 'one two!')
+  assert.deepEqual(model.selection.head, { line: 0, col: 8 })
+  const { model: locked } = modelOf('x', true)
+  assert.equal(locked.command({ line: 0, col: 0 }, { line: 0, col: 1 }, 'y', { anchor: { line: 0, col: 0 }, head: { line: 0, col: 0 } }), null)
+})
+
+test('several edits of one command: applied in order, each a change heard on its own, one undo step', () => {
+  const { model } = modelOf('a = 1;\nb = a;')
+  const heard: string[] = []
+  model.buffer.onChange((_from, _old, _new, change) => heard.push(`${change.from.line}:${change.from.col} ${change.removed}>${change.inserted}`))
+  const changes = model.commandEdits(
+    [
+      { from: { line: 1, col: 4 }, to: { line: 1, col: 5 }, text: 'total' },
+      { from: { line: 0, col: 0 }, to: { line: 0, col: 1 }, text: 'total' }
+    ],
+    { anchor: { line: 1, col: 0 }, head: { line: 1, col: 0 } }
+  )
+  assert.equal(changes?.length, 2)
+  assert.equal(model.text(), 'total = 1;\nb = total;')
+  assert.deepEqual(heard, ['1:4 a>total', '0:0 a>total'])
+  assert.equal(model.history.done.length, 1)
+  model.undo()
+  assert.equal(model.text(), 'a = 1;\nb = a;')
+  model.redo()
+  assert.equal(model.text(), 'total = 1;\nb = total;')
+  assert.deepEqual(model.selection.head, { line: 1, col: 0 })
+})
+
+test('the typing aid is asked for one character, Backspace and Enter only, and may leave them to the model', () => {
+  const { model } = modelOf('ab')
+  const asked: string[] = []
+  model.typingAid = {
+    type: (_model, text) => (asked.push(`type ${text}`), text === '#'),
+    deleteBack: () => (asked.push('back'), false),
+    enter: () => (asked.push('enter'), false)
+  }
+  model.setSelection({ line: 0, col: 2 })
+  model.type('#')
+  model.type('c')
+  assert.equal(model.text(), 'abc', 'a key the aid took is not typed again')
+  model.type('de')
+  model.paste('(')
+  model.deleteBy(-1, false)
+  model.deleteBy(-1, true)
+  model.deleteBy(1, false)
+  model.enter()
+  assert.deepEqual(asked, ['type #', 'type c', 'back', 'enter'])
+  assert.equal(model.text(), '\n', 'the word deleted, then Enter')
+})

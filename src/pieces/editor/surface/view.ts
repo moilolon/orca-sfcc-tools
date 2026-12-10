@@ -6,11 +6,18 @@
 // marks (the breakpoints of 7.3). The hooks the language features (7.2, ../features/) draw with: a
 // layer of underlines drawn from ranges, a layer for pop-ups, a place's box on screen, the place
 // under the pointer, and a callback when the caret moves. The features take keys and clicks before
-// the surface does, in the capture phase on `root`, so the surface knows nothing of them.
+// the surface does, in the capture phase on `root`, so the surface knows nothing of them. The
+// editing commands (../commands/) draw their ranges (find's matches, the occurrences of the word at
+// the caret, the matching bracket or tag) through range sources, asked only for the lines drawn and
+// the columns in view (ranges.ts); a column's place costs the same on a line of any length (geometry.ts).
 import { comparePos, type Pos } from './buffer'
 import { Highlighter } from '../highlight/highlighter'
 import { CLASSES, type LineLexer } from '../highlight/tokens'
-import { EditorModel, isEmpty, ordered, TAB_SIZE, visualColumn, type Geometry } from './model'
+import { LineGeometry, LONG_LINE } from './geometry'
+import { EditorModel, isEmpty, ordered, visualColumn, type Geometry } from './model'
+import { rangeBoxes, type ColumnWindow, type RangeSource } from './ranges'
+
+export type { RangeMark, RangeSource } from './ranges'
 
 /** Lines drawn above and below the visible ones. */
 export const OVERSCAN = 30
@@ -31,9 +38,11 @@ export type LineMark = { kinds: readonly string[]; title: string }
 /** A whole line drawn behind the text (7.3's stopped line), with a label after its end. */
 export type LineHighlight = { line: number; kind: string; label: string }
 
+/** Pixels either side of the visible width whose columns a range source is asked for, on a long line. */
+export const RANGE_MARGIN_PX = 200
+
 const escapeHtml = (text: string) => text.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'))
 const escapeAttribute = (text: string) => escapeHtml(text).replace(/"/g, '&quot;')
-const isAscii = (text: string) => !/[^\x00-\x7f]/.test(text)
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, parent?: HTMLElement): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag)
@@ -86,6 +95,11 @@ export class SurfaceView implements Geometry {
   private readonly probe: HTMLSpanElement
   private readonly isMac: boolean
   private canvas: CanvasRenderingContext2D | null = null
+  /** Where a column is drawn (geometry.ts): a long line's columns cost what a short one's do. */
+  readonly geometry = new LineGeometry(
+    () => this.charWidth,
+    (text) => (this.canvas ? this.canvas.measureText(text).width : null)
+  )
   charWidth = 8
   lineHeight = 20
   private gutterWidth = 48
@@ -102,6 +116,9 @@ export class SurfaceView implements Geometry {
   private highlight: LineHighlight | null = null
   private highlightKey = ''
   private readonly highlightLayer: HTMLDivElement
+  private readonly rangeLayer: HTMLDivElement
+  private readonly rangeSources = new Map<string, RangeSource>()
+  private rangeHtml = ''
   private readonly keyHandlers: ((event: KeyboardEvent) => boolean)[] = []
   /** How long the last draw took, for the measurements of a live check. */
   lastRenderMs = 0
@@ -120,6 +137,9 @@ export class SurfaceView implements Geometry {
     this.textLayer = element('div', 'ed-text', this.inner)
     this.highlightLayer = element('div', 'ed-highlight', this.textLayer)
     this.selectionLayer = element('div', 'ed-selection', this.textLayer)
+    // Above the selection, under the text: a range's frame (find's current match, which is always
+    // the selection) is drawn over the selection's fill, never dimmed by it.
+    this.rangeLayer = element('div', 'ed-ranges', this.textLayer)
     this.lineLayer = element('div', 'ed-lines', this.textLayer)
     this.underlineLayer = element('div', 'ed-underlines', this.textLayer)
     this.compositionLayer = element('div', 'ed-composition', this.textLayer)
@@ -173,6 +193,18 @@ export class SurfaceView implements Geometry {
     this.highlight = highlight
     // Never a key drawHighlight makes: the next draw puts it, or takes it away.
     this.highlightKey = '\u0000'
+    this.queue()
+  }
+
+  /** Sets (or with null removes) a named source of ranges drawn behind the text; drawn at the next frame. */
+  setRangeSource(name: string, source: RangeSource | null): void {
+    if (source) this.rangeSources.set(name, source)
+    else this.rangeSources.delete(name)
+    this.queue()
+  }
+
+  /** The ranges a source gives changed: drawn again at the next frame. */
+  refreshRanges(): void {
     this.queue()
   }
 
@@ -244,6 +276,7 @@ export class SurfaceView implements Geometry {
     const style = getComputedStyle(this.probe)
     if (!this.canvas) this.canvas = document.createElement('canvas').getContext('2d')
     if (this.canvas) this.canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+    this.geometry.reset()
     this.probe.textContent = ''
     this.sizeGutter()
   }
@@ -260,39 +293,23 @@ export class SurfaceView implements Geometry {
 
   // ---- geometry ----
 
-  private expand(text: string): string {
-    if (text.indexOf('\t') === -1) return text
-    let out = ''
-    for (const c of text) out += c === '\t' ? ' '.repeat(TAB_SIZE - (out.length % TAB_SIZE)) : c
-    return out
-  }
-
   /** The x of a column in the text layer's coordinates. */
   x(line: number, col: number): number {
-    const text = this.model.buffer.line(line)
-    const before = text.slice(0, col)
-    if (isAscii(before)) {
-      let v = 0
-      for (let i = 0; i < before.length; i++) v = before.charCodeAt(i) === 9 ? v + TAB_SIZE - (v % TAB_SIZE) : v + 1
-      return v * this.charWidth
-    }
-    return this.canvas ? this.canvas.measureText(this.expand(before)).width : before.length * this.charWidth
+    return this.geometry.x(line, this.model.buffer.line(line), col)
   }
 
-  /** The column nearest an x of the text layer. */
+  /** The column nearest an x of the text layer, never between the halves of a surrogate pair. */
   colAt(line: number, x: number): number {
-    const text = this.model.buffer.line(line)
-    if (x <= 0) return 0
-    let lo = 0
-    let hi = text.length
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1
-      if ((this.x(line, mid - 1) + this.x(line, mid)) / 2 <= x) lo = mid
-      else hi = mid - 1
-    }
-    // Never between the halves of a surrogate pair.
-    const c = text.charCodeAt(lo - 1)
-    return c >= 0xd800 && c <= 0xdbff ? lo - 1 : lo
+    return this.geometry.colAt(line, this.model.buffer.line(line), x)
+  }
+
+  /** The columns of a line in view, `RANGE_MARGIN_PX` either side: all of a short line. */
+  private columnsInView(line: number): ColumnWindow {
+    const length = this.model.buffer.line(line).length
+    if (length <= LONG_LINE) return { from: 0, to: length }
+    const left = this.scroller.scrollLeft
+    const visible = Math.max(this.scroller.clientWidth - this.gutterWidth, 0)
+    return { from: this.colAt(line, left - RANGE_MARGIN_PX), to: Math.min(length, this.colAt(line, left + visible + RANGE_MARGIN_PX) + 1) }
   }
 
   private posFromPoint(clientX: number, clientY: number): Pos {
@@ -345,6 +362,7 @@ export class SurfaceView implements Geometry {
     this.textDirty = false
     this.drawGutter()
     this.drawHighlight()
+    this.drawRanges()
     this.drawSelection()
     this.lastRenderMs = performance.now() - started
   }
@@ -396,6 +414,28 @@ export class SurfaceView implements Geometry {
       }
     }
     this.underlineLayer.innerHTML = html
+  }
+
+  /** Every source's ranges on the lines drawn; the layer is written only when they changed. */
+  private drawRanges(): void {
+    const { first, last } = this.slab
+    let html = ''
+    const boxes = rangeBoxes(this.rangeSources.values(), {
+      first,
+      last,
+      lineLength: (line) => this.model.buffer.line(line).length,
+      columns: (line) => this.columnsInView(line),
+      x: (line, col) => this.x(line, col)
+    })
+    for (const box of boxes) {
+      // On whole pixels, so a frame's line is drawn crisp, not spread over two pixels at half strength.
+      const left = Math.round(box.x)
+      const width = Math.max(1, Math.round(box.x + box.width) - left)
+      html += `<div class="ed-range ed-range-${escapeAttribute(box.kind)}" style="transform:translate(${left}px,${box.line * this.lineHeight}px);width:${width}px"></div>`
+    }
+    if (html === this.rangeHtml) return
+    this.rangeHtml = html
+    this.rangeLayer.innerHTML = html
   }
 
   private drawGutter(): void {
@@ -463,12 +503,14 @@ export class SurfaceView implements Geometry {
     } else if (this.compositionLayer.firstChild) this.compositionLayer.innerHTML = ''
   }
 
-  /** Scrolls so the caret is in view. */
-  revealCaret(): void {
+  /** Scrolls so the caret is in view; with `center`, a caret out of view comes to the middle (a find's match). */
+  revealCaret(center = false): void {
     const head = this.model.selection.head
     const top = head.line * this.lineHeight
     const scroller = this.scroller
-    if (top < scroller.scrollTop) scroller.scrollTop = top
+    const outside = top < scroller.scrollTop || top + this.lineHeight > scroller.scrollTop + scroller.clientHeight
+    if (center && outside) scroller.scrollTop = Math.max(0, top - scroller.clientHeight / 2)
+    else if (top < scroller.scrollTop) scroller.scrollTop = top
     else if (top + this.lineHeight > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = top + this.lineHeight - scroller.clientHeight
     const x = this.x(head.line, head.col)
     const visible = scroller.clientWidth - this.gutterWidth
