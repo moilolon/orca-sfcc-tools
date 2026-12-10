@@ -152,7 +152,10 @@ test('no tint is laid over another but the halted line’s: brackets and tags ar
 
 test('every frame keeps 3:1 against what can lie behind it: the current match, find’s matches, brackets and tags, a covered occurrence', () => {
   assert.match(rule(COMMAND_STYLES, '.ed-range-find-current'), /border:\s*2px solid var\(--ed-find-border\)/)
-  assert.match(rule(COMMAND_STYLES, '.ed-range-find'), /border:\s*1px solid var\(--ed-find-border\)/)
+  // The other matches have no frame, so the current one is told at a glance; but on the halted
+  // line or a caller's, and where the selection covers them, where each has one.
+  assert.ok(!/border/.test(rule(COMMAND_STYLES, '.ed-range-find')), 'no frame on the other matches')
+  assert.match(rule(COMMAND_STYLES, '.ed-range-find.ed-range-highlighted, .ed-range-find.ed-range-selected'), /border:\s*1px solid var\(--ed-find-border\)/)
   assert.match(rule(COMMAND_STYLES, '.ed-range-bracket, .ed-range-tag'), /border:\s*1px solid var\(--ed-bracket-border\)/)
   assert.match(rule(COMMAND_STYLES, '.ed-range-occurrence.ed-range-selected'), /border:\s*1px solid var\(--ed-occurrence-border\)/)
   for (const scheme of SCHEMES) {
@@ -182,6 +185,28 @@ test('every frame keeps 3:1 against what can lie behind it: the current match, f
     }
     // The halted line is seen by its frame, its tint being faint.
     checkFrame(hex(variable(STYLES, scheme, '--ed-stopped')), stack(background, [t.stopped]), `${scheme} the halted line’s frame`)
+  }
+})
+
+test('a find match on the halted line or a caller’s is marked there, and only there, for its frame', () => {
+  const dom = installSurfaceDom()
+  const { view, part } = surfaceOf('let a = total;\nlet b = total;')
+  try {
+    view.setRangeSource('find', () => [0, 1].map((line) => ({ from: { line, col: 8 }, to: { line, col: 13 }, kind: 'find' })))
+    const classes = () => [...part('ed-ranges').innerHTML.matchAll(/class="([^"]+)"/g)].map((m) => m[1])
+    view.render()
+    assert.deepEqual(classes(), ['ed-range ed-range-find', 'ed-range ed-range-find'])
+    for (const kind of ['stopped', 'caller']) {
+      view.setLineHighlight({ line: 1, kind, label: 'f' })
+      view.render()
+      assert.deepEqual(classes(), ['ed-range ed-range-find', 'ed-range ed-range-find ed-range-highlighted'], kind)
+    }
+    view.setLineHighlight(null)
+    view.render()
+    assert.deepEqual(classes(), ['ed-range ed-range-find', 'ed-range ed-range-find'])
+  } finally {
+    view.readFolds()
+    dom.restore()
   }
 })
 

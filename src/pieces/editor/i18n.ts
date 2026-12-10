@@ -84,6 +84,7 @@ export const messages = defineMessages(
     // Folding (11.3): the gutter mark's tooltip and the folded line's sign.
     foldRange: 'Fold',
     unfoldRange: 'Unfold',
+    foldedLine: '1 line folded: click to unfold',
     foldedLines: '{count} lines folded: click to unfold'
   },
   {
@@ -163,6 +164,7 @@ export const messages = defineMessages(
     replaceAllRefused: 'El texto cambió tras el recuento: revísalo y reemplaza todo de nuevo',
     foldRange: 'Plegar',
     unfoldRange: 'Desplegar',
+    foldedLine: '1 línea plegada: haz clic para desplegar',
     foldedLines: '{count} líneas plegadas: haz clic para desplegar'
   }
 )

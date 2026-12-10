@@ -1,6 +1,7 @@
 // A stand-in document for the tests of the surface's view (view.ts) in Node: elements with classes,
 // a style, children, `innerHTML` kept as the string written, a box each test can set, listeners
-// and events dispatched by hand, the frame's `requestAnimationFrame` run by hand, and what else the
+// and events dispatched by hand, the frame's `requestAnimationFrame` and `requestIdleCallback` run
+// by hand, a scroller that clamps its `scrollTop` as a browser does, and what else the
 // view reads of a browser (`getComputedStyle`, `ResizeObserver`, `window`'s listeners). With no
 // layout, a character is 8 pixels wide and a line 20 pixels high, the view's own fallbacks. Only
 // tests load it, never the frame.
@@ -20,7 +21,6 @@ export class StandInElement {
   value = ''
   hidden = false
   textContent = ''
-  scrollTop = 0
   scrollLeft = 0
   clientHeight = 0
   clientWidth = 0
@@ -32,6 +32,21 @@ export class StandInElement {
   private html = ''
   private readonly listeners = new Map<string, Listener[]>()
   rect: Box = box()
+  private scrolled = 0
+
+  /**
+   * As a browser holds it: an element whose first child has a height in pixels (the scroller, its
+   * `.ed-inner`) clamps what is written to that height less its own, when it is written; growing
+   * the content afterwards scrolls nothing.
+   */
+  get scrollTop(): number {
+    return this.scrolled
+  }
+
+  set scrollTop(value: number) {
+    const content = parseFloat(this.childNodes[0]?.style.height ?? '')
+    this.scrolled = Number.isFinite(content) ? Math.max(0, Math.min(value, content - this.clientHeight)) : value
+  }
 
   constructor(readonly tagName: string) {
     const properties: Record<string, string> = {}
@@ -156,16 +171,20 @@ export function drawnTarget(className: string, attributes: Record<string, string
   return { classList: { contains: (name) => className.split(/\s+/).includes(name) }, getAttribute: (name) => attributes[name] ?? null }
 }
 
-type Globals = Record<'document' | 'requestAnimationFrame' | 'getComputedStyle' | 'ResizeObserver' | 'window', unknown>
+const GLOBALS = ['document', 'requestAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'getComputedStyle', 'ResizeObserver', 'window'] as const
+type Globals = Record<(typeof GLOBALS)[number], unknown>
 
 /** The frames asked for, run by hand. */
 export type Frames = { queued: (() => void)[]; flush(): void }
 
+/** The idle callbacks asked for and not called off, run by hand. */
+export type Idle = { queued: Map<number, () => void>; flush(): void }
+
 /** Puts the stand-in document and the browser's globals in place; `restore` takes them away. */
-export function installSurfaceDom(): { frames: Frames; window: StandInElement; restore(): void } {
+export function installSurfaceDom(): { frames: Frames; idle: Idle; window: StandInElement; restore(): void } {
   const scope = globalThis as unknown as Globals
   const saved: Partial<Globals> = {}
-  for (const key of ['document', 'requestAnimationFrame', 'getComputedStyle', 'ResizeObserver', 'window'] as const) saved[key] = scope[key]
+  for (const key of GLOBALS) saved[key] = scope[key]
   const frames: Frames = {
     queued: [],
     flush() {
@@ -173,9 +192,23 @@ export function installSurfaceDom(): { frames: Frames; window: StandInElement; r
       for (let i = 0; i < 10 && frames.queued.length > 0; i++) for (const frame of frames.queued.splice(0)) frame()
     }
   }
+  let nextIdle = 0
+  const idle: Idle = {
+    queued: new Map(),
+    flush() {
+      const runs = [...idle.queued.values()]
+      idle.queued.clear()
+      for (const run of runs) run()
+    }
+  }
   const window = new StandInElement('window')
   scope.document = { createElement: (tag: string) => new StandInElement(tag) }
   scope.requestAnimationFrame = (run: () => void) => frames.queued.push(run)
+  scope.requestIdleCallback = (run: () => void) => {
+    idle.queued.set(++nextIdle, run)
+    return nextIdle
+  }
+  scope.cancelIdleCallback = (id: number) => idle.queued.delete(id)
   scope.getComputedStyle = () => ({ getPropertyValue: () => '', fontWeight: '400', fontSize: '13px', fontFamily: 'monospace' })
   scope.ResizeObserver = class {
     observe(): void {}
@@ -183,6 +216,7 @@ export function installSurfaceDom(): { frames: Frames; window: StandInElement; r
   scope.window = window
   return {
     frames,
+    idle,
     window,
     restore() {
       for (const key of Object.keys(saved) as (keyof Globals)[]) {

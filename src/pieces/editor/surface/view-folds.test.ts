@@ -8,7 +8,11 @@ import { assert, test } from 'orca/testing'
 import { format } from '../../../core/i18n'
 import { messages } from '../i18n'
 import type { RangeMark } from './ranges'
+import { MAX_FOLDING_CHARACTERS } from './folding'
 import { CHAR, drawnTarget, gutterRows, installSurfaceDom, LINE, placed, surfaceOf, TEXT_LEFT } from './testing'
+import { FOLD_DELAY_MS } from './view'
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const TEXT = [
   'function f() {', // 0: opens 0-3
@@ -25,7 +29,7 @@ const TEXT = [
 ].join('\n')
 
 /** A surface of TEXT, its lines 2 to 4 (1-based) folded; `run` gets it, and the stand-in document is taken away after. */
-function withFolded(run: (surface: ReturnType<typeof surfaceOf> & { flush(): void }) => void, text = TEXT, fold = true): void {
+function withFolded(run: (surface: ReturnType<typeof surfaceOf> & { flush(): void; frames: { queued: unknown[] } }) => void, text = TEXT, fold = true): void {
   const dom = installSurfaceDom()
   const surface = surfaceOf(text)
   try {
@@ -35,7 +39,7 @@ function withFolded(run: (surface: ReturnType<typeof surfaceOf> & { flush(): voi
       surface.view.render()
     }
     flush()
-    run({ ...surface, flush })
+    run({ ...surface, flush, frames: dom.frames })
   } finally {
     // Reading the ranges now calls off the read a change scheduled.
     surface.view.readFolds()
@@ -86,6 +90,24 @@ test('the ranges are read from the text, and a folded range’s lines take no ro
     assert.match(sign.html, /title="3 líneas plegadas: haz clic para desplegar"/)
     assert.match(sign.html, /data-line="0"/)
   })
+})
+
+test('the sign says one line in the singular, in both languages', () => {
+  withFolded(
+    ({ view, part, flush }) => {
+      assert.equal(view.fold(0), true)
+      for (const [locale, words] of [
+        ['en', '1 line folded: click to unfold'],
+        ['es', '1 línea plegada: haz clic para desplegar']
+      ] as const) {
+        view.setFoldWords((key, vars) => format(messages[locale][key], vars))
+        flush()
+        assert.match(placed(part('ed-folds').innerHTML)[0].html, new RegExp(`title="${words}"`))
+      }
+    },
+    'var o = {\n    k: 1\n};',
+    false
+  )
 })
 
 test('the underlines, the ranges, the halted line, the caret and the selection are drawn on their line’s row', () => {
@@ -250,4 +272,116 @@ test('scrolling goes by rows: the lines kept in the DOM are those of the rows in
     surface.view.readFolds()
     dom.restore()
   }
+})
+
+test('a reveal into a folded range scrolls to the line once the scroller has grown: go to line, a find, a halt', () => {
+  const dom = installSurfaceDom()
+  const body: string[] = []
+  for (let i = 0; i < 400; i++) body.push(`    var v${i} = ${i};`)
+  // Lines 1 to 400 folded under line 0: two rows, a scroller of 400 pixels holds them all.
+  const surface = surfaceOf(['function f() {', ...body, '}'].join('\n'))
+  try {
+    const { view, model, part } = surface
+    const scroller = part('ed-scroller')
+    const reveal = (go: () => void) => {
+      view.fold(0)
+      view.render()
+      scroller.scrollTop = 0
+      assert.equal(scroller.scrollTop, 0)
+      go()
+      dom.frames.flush()
+      assert.equal(view.folds.isFolded(0), false, 'the range unfolds')
+    }
+    // Go to line 351 (1-based), as the bar's go to line, an open at a line and a halt do.
+    reveal(() => view.revealLine(351))
+    assert.equal(scroller.scrollTop, 350 * LINE - 400 / 2, 'the line in the middle of the view')
+    // A find's match, a definition in the file: the caret set, then revealed in the middle.
+    reveal(() => {
+      model.setSelection({ line: 300, col: 4 })
+      view.revealCaret(true)
+    })
+    assert.equal(scroller.scrollTop, 300 * LINE - 400 / 2)
+    // A caret moved there and revealed at the bottom edge.
+    reveal(() => {
+      model.setSelection({ line: 200, col: 0 })
+      view.revealCaret()
+    })
+    assert.equal(scroller.scrollTop, 200 * LINE + LINE - 400)
+    // The halted line set in the range, then revealed as debug/attach.ts does.
+    reveal(() => {
+      view.setLineHighlight({ line: 120, kind: 'stopped', label: 'f' })
+      view.revealLine(121)
+    })
+    assert.equal(scroller.scrollTop, 120 * LINE - 400 / 2)
+  } finally {
+    surface.view.readFolds()
+    dom.restore()
+  }
+})
+
+test('the ranges are read again once typing pauses and the frame is idle; a change meanwhile calls the read off', async () => {
+  const dom = installSurfaceDom()
+  const surface = surfaceOf(TEXT)
+  try {
+    const { view, model } = surface
+    model.setSelection({ line: 10, col: 4 })
+    model.type('\nif (o) {\n    o.j;\n    o.k;\n}')
+    assert.equal(view.folds.ranges.length, 2, 'nothing read on the change')
+    await wait(FOLD_DELAY_MS + 50)
+    assert.equal(view.folds.ranges.length, 2, 'typing paused: the read waits for the frame to be idle')
+    assert.equal(dom.idle.queued.size, 1)
+    // A change before the frame is idle calls the read off and waits for the next pause.
+    model.type(' ')
+    assert.equal(dom.idle.queued.size, 0, 'called off')
+    await wait(FOLD_DELAY_MS + 50)
+    dom.idle.flush()
+    assert.deepEqual(view.folds.ranges.at(-1), { start: 11, end: 13 }, 'the block typed folds')
+  } finally {
+    surface.view.readFolds()
+    dom.restore()
+  }
+})
+
+test('past the bound nothing is read: the ranges read before stay and follow the text; ranges read again unchanged draw nothing', () => {
+  withFolded(({ view, model, flush, frames }) => {
+    const before = view.folds.ranges
+    // Ranges read again as they were: no draw is asked.
+    flush()
+    view.readFolds()
+    assert.equal(frames.queued.length, 0, 'no draw asked')
+    // A text grown past the bound below the folded function, with a block of its own in it.
+    model.setSelection({ line: 10, col: 4 })
+    model.type(`\nif (o) {\n${'    o.k = o.j + 1;\n'.repeat(Math.ceil(MAX_FOLDING_CHARACTERS / 19))}}`)
+    view.readFolds()
+    assert.deepEqual(view.folds.ranges, before, 'the ranges read before, the new block not read')
+    assert.equal(view.folds.isFolded(0), true, 'the folded function stays folded')
+    // A line written above the object's range moves it; the function's, above, stays as it is.
+    model.setSelection({ line: 5, col: 4 })
+    model.type('\n')
+    view.readFolds()
+    assert.deepEqual(view.folds.ranges, [
+      { start: 0, end: 3 },
+      { start: 7, end: 9 }
+    ])
+    assert.equal(view.folds.isFolded(0), true)
+  })
+})
+
+test('folding moves a caret or a selection’s end out of the lines it hides, and only that: no text, no history step', () => {
+  withFolded(({ view, model }) => {
+    view.unfold(0)
+    model.setSelection({ line: 5, col: 2 }, { line: 2, col: 3 })
+    const before = { text: model.text(), steps: model.history.done.length, version: model.buffer.version }
+    view.fold(0)
+    assert.deepEqual(model.selection.anchor, { line: 5, col: 2 }, 'the end in view stays')
+    assert.deepEqual(model.selection.head, { line: 0, col: TEXT.split('\n')[0].length }, 'the hidden end goes to the end of the fold’s line')
+    assert.equal(model.text(), before.text)
+    assert.equal(model.history.done.length, before.steps, 'no undo step')
+    assert.equal(model.buffer.version, before.version)
+    // Unfolding, and the ranges read again, leave the selection where it is.
+    const selection = model.selection
+    view.unfold(0)
+    view.readFolds()
+    assert.equal(model.selection, selection)
+  })
 })

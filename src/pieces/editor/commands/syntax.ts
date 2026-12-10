@@ -9,17 +9,18 @@
 // line up to the bound), and there is no matching bracket or tag and no script, with nothing said.
 // What needs no parse goes on: the occurrences (the lines drawn) and auto-close's test for a string
 // or a comment (the highlighter's tokens of the line typed in). Pure: no DOM, no Orca.
-import { tokenize } from '../../engine/js/lexer'
-import { parseTemplate, walkTemplate, type IsmlDocument } from '../../engine/isml/parser'
+import { tokenize, type Token } from '../../engine/js/lexer'
+import { walkTemplate, type IsmlDocument } from '../../engine/isml/parser'
+import { fits, lexedScript, MAX_READ_CHARACTERS, parsedTemplate } from '../surface/parsed'
 import { pos, type Pos } from '../surface/buffer'
 import type { EditorModel } from '../surface/model'
 import type { Language } from '../highlight/language'
 
 /**
  * A text longer than this is not read for brackets, tags or scripts: about 4,000 lines of 50
- * characters, read in tens of milliseconds.
+ * characters, read in tens of milliseconds. The bound folding keeps too (surface/parsed.ts).
  */
-export const MAX_SYNTAX_CHARACTERS = 200_000
+export const MAX_SYNTAX_CHARACTERS = MAX_READ_CHARACTERS
 
 const OPENERS: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}' }
 const CLOSER_OF: Readonly<Record<string, string>> = { ')': '(', ']': '[', '}': '{' }
@@ -32,18 +33,12 @@ export type Span = { from: Pos; to: Pos }
 
 type Read = { version: number; language: Language; brackets: Bracket[]; byOffset: Map<number, number>; tags: Tag[]; scripts: [number, number][] }
 
-/** Whether the lines with their breaks fit in `bound` characters, counted only up to it. */
-function fits(lines: readonly string[], bound: number): boolean {
-  let n = 0
-  for (let i = 0; i < lines.length; i++) {
-    n += lines[i].length + 1
-    if (n > bound + 1) return false
-  }
-  return true
+function bracketsOf(text: string, start: number, end: number, part: number, out: Bracket[]): void {
+  bracketsIn(tokenize(text, start, end).tokens, part, out)
 }
 
-function bracketsOf(text: string, start: number, end: number, part: number, out: Bracket[]): void {
-  for (const token of tokenize(text, start, end).tokens) {
+function bracketsIn(tokens: readonly Token[], part: number, out: Bracket[]): void {
+  for (const token of tokens) {
     if (token.type === 'punctuator' && (OPENERS[token.value] || CLOSER_OF[token.value])) out.push({ at: token.start, ch: token.value, part })
   }
 }
@@ -94,8 +89,8 @@ export class SyntaxReader {
       const text = this.model.buffer.text()
       if (text.length <= MAX_SYNTAX_CHARACTERS) {
         this.parses++
-        if (language === 'javascript') bracketsOf(text, 0, text.length, 0, brackets)
-        else readTemplate(text, parseTemplate(text).document, brackets, tags, scripts)
+        if (language === 'javascript') bracketsIn(lexedScript(text), 0, brackets)
+        else readTemplate(text, parsedTemplate(text), brackets, tags, scripts)
       }
     }
     const byOffset = new Map<number, number>()

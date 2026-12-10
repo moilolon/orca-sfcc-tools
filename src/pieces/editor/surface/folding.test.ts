@@ -1,11 +1,23 @@
 // The ranges a text can fold, read with the engine's parsers: a script's brackets and comments, a
 // template's elements, comments and scripts, an XML file's elements, none in a `.properties`; what
-// a broken file still folds; and the bound on a 3,000-line file, held by the best of up to three
-// rounds (a round runs only while the bound is missed), so a loaded machine fails nothing.
+// a broken file still folds; a text past the bound, not read; a template the matching tag parsed,
+// not parsed again; and the bounds on a 3,000-line file and on a text at the bound, each held by the
+// best of up to three rounds (a round runs only while the bound is missed), so a loaded machine
+// fails nothing.
 import { assert, test } from 'orca/testing'
-import { foldRanges, MAX_FOLDING_CHARACTERS, type FoldRange } from './folding'
+import type { Language } from '../highlight/language'
+import { foldRanges as read, MAX_FOLDING_CHARACTERS, type FoldRange } from './folding'
+import { lexedScript, MAX_READ_CHARACTERS, parsedTemplate, templateParses } from './parsed'
+import { MAX_SYNTAX_CHARACTERS } from '../commands/syntax'
 
 const lines = (text: string) => text.split('\n')
+
+/** The ranges of a text within the bound. */
+function foldRanges(lines: readonly string[], language: Language): FoldRange[] {
+  const ranges = read(lines, language)
+  if (!ranges) throw new Error('a text within the bound is read')
+  return ranges
+}
 /** The ranges as `first-last` of 1-based lines: the first line shown, the last one hidden. */
 const shown = (ranges: readonly FoldRange[]) => ranges.map((range) => `${range.start + 1}-${range.end + 1}`)
 
@@ -116,9 +128,39 @@ test('a broken file folds what the parsers recovered', () => {
   }
 })
 
-test('a text past the bound folds nothing, with nothing read', () => {
+test('a text past the bound is not read, the bound of the matching bracket and tag', () => {
+  assert.equal(MAX_FOLDING_CHARACTERS, MAX_SYNTAX_CHARACTERS)
+  assert.equal(MAX_FOLDING_CHARACTERS, 200_000)
   const long = lines(`function f() {\n${'    var a = 1;\n'.repeat(Math.ceil(MAX_FOLDING_CHARACTERS / 15))}}`)
-  assert.deepEqual(foldRanges(long, 'javascript'), [])
+  let joined = 0
+  assert.equal(
+    read(long, 'javascript', () => {
+      joined++
+      return long.join('\n')
+    }),
+    null
+  )
+  assert.equal(joined, 0, 'the text is never joined')
+})
+
+test('the text as written, CRLF or CR, folds the lines LF does', () => {
+  for (const text of [SCRIPT, TEMPLATE]) {
+    const language = text === SCRIPT ? 'javascript' : 'isml'
+    const plain = foldRanges(lines(text), language)
+    for (const eol of ['\r\n', '\r']) assert.deepEqual(read(lines(text), language, () => lines(text).join(eol)), plain, JSON.stringify(eol))
+  }
+})
+
+test('a template the matching tag parsed is not parsed again for folding, nor the other way round', () => {
+  const text = `${TEMPLATE}\n<!-- once -->`
+  const before = templateParses.count
+  parsedTemplate(text)
+  foldRanges(lines(text), 'isml')
+  assert.equal(templateParses.count, before + 1, 'one parse for both')
+  // Another text, then the first again: each parsed once more.
+  foldRanges(lines(TEMPLATE), 'isml')
+  parsedTemplate(text)
+  assert.equal(templateParses.count, before + 3)
 })
 
 /** An invented script and template of `count` lines, with blocks, objects and elements throughout. */
@@ -141,6 +183,9 @@ test('a 3,000-line script and template are read within the bound (best of up to 
   let best = Infinity
   let ranges = 0
   for (let round = 0; round < ROUNDS && best >= BOUND_MS; round++) {
+    // The template parsed afresh each round, not taken from the round before.
+    parsedTemplate('')
+    lexedScript('')
     const started = performance.now()
     ranges = foldRanges(script, 'javascript').length + foldRanges(template, 'isml').length
     best = Math.min(best, (performance.now() - started) / 2)
@@ -148,4 +193,45 @@ test('a 3,000-line script and template are read within the bound (best of up to 
   assert.ok(ranges > 1_000, `${ranges} ranges`)
   assert.ok(best < BOUND_MS, `${best.toFixed(1)} ms per file`)
   console.log(`folding ranges of a 3,000-line file: ${best.toFixed(1)} ms`)
+})
+
+/** The bound on reading a text at `MAX_FOLDING_CHARACTERS`, a dense script or a template: read only when the frame is idle. */
+const BOUND_READ_MS = 150
+
+/** Lines of `make(i)` up to `characters` with their breaks. */
+function upTo(characters: number, make: (i: number) => string[]): string[] {
+  const out: string[] = []
+  let size = 0
+  for (let i = 0; ; i++) {
+    for (const line of make(i)) {
+      if (size + line.length + 1 > characters) return out
+      out.push(line)
+      size += line.length + 1
+    }
+  }
+}
+
+test('a dense script and a template at the bound are read within the bound (best of up to three rounds)', () => {
+  // Short lines with a bracket on nearly each: the most a parse of that size costs.
+  const script = upTo(MAX_READ_CHARACTERS, (i) => [`function f${i}(a) {`, `  var o = { k: [a, ${i}], j: { m: a } };`, '  if (a) {', '    o.k.push(a);', '  }', '  return o;', '}'])
+  const { template } = large(Math.ceil(MAX_READ_CHARACTERS / 20))
+  const markup = upTo(MAX_READ_CHARACTERS, (i) => [template[i % template.length]])
+  for (const [name, text, language] of [
+    ['script', script, 'javascript'],
+    ['template', markup, 'isml']
+  ] as const) {
+    let best = Infinity
+    let ranges = 0
+    for (let round = 0; round < ROUNDS && best >= BOUND_READ_MS; round++) {
+      parsedTemplate('')
+    lexedScript('')
+      const started = performance.now()
+      ranges = foldRanges(text, language).length
+      best = Math.min(best, performance.now() - started)
+    }
+    assert.ok(text.join('\n').length <= MAX_READ_CHARACTERS)
+    assert.ok(ranges > 1_000, `${ranges} ranges`)
+    assert.ok(best < BOUND_READ_MS, `${name}: ${best.toFixed(1)} ms`)
+    console.log(`folding ranges of a ${name} at the bound (${text.length} lines): ${best.toFixed(1)} ms`)
+  }
 })

@@ -20,7 +20,7 @@ import { messages } from '../i18n'
 import { comparePos, type Pos } from './buffer'
 import { Highlighter } from '../highlight/highlighter'
 import type { Language } from '../highlight/language'
-import { foldRanges } from './folding'
+import { foldRanges, type FoldRange } from './folding'
 import { FoldState } from './folds'
 import { CLASSES, type LineLexer } from '../highlight/tokens'
 import { LineGeometry, LONG_LINE } from './geometry'
@@ -51,11 +51,25 @@ export type LineHighlight = { line: number; kind: string; label: string }
 /** Pixels either side of the visible width whose columns a range source is asked for, on a long line. */
 export const RANGE_MARGIN_PX = 200
 
-/** How long typing pauses before the ranges that can fold are read again. */
+/** How long typing pauses before the ranges that can fold are read again, once the frame is idle. */
 export const FOLD_DELAY_MS = 400
+/** The longest that read waits for the frame to be idle once typing paused. */
+export const FOLD_IDLE_MS = 1_000
+
+/** Runs `run` once the frame is idle (or soon, where it cannot tell); returns how to call it off. */
+function whenIdle(run: () => void, timeout: number): () => void {
+  if (typeof requestIdleCallback === 'function') {
+    const id = requestIdleCallback(run, { timeout })
+    return () => cancelIdleCallback(id)
+  }
+  const id = setTimeout(run, 0)
+  return () => clearTimeout(id)
+}
+
+const sameRanges = (a: readonly FoldRange[], b: readonly FoldRange[]) => a.length === b.length && a.every((range, k) => range.start === b[k].start && range.end === b[k].end)
 
 /** The texts folding draws: the gutter mark's tooltip and the folded line's sign (the editor's i18n.ts). */
-export type FoldWord = (key: 'foldRange' | 'unfoldRange' | 'foldedLines', vars?: { count: number }) => string
+export type FoldWord = (key: 'foldRange' | 'unfoldRange' | 'foldedLine' | 'foldedLines', vars?: { count: number }) => string
 
 /** English, until app.ts gives the editor's words in Orca's language (`setFoldWords`). */
 const englishFoldWord: FoldWord = (key, vars) => format(messages.en[key], vars)
@@ -144,6 +158,7 @@ export class SurfaceView implements Geometry {
   /** The language whose ranges fold; none folds nothing. */
   private foldLanguage: Language | null = null
   private foldTimer: ReturnType<typeof setTimeout> | null = null
+  private cancelFoldIdle: (() => void) | null = null
   private foldWord: FoldWord = englishFoldWord
   private readonly foldLayer: HTMLDivElement
   private foldHtml = ''
@@ -220,27 +235,49 @@ export class SurfaceView implements Geometry {
     this.scheduleFolds()
   }
 
-  /** Reads the ranges again once typing pauses for `FOLD_DELAY_MS`. */
+  /**
+   * Reads the ranges again once typing pauses for `FOLD_DELAY_MS` and the frame is idle (at most
+   * `FOLD_IDLE_MS` later), as the matching bracket is looked for: a change meanwhile calls it off.
+   */
   private scheduleFolds(): void {
-    if (this.foldTimer !== null) clearTimeout(this.foldTimer)
+    this.cancelFoldRead()
     this.foldTimer = setTimeout(() => {
       this.foldTimer = null
-      this.readFolds()
+      this.cancelFoldIdle = whenIdle(() => {
+        this.cancelFoldIdle = null
+        this.readFolds()
+      }, FOLD_IDLE_MS)
     }, FOLD_DELAY_MS)
   }
 
-  /** Reads the ranges the text can fold now; a folded range stays folded only where it is read again. */
-  readFolds(): void {
-    if (this.foldTimer !== null) {
-      clearTimeout(this.foldTimer)
-      this.foldTimer = null
-    }
-    const lines = this.model.buffer.lines
-    this.folds.setRanges(this.foldLanguage ? foldRanges(lines, this.foldLanguage) : [], lines.length)
-    this.foldsChanged()
+  private cancelFoldRead(): void {
+    if (this.foldTimer !== null) clearTimeout(this.foldTimer)
+    this.foldTimer = null
+    this.cancelFoldIdle?.()
+    this.cancelFoldIdle = null
   }
 
-  /** Folds the range line `line` opens; a caret or a selection's end in it goes to the end of that line. */
+  /**
+   * Reads the ranges the text can fold now; a folded range stays folded only where it is read again.
+   * Past `MAX_FOLDING_CHARACTERS` nothing is read: the ranges read before stay, following the text
+   * by its changes. Drawn again only when the ranges changed.
+   */
+  readFolds(): void {
+    this.cancelFoldRead()
+    const buffer = this.model.buffer
+    const read = this.foldLanguage ? foldRanges(buffer.lines, this.foldLanguage, () => buffer.text()) : []
+    if (read === null) return
+    const before = this.folds.ranges
+    const unfolded = this.folds.setRanges(read, buffer.lineCount)
+    if (unfolded || !sameRanges(before, this.folds.ranges)) this.foldsChanged()
+  }
+
+  /**
+   * Folds the range line `line` opens. A caret or a selection's end in it goes to the end of that
+   * line, since a caret cannot stand in lines drawn nowhere: the one way folding changes the
+   * selection's offsets (never the text, its offsets or the history; `setSelection` makes no undo
+   * step). Unfolding, and the ranges read again, leave the selection where it is.
+   */
   fold(line: number): boolean {
     if (!this.folds.fold(line)) return false
     const selection = this.model.selection
@@ -272,11 +309,22 @@ export class SurfaceView implements Geometry {
     if (byHead || byAnchor) this.foldsChanged()
   }
 
-  /** What is folded changed: every row drawn again at the next frame. */
+  /**
+   * What is folded changed: every row drawn again at the next frame, and the scroller's height now,
+   * so a reveal that follows (a find, a go to line, a halt into the range) scrolls against the new
+   * height: a browser clamps `scrollTop` to the height the content has when it is written.
+   */
   private foldsChanged(): void {
     this.textDirty = true
     this.gutterKey = ''
+    this.sizeHeight()
     this.queue()
+  }
+
+  /** The scroller's content as high as its rows: written before a scroll is read or set, and in each draw. */
+  private sizeHeight(): void {
+    const height = `${(this.folds.rowCount + 3) * this.lineHeight}px`
+    if (this.inner.style.height !== height) this.inner.style.height = height
   }
 
   /** The y of a line's row in the text layer: a line folded away is drawn nowhere, its fold's line in its place. */
@@ -471,7 +519,7 @@ export class SurfaceView implements Geometry {
         const width = line.indexOf('\t') === -1 ? line.length : visualColumn(line, line.length)
         if (width > widest) widest = width
       }
-      this.inner.style.height = `${(count + 3) * height}px`
+      this.sizeHeight()
       this.inner.style.width = `${this.gutterWidth + (widest * 1.2 + 8) * this.charWidth}px`
       this.sizeGutter()
     }
@@ -560,7 +608,7 @@ export class SurfaceView implements Geometry {
         const hidden = this.folds.hiddenBy(line)
         if (hidden === 0) return
         const x = Math.round(this.x(line, this.model.buffer.line(line).length) + this.charWidth * 0.6)
-        const label = escapeAttribute(this.foldWord('foldedLines', { count: hidden }))
+        const label = escapeAttribute(this.foldWord(hidden === 1 ? 'foldedLine' : 'foldedLines', { count: hidden }))
         html += `<span class="ed-fold-sign" data-line="${line}" role="button" title="${label}" aria-label="${label}" style="transform:translate(${x}px,${row * this.lineHeight}px);width:${Math.round(this.charWidth * 2.6)}px"></span>`
       })
     }
@@ -585,6 +633,9 @@ export class SurfaceView implements Geometry {
     const selection = this.model.selection
     const [from, to] = ordered(selection)
     const selected = !isEmpty(selection)
+    // A range on the highlighted line (the halted line, a caller's) is marked `ed-range-highlighted`:
+    // a kind whose tint does not show there well enough draws a frame on that line alone.
+    const highlighted = this.highlight && !this.folds.isHidden(this.highlight.line) ? this.highlight.line : -1
     for (const box of boxes) {
       // Where the selection covers it, a range is drawn as its frame alone (`ed-range-selected`):
       // its tint is never laid over the selection's, so the text keeps its contrast (commands/styles.ts).
@@ -609,7 +660,7 @@ export class SurfaceView implements Geometry {
         const left = Math.round(x0)
         const right = Math.round(x1)
         if (right <= left && (covered || parts.length > 1)) continue
-        html += `<div class="ed-range ed-range-${kind}${covered ? ' ed-range-selected' : ''}" style="transform:translate(${left}px,${y}px);width:${Math.max(1, right - left)}px"></div>`
+        html += `<div class="ed-range ed-range-${kind}${box.line === highlighted ? ' ed-range-highlighted' : ''}${covered ? ' ed-range-selected' : ''}" style="transform:translate(${left}px,${y}px);width:${Math.max(1, right - left)}px"></div>`
       }
     }
     if (html === this.rangeHtml) return
@@ -690,6 +741,8 @@ export class SurfaceView implements Geometry {
   /** Scrolls so the caret is in view; with `center`, a caret out of view comes to the middle (a find's match). */
   revealCaret(center = false): void {
     const head = this.model.selection.head
+    // The height first (lines pasted or unfolded since the last draw), then the scroll.
+    this.sizeHeight()
     const top = this.rowY(head.line)
     const scroller = this.scroller
     const outside = top < scroller.scrollTop || top + this.lineHeight > scroller.scrollTop + scroller.clientHeight
@@ -707,6 +760,8 @@ export class SurfaceView implements Geometry {
     const target = this.model.buffer.clip({ line: line - 1, col: Math.max(0, column - 1) })
     // Setting the caret unfolds a range that hides the line, before its row is read.
     this.model.setSelection(target)
+    // The height first, then the scroll (see revealCaret).
+    this.sizeHeight()
     this.scroller.scrollTop = Math.max(0, this.rowY(target.line) - this.scroller.clientHeight / 2)
     this.render()
   }

@@ -13,21 +13,24 @@
 //   the occurrence their tag's name is;
 // - no occurrence is drawn while the bar shows matches (dom.ts), so find's and an occurrence's
 //   tints never meet.
-// Every find match has a 1px frame in find's colour, so a match shows on the halted line too; the
-// current match, always the selection, has no tint of its own but a 2px frame. Each frame keeps
-// 3:1 or more against what can lie behind it.
+// The current match, always the selection, has no tint of its own but a 2px frame in find's
+// colour; the other matches are a tint with no frame, so the current one is told at a glance, but
+// on the halted line or a caller's (`ed-range-highlighted`, whose faint tint and frame a match's
+// tint alone does not stand out from) and where the selection covers them, where each has a 1px
+// frame. Each frame keeps 3:1 or more against what can lie behind it.
 
 export const COMMAND_STYLES = `
 :root { --ed-find: rgba(234, 92, 0, 0.14); --ed-find-border: #b34700; --ed-occurrence: rgba(87, 96, 106, 0.14); --ed-occurrence-border: #57606a; --ed-bracket-border: #6e7781; }
 html.dark { --ed-find: rgba(234, 92, 0, 0.16); --ed-find-border: #ff8c32; --ed-occurrence: rgba(139, 148, 158, 0.14); --ed-occurrence-border: #8b949e; --ed-bracket-border: #8b949e; }
 .ed-ranges { position: absolute; left: 0; top: 0; height: 0; pointer-events: none; }
 .ed-range { position: absolute; left: 0; top: 0; height: var(--ed-line); box-sizing: border-box; border-radius: 2px; }
-.ed-range-find { background: var(--ed-find); border: 1px solid var(--ed-find-border); }
+.ed-range-find { background: var(--ed-find); }
 .ed-range-find-current { background: none; border: 2px solid var(--ed-find-border); }
 .ed-range-occurrence { background: var(--ed-occurrence); }
 .ed-range-bracket, .ed-range-tag { background: none; border: 1px solid var(--ed-bracket-border); }
 .ed-range-selected { background: none; }
 .ed-range-occurrence.ed-range-selected { border: 1px solid var(--ed-occurrence-border); }
+.ed-range-find.ed-range-highlighted, .ed-range-find.ed-range-selected { border: 1px solid var(--ed-find-border); }
 
 .ed-findbar { position: absolute; top: 0; right: 18px; z-index: 9; box-sizing: border-box; max-width: calc(100% - 24px); width: 460px; padding: 4px 6px; display: flex; flex-direction: column; gap: 4px;
   font: 12px/1.4 var(--orca-font-sans, system-ui, sans-serif); color: var(--orca-popover-foreground, var(--orca-foreground, #1f2328));
