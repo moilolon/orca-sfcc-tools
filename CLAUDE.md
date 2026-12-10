@@ -975,7 +975,7 @@ Changing it needs the owner's yes.
       read before stay and follow the text, with nothing said (a file opened past it folds
       nothing). A read at the bound, of a dense script or a template, is held to `BOUND_READ_MS`
       (150 ms) by its best of up to three rounds (`folding.test.ts`); the least of nine reads, on a
-      machine loaded to the full, was 18 to 31 ms for the script and 13 to 20 ms for the template. `surface/parsed.ts` keeps the template parsed last and the script lexed
+      machine loaded to the full, was 18 to 32 ms for the script and 13 to 20 ms for the template. `surface/parsed.ts` keeps the template parsed last and the script lexed
       last, so the matching bracket and tag and folding read a text once per version between them.
       Ranges read again as they were draw nothing. The language is the guessed one until the file
       is named (`setFoldLanguage`, from `app.ts`, which also gives the texts, `setFoldWords`).

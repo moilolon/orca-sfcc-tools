@@ -12,7 +12,7 @@ import { tokenize, type Token } from '../../engine/js/lexer'
  * fold): about 4,000 lines of 50 characters, read only once typing pauses and the frame is idle.
  * `folding.test.ts` holds the ranges of a dense script and of a template at the bound to
  * `BOUND_READ_MS` (150 ms) by the best of up to three rounds; the least of nine reads, on a machine
- * loaded to the full, was 18 to 31 ms for the script and 13 to 20 ms for the template.
+ * loaded to the full, was 18 to 32 ms for the script and 13 to 20 ms for the template.
  */
 export const MAX_READ_CHARACTERS = 200_000
 
