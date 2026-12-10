@@ -4,7 +4,8 @@
 // templates: each problem at its place, and nothing unclosed takes the rest of the file.
 import { assert, test } from 'orca/testing'
 import { fixture, offsetOf, rangeOf } from '../fixtures/read'
-import { attribute, attributeText, parseTemplate, walkTemplate, type Element, type IsmlDocument, type IsmlExpression, type IsmlNode } from './parser'
+import { ISML_TAG_ATTRIBUTES } from '../query/isml-tags'
+import { attribute, attributeText, ISML_TAGS, parseTemplate, walkTemplate, type Element, type IsmlDocument, type IsmlExpression, type IsmlNode } from './parser'
 
 const range = (node: { start: number; end: number }) => ({ start: node.start, end: node.end })
 
@@ -273,4 +274,33 @@ test('more tolerance: an unclosed start tag, a stray end tag, names in any case'
   const undeclared = parseTemplate('<isproductcard product="${p}"/>')
   assert.equal((undeclared.document.children[0] as Element).custom, true)
   assert.deepEqual(undeclared.document.modules, [])
+})
+
+test('the parser knows every ISML tag of Salesforce’s list, the one completion and hover offer', () => {
+  assert.deepEqual([...ISML_TAGS].sort(), Object.keys(ISML_TAG_ATTRIBUTES).sort())
+})
+
+test('the payment tags and <isapplepay> are ISML’s own, empty, closed by their end tag or by />', () => {
+  const text = [
+    '<isif condition="${pdict.express}">',
+    '    <isbuynow payment-request="${buyNowRequest}"></isbuynow>',
+    '    <ispayment payment-request="${basketRequest}"></ispayment>',
+    '    <ispaymentmessages payment-request="${messagesRequest}"></ispaymentmessages>',
+    '    <isapplepay sku="${pdict.product.id}" class="dw-apple-pay-logo-black" id="apple-pay-button"/>',
+    '    <span>after</span>',
+    '</isif>'
+  ].join('\n')
+  const { document, problems } = parseTemplate(text)
+  assert.deepEqual(problems, [])
+  const isif = element(document, 'isif')
+  assert.deepEqual(isif.close, rangeOf(text, '</isif>'))
+  assert.deepEqual(isif.children.filter((n): n is Element => n.type === 'Element').map((e) => e.name), ['isbuynow', 'ispayment', 'ispaymentmessages', 'isapplepay', 'span'])
+  for (const name of ['isbuynow', 'ispayment', 'ispaymentmessages']) {
+    const tag = element(document, name)
+    assert.deepEqual([tag.isml, tag.custom, tag.selfClosing, tag.children], [true, false, false, []], name)
+    assert.deepEqual(tag.close, rangeOf(text, `</${name}>`), name)
+    assert.ok(attribute(tag, 'payment-request')?.value?.parts.some((part) => part.type === 'Expression'), name)
+  }
+  const applePay = element(document, 'isapplepay')
+  assert.deepEqual([applePay.isml, applePay.custom, applePay.selfClosing, applePay.close], [true, false, true, null])
 })

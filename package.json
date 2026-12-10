@@ -1,6 +1,6 @@
 {
   "name": "orca-sfcc-tools",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "Development tooling and the plugin's version: Orca loads the plugin from source, with no build step.",
   "type": "module",

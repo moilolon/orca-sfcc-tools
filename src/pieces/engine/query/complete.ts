@@ -148,7 +148,7 @@ function completeTemplate(ctx: QueryContext, analysis: Analysis, offset: number)
       }
       if (!element.isml) return none(offset)
       const word = wordAround(text, offset, /[\w-]/)
-      // ISML's own tags first: the parser takes a tag it does not know (`isbuynow`) as a custom one.
+      // ISML's own tags first, then a custom tag's, as its `<ismodule>` declares them.
       const known = ISML_TAG_ATTRIBUTES[element.name] ?? (element.custom ? (customTags(ctx, analysis).get(element.name)?.attributes ?? []) : [])
       const written = new Set(element.attributes.filter((a) => !(a.nameStart <= offset && offset <= a.nameEnd)).map((a) => a.name))
       const items = known.filter((name) => !written.has(name)).map((name): CompletionItem => ({ label: name, kind: 'tag-attribute', detail: element.name, id: `tag:${element.name}` }))

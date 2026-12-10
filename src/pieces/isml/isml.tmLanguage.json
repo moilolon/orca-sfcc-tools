@@ -95,7 +95,7 @@
     },
     "isml-tag": {
       "name": "meta.tag.isml",
-      "begin": "(</?)(isactivedatacontext|isactivedatahead|isanalyticsoff|isbreak|iscache|iscomment|iscomponent|iscontent|iscontinue|iscookie|isdecorate|iselseif|iselse|isif|isinclude|isloop|ismodule|isnext|isobject|isprint|isredirect|isremove|isreplace|isscript|isselect|isset|isslot|isstatus)(?=[\\s/>]|$)",
+      "begin": "(</?)(isactivedatacontext|isactivedatahead|isanalyticsoff|isapplepay|isbreak|isbuynow|iscache|iscomment|iscomponent|iscontent|iscontinue|iscookie|isdecorate|iselseif|iselse|isif|isinclude|isloop|ismodule|isnext|isobject|ispaymentmessages|ispayment|isprint|isredirect|isremove|isreplace|isscript|isselect|isset|isslot|isstatus)(?=[\\s/>]|$)",
       "beginCaptures": {
         "1": {
           "name": "punctuation.definition.tag.begin.isml"

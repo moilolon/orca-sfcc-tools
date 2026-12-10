@@ -128,3 +128,22 @@ test('definition 5. a name goes to its declaration in the file; when in doubt, n
     assert.equal((await definitionAt(marked)).found, null, marked)
   }
 })
+
+test('definition 5. the payment tags and <isapplepay> go nowhere, as ISML’s own tags, even when a module declares one of the same name', async () => {
+  const marked = [
+    '<isapple‸pay sku="${pdict.id}" class="dw-apple-pay-logo-black"/>',
+    '<isbuy‸now payment-request="${request}"></isbuynow>',
+    '<ispay‸ment payment-request="${request}"></ispayment>',
+    '<ispaymentmess‸ages payment-request="${request}"></ispaymentmessages>',
+    '<ispr‸int value="${price}" />'
+  ]
+  for (const text of marked) {
+    const name = /<(is\w+)/.exec(text.replace('‸', ''))![1]
+    assert.equal((await definitionAt(text, TEMPLATE)).found, null, name)
+    const shadowed = `<ismodule template="components/badge" name="${name.slice(2)}" attribute="label" />\n${text}`
+    assert.equal((await definitionAt(shadowed, TEMPLATE)).found, null, `${name} with a module of its name`)
+  }
+  // A custom tag of its own name still goes to its module's template.
+  const own = (await definitionAt('<ismodule template="components/badge" name="tile" attribute="label" />\n<isti‸le label="x" />', TEMPLATE)).found
+  assert.deepEqual([own?.kind, own?.targets], ['tag', [file(`${BASE}/cartridge/templates/default/components/badge.isml`, SHOPS)]])
+})
