@@ -34,7 +34,7 @@ import { B2C_COMMANDS, B2C_VERSION } from './b2c-commands-fixture'
 import type { FileSystem } from './dw-config'
 import { ALLOWED_FLAGS, type Role } from './instances'
 import { CHOICES_KEY, createSandboxChoices, SALT_KEY } from './sandbox-choice'
-import { assertNoSecrets, EVENT_WAIT_MS, fakeSpawner, INVENTED_CONFIGS, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace, memoryStorage, plainSettings, PROCESS_WAIT_MS, storedSettings } from './test-support'
+import { assertNoSecrets, EVENT_WAIT_MS, fakeSpawner, INVENTED_CONFIGS, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace, memoryStorage, plainSettings, PROCESS_WAIT_MS, storedSettings, type SpawnCall } from './test-support'
 import { SettingRefusedError } from './settings'
 
 const POSIX = {
@@ -369,6 +369,54 @@ test('docs and --version need no role and get no credentials', () =>
       const sfcc = Object.keys(call.options.env).filter((key) => key.startsWith('SFCC_')).sort()
       assert.deepEqual(sfcc, ['SFCC_AUTH_METHODS', 'SFCC_CONFIG', 'SFCC_DOTENV_FILE'])
     }
+  }))
+
+test('a command with no role reads no dw.json and no settings of a project, and its guards still hold', () =>
+  withWorkspace(async (root) => {
+    // A project Orca cannot tell yet, as at the worker's start: its suffixes refuse.
+    const base = plainSettings()
+    let asked = 0
+    const settings = {
+      b2cPath: () => base.b2cPath(),
+      suffixes: async () => {
+        asked++
+        throw new Error('settings_unavailable')
+      }
+    }
+    const script = (call: SpawnCall) =>
+      call.args[0] === '--version' ? call.child.finish(0, '@salesforce/b2c-cli/9.8.7 linux-x64 node-v24.0.0\n') : call.child.finish(0, '{}')
+    const { b2c, calls } = runner(root, fakeSpawner(script), { settings })
+    assert.equal(await b2c.version(), '9.8.7', '--version runs while the project cannot be told')
+    assert.equal(await codeOf(b2c.run(['docs', 'search', 'ProductMgr'])), 'resolved')
+    assert.equal(asked, 0, 'neither read the settings, nor so the file')
+    // A command with a role still reads them, and is refused.
+    assert.equal(await codeOf(b2c.run(['code', 'list'], { role: 'sandbox' })), 'settings_unavailable')
+    // The allow lists: a flag, a command, `--version` with anything after it.
+    assert.equal(await codeOf(b2c.run(['docs', 'search', 'x', '--server', 'invented.example.com'])), 'flag_not_allowed')
+    assert.equal(await codeOf(b2c.run(['code', 'list'])), 'role_required')
+    assert.equal(await codeOf(b2c.run(['sandbox', 'delete', 'x'])), 'role_refused')
+    assert.equal(await codeOf(b2c.run(['--version', '--json'])), 'role_refused')
+    // A folder it names is still refused unless Orca lists it.
+    assert.equal(await codeOf(b2c.run(['docs', 'search', 'x'], { configRoot: '/somewhere/else' })), 'config_root_refused')
+    assert.equal(calls.length, 2, 'only --version and the docs search started')
+  }))
+
+test('a command with no role is masked with every value read before it, and a .cmd shim refuses its unsafe arguments', () =>
+  withWorkspace(async (root) => {
+    const secret = INVENTED_DW['client-secret']
+    const leaky = (call: SpawnCall) => (call.args[0] === 'docs' ? call.child.finish(1, '', `ERROR: ${secret} rejected\n`) : call.child.finish(0, '{}'))
+    const { b2c } = runner(root, fakeSpawner(leaky))
+    await b2c.instances()
+    const failure = await failureOf(b2c.run(['docs', 'search', 'x']))
+    assert.ok(failure instanceof B2cError && failure.detail !== null && !failure.detail.includes(secret), String(failure instanceof B2cError ? failure.detail : failure))
+    const windows = runner(root, fakeSpawner(), {
+      platform: 'win32',
+      env: { Path: 'C:\\tools', PATHEXT: '.CMD', ComSpec: 'C:\\Windows\\system32\\cmd.exe' },
+      isFile: async (path: string) => path === 'C:\\tools\\b2c.cmd',
+      homedir: 'C:\\Users\\someone'
+    })
+    assert.equal(await refusalOf(windows.b2c.run(['docs', 'search', 'a&b'])), 'unsafe_argument@2')
+    assert.equal(windows.calls.length, 0)
   }))
 
 test('puts the role’s values in the environment only, with no config or .env file and inherited SFCC_* dropped', () =>
@@ -2151,8 +2199,8 @@ async function installedShim(): Promise<string | null> {
 test('on Windows, starts the installed b2c for --version', async () => {
   if (!(await installedB2c())) return // b2c is not installed on this machine: the shim test above still covers the path.
   const b2c = createB2c({ settings: plainSettings(), configRoot: async () => null })
-  // As `version()` runs it, with the room a loaded machine needs to start b2c (`version()` gives
-  // it 30 s, which a start through the shim has been seen to pass under load).
+  // As `version()` runs it, with the room a loaded machine needs to start b2c (a start through the
+  // shim has been seen to take about 35 s under load).
   assert.match(String(parseVersion((await b2c.run(['--version'], { timeoutMs: PROCESS_WAIT_MS })).stdout)), /^\d+\.\d+\.\d+/)
 })
 

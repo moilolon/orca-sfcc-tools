@@ -23,7 +23,24 @@ Changing it needs the owner's yes.
       may declare the same hook or event: it is emitted once, and fails when their options
       differ.
     - `src/core/`: what every piece shares. `piece.ts` (the piece contracts and `PIECE_IDS`),
-      `b2c.ts` (the only module that starts `b2c`), `dw-config.ts` (the only module that
+      `b2c.ts` (the only module that starts `b2c`), `b2c-version.ts` (what `core.status` says
+      of b2c: `b2c --version`, run by `version()` with `VERSION_TIMEOUT_MS`, 100 s, read once per
+      executable (`executable()` of `CoreB2c`, the `b2cPath` setting else PATH, found on every
+      status with no process, so a b2c removed or another path is told at once) and shared by every
+      status meanwhile, one process at a time; a status waits for it at most `VERSION_WAIT_MS`
+      (3 s), then answers what is known (`checking` with nothing) and `core.changed` (`b2c`)
+      follows when the read ends with something else. **No outcome of a read starts another
+      read:** whatever it ends with (a version, `no_version`, `b2c_timeout`, `b2c_failed`, a refusal
+      before its process started) is kept as the answer for that executable, and a read starts only
+      when asked on purpose: nothing kept for the executable found now (the first status, a path
+      changed), the setup's refresh (`core.status { recheck }`), or an answer older than
+      `VERSION_TTL_MS` (15 minutes), still answered at once and read again behind it, so a b2c
+      upgraded in place is told then, or at once by the refresh. A timeout keeps a version known,
+      and with none is `b2c_timeout`, slow to answer, never not found. A read stopped, or whose
+      executable changed while it ran, keeps nothing: the status waiting asks once more for the b2c
+      found now, and one that said `checking` for it is told (`core.changed`). After `dispose()`
+      the read running is stopped and nothing is started, kept or told; a post that throws is
+      dropped), `dw-config.ts` (the only module that
       reads `dw.json`, called only by `b2c.ts`; the sandbox role reads the plain keys or the entry
       of `configs` chosen, see *Rules*), `instances.ts` (the four roles, the role guard
       with `ALLOWED_COMMANDS`, and `ALLOWED_FLAGS`), `settings.ts` (the plugin's own settings,
@@ -131,7 +148,10 @@ Changing it needs the owner's yes.
       `test-support.ts` holds the invented `dw.json` and the fake process the tests use;
       `b2c-commands-fixture.ts` lists every command of the b2c the allow list was checked
       against, for the tests that walk it.
-    - `src/protocol.ts`: the panel–worker contract (`core.status`, whose `sandbox` gives the
+    - `src/protocol.ts`: the panel–worker contract (`core.status { locale?, recheck? }`, whose
+      `b2c` is one of four states: found, with its version; `checking`, a first read of it still
+      running; `b2c_timeout`, slow to answer; or missing, with its `reason` (`b2c_not_found`,
+      `b2c_failed`, `no_version`, …); `recheck` reads b2c's version again; and whose `sandbox` gives the
       names the file lists under `configs`, the one chosen and `file`, the token of that file (a
       salted hash of its folder, never the path); `core.chooseSandbox { name | null, file }` sets
       it, refused with nothing chosen (`sandbox_not_found` for a name the file does not list,
@@ -202,8 +222,8 @@ Changing it needs the owner's yes.
       suffixes as three text fields in a `Collapsible` of the environments, folded away, its state
       a persisted atom (`SUFFIXES_OPEN_KEY`); the errors'
       interval as a `Select` and their log files as `Checkbox`es; the metadata ref as a `Switch`
-      and a text field that keeps the ref while it is off; under b2c, while it is not found or a
-      path is set, a text field for its path: empty with no example path until one is saved, then
+      and a text field that keeps the ref while it is off; under b2c, while it is not found (slow
+      to answer is not missing: a notice with *Check again*) or a path is set, a text field for its path: empty with no example path until one is saved, then
       the path saved (the home folder as `~`), still editable, and emptied and saved, `b2c` on
       PATH again; the one place the panel shows a path, the one the person typed. A text field
       (`TextField` of `ui.tsx`) keeps a draft while typing and sends it only on Enter or its
@@ -1083,7 +1103,11 @@ Changing it needs the owner's yes.
       moment. Only an operation followed over several calls names it (a sandbox start or stop,
       a deletion), so a focus change in between does not give it another file. Only the folder
       of a local workspace Orca lists (`knownRoots`), or the main checkout of one, may be named;
-      any other is refused with `config_root_refused` before anything is read. The key suffixes a
+      any other is refused with `config_root_refused` before anything is read. A command that
+      needs no role (`--version`, `docs`) gets no credentials and reads no `dw.json` and no
+      project's settings (a folder it names is still checked against `knownRoots`, and what it
+      prints is masked with every value read before it), so it runs while Orca cannot yet tell the
+      project. The key suffixes a
       read uses are those of the project of the folder read (`settings.suffixes({ configRoot })`),
       never of the one worked on at that moment; a folder whose project cannot be told reads
       nothing (`settings_unavailable`).
@@ -1190,7 +1214,7 @@ one per delivered piece with `hasView` and then *Setup*; it wraps onto a second 
 narrow. Under it, the status line: one chip per environment (`SBX`, `DEV`, `STG`, `PRD`), each a
 small ghost button with an icon for its state (check ready, warning incomplete, minus not
 configured), its state in the tooltip, opening *Setup*; a `b2c` chip only when `b2c` is missing
-(its version is in *Setup*, never here); and, only when something is wrong, a badge saying what
+(a cross) or slow to answer (a warning; its version is in *Setup*, never here); and, only when something is wrong, a badge saying what
 in two or three words with a button to *Setup*. Then the open view: the piece's
 `render(locale)`, or *Setup*. A piece not delivered is not shown; one with no view (`isml`) is
 only listed in *Setup*. Write a view only with the blocks of `src/panel/ui.tsx` and Orca's own
@@ -1330,7 +1354,7 @@ control, ASCII boxes).
   to the commands, needs the owner's approval in Orca again; a phase that needs more stops.
 - **Captures:** `orca plugin shot . --scenario <name> --json` draws a scenario of
   `src/panel/checks.ts` (core's `found`, `configured`, `missing`, `invalidConfig`,
-  `settings`, `settingsSuffixes`, `b2cNotFound`, `b2cPathSaved` (an invented path, plainly a
+  `settings`, `settingsSuffixes`, `b2cNotFound`, `b2cSlow`, `b2cPathSaved` (an invented path, plainly a
   fixture), `settingsNotKept`, `keptWorkspace`,
   `uploadingWorkspace`, the `selector…` ones and `workerTimeout`, plus each piece's, drawn over a ready setup, each on
   the view it names) with the worker on a stand-in host, without loading the plugin, into

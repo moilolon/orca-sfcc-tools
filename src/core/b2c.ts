@@ -254,8 +254,11 @@ export type B2c = {
    * always read, whether or not the caller listens, so the process never blocks on a full pipe.
    */
   start(args: readonly string[], options?: StartOptions): Promise<Running>
-  /** b2c's version, `null` when it answers something unexpected. */
-  version(): Promise<string | null>
+  /**
+   * b2c's version, `null` when it answers something unexpected. One process each call, stopped
+   * after `VERSION_TIMEOUT_MS` or when `signal` aborts: src/core/b2c-version.ts keeps what it read.
+   */
+  version(options?: { signal?: AbortSignal }): Promise<string | null>
   /** The state of dw.json and of each role. The only thing the rest of the plugin learns of it. */
   instances(options?: ConfigChoice): Promise<InstancesState>
   /**
@@ -333,6 +336,13 @@ export type B2cDeps = {
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000
+/**
+ * How long `b2c --version` may run. Nobody waits for it past a few seconds (a status answers what
+ * is known, src/core/b2c-version.ts), and one runs at a time, so it only bounds how long a process
+ * that hangs is left: room for three times the slowest answer seen through a shim on a loaded
+ * machine (about 35 s), where the 30 s it had cut such an answer short.
+ */
+export const VERSION_TIMEOUT_MS = 100_000
 const DEFAULT_PIPE_GRACE_MS = 1_000
 /** More output than this from one command is cut. */
 const MAX_OUTPUT_CHARS = 32 * 1024 * 1024
@@ -1035,7 +1045,13 @@ function codeOfThrown(error: unknown): string {
 // ---------------------------------------------------------------------------------------------
 // The runner
 
-export function createB2c(deps: B2cDeps): B2c {
+/**
+ * What core holds beside what a piece is given: the executable the b2c to run is, found as a call
+ * would find it (the `b2cPath` setting, else PATH and PATHEXT) without starting it; null with none.
+ */
+export type CoreB2c = B2c & { executable(): Promise<string | null> }
+
+export function createB2c(deps: B2cDeps): CoreB2c {
   const platform = deps.platform ?? process.platform
   const baseEnv = deps.env ?? process.env
   const spawn: Spawner = deps.spawn ?? ((file, args, options) => nodeSpawn(file, args, options))
@@ -1135,12 +1151,17 @@ export function createB2c(deps: B2cDeps): B2c {
     // `--version` is a command of its own, not a flag any other command may carry.
     const flagAt = commandOf(args) === '--version' ? -1 : refusedFlag(args)
     if (flagAt !== -1) throw new B2cError('flag_not_allowed', { argument: flagAt })
-    const config = await readConfig(options)
-    const known = valuesOf(config)
+    // A command that needs no role (`--version`, `docs`) gets no credentials, so it needs nothing of
+    // a dw.json: no file is read for it, nor the project's settings (which Orca may not be able to
+    // tell yet, at the worker's start). A folder it names is still refused unless Orca lists it, and
+    // what it prints is masked with every value read so far, as before.
+    if (!verdict.needsRole && typeof options.configRoot === 'string') await checkRoot(options.configRoot)
+    const config = verdict.needsRole ? await readConfig(options) : null
     const mask = masker.mask
     let vars: B2cEnvironment = {}
     let clientAuthMethod: ClientAuthMethod | undefined
-    if (verdict.needsRole && role) {
+    if (config && role) {
+      const known = valuesOf(config)
       if (config.state === 'invalid') throw new B2cError('config_invalid')
       const own = config.roles[role]
       if (own.state === 'absent') throw new B2cError('role_not_configured')
@@ -1188,7 +1209,7 @@ export function createB2c(deps: B2cDeps): B2c {
     return (await isDirectory(prepared.cwd)) ? 'b2c_not_found' : 'cwd_not_found'
   }
 
-  const api: B2c = {
+  const api: CoreB2c = {
     async run(args, options = {}) {
       let prepared: Prepared
       try {
@@ -1350,9 +1371,13 @@ export function createB2c(deps: B2cDeps): B2c {
       }
     },
 
-    async version() {
-      const result = await api.run(['--version'], { timeoutMs: 30_000 })
+    async version(options = {}) {
+      const result = await api.run(['--version'], { timeoutMs: VERSION_TIMEOUT_MS, ...(options.signal ? { signal: options.signal } : {}) })
       return parseVersion(result.stdout)
+    },
+
+    async executable() {
+      return resolveExecutable(await deps.settings.b2cPath(), { platform, env: baseEnv, isFile })
     },
 
     async instances(options = {}) {
