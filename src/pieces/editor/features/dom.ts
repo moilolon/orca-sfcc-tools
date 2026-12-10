@@ -3,8 +3,10 @@
 // a hint) and its underline layer. Clicks are taken in the capture phase on the surface's root, and
 // keys through the surface's key handlers (`addKeyHandler`, as 7.3's F9), before the surface's own
 // commands and only when a feature wants them. The pointer pop-up is one box: while a thread is
-// halted, the debugger's value first (`setValueSource`), the language hover under it. Every text is set
-// with `textContent`: nothing the engine answers is read as HTML. Nothing is logged or stored.
+// halted, the debugger's value first (`setValueSource`), the language hover under it; the value and the
+// signature stay put while the rest scrolls under them (`drawHover`). Every text is set
+// with `textContent`: nothing the engine answers is read as HTML, a description's blocks
+// (markdown.ts) included. Nothing is logged or stored.
 import type { OrcaFrameApi } from 'orca/frame'
 import type { Language } from '../highlight/language'
 import type { IdentityStore } from '../identity'
@@ -16,9 +18,86 @@ import { fileFor, QueryDocument } from './document'
 import { Features } from './features'
 import { HOVER_DELAY_MS } from './hover'
 import type { KeyPress } from './keys'
+import type { Block } from './markdown'
 import { frameRequests, type EngineRequests } from './requests'
 import type { FeatureUi, HintView, HoverView, ListView, Section, SignatureView, ValueAt } from './ui'
 import { word } from './words'
+
+/** What drawing sections needs of a document: the frame's `document`, or a stand-in in a test. */
+export interface DrawDocument<E extends DrawElement> {
+  createElement(tag: 'div' | 'code'): E
+  createTextNode(text: string): object
+}
+
+/** What drawing sections needs of an element. */
+export interface DrawElement {
+  className: string
+  textContent: string | null
+  appendChild(child: object): unknown
+}
+
+/**
+ * Sections drawn as elements, every text with `textContent` or a text node: a section with blocks
+ * (a description read by markdown.ts) as its paragraphs, list items and code, each run of code in
+ * a `code` span; any other as one line in its tone.
+ */
+export function drawSections<E extends DrawElement>(doc: DrawDocument<E>, sections: readonly Section[]): E {
+  const box = doc.createElement('div')
+  box.className = 'ed-sections'
+  for (const section of sections) {
+    if (section.blocks) {
+      box.appendChild(drawBlocks(doc, section.blocks))
+      continue
+    }
+    const line = doc.createElement('div')
+    line.className = section.tone === 'code' ? 'ed-code' : section.tone === 'muted' ? 'ed-muted' : section.tone === 'text' ? '' : `ed-tone-${section.tone}`
+    line.textContent = section.text
+    box.appendChild(line)
+  }
+  return box
+}
+
+/**
+ * A hover's sections as two parts in one box (`ed-hover-parts`): a head that never scrolls (the
+ * first `fixed`: the value and the signature) over a body that scrolls (the rest). A part with
+ * nothing in it is not drawn, so a hover with no description is drawn as before.
+ */
+export function drawHover<E extends DrawElement>(doc: DrawDocument<E>, sections: readonly Section[], fixed: number): E {
+  const parts = doc.createElement('div')
+  parts.className = 'ed-hover-parts'
+  const split = Math.max(0, Math.min(fixed, sections.length))
+  if (split > 0) {
+    const head = drawSections(doc, sections.slice(0, split))
+    head.className = 'ed-sections ed-hover-head'
+    parts.appendChild(head)
+  }
+  if (split < sections.length) {
+    const body = drawSections(doc, sections.slice(split))
+    body.className = 'ed-sections ed-hover-body'
+    parts.appendChild(body)
+  }
+  return parts
+}
+
+/** A description's blocks: paragraphs, list items and code, each run's text as a text node or a code span. */
+function drawBlocks<E extends DrawElement>(doc: DrawDocument<E>, blocks: readonly Block[]): E {
+  const box = doc.createElement('div')
+  box.className = 'ed-doc'
+  for (const block of blocks) {
+    const element = doc.createElement('div')
+    element.className = block.kind === 'code' ? 'ed-doc-code' : block.kind === 'item' ? 'ed-doc-item' : 'ed-doc-p'
+    for (const run of block.runs) {
+      if (run.code && block.kind !== 'code') {
+        const code = doc.createElement('code')
+        code.className = 'ed-doc-run'
+        code.textContent = run.text
+        element.appendChild(code)
+      } else element.appendChild(doc.createTextNode(run.text))
+    }
+    box.appendChild(element)
+  }
+  return box
+}
 
 /** The answers' times kept per feature, for a live check (`latency()`). */
 export const KEPT_TIMES = 50
@@ -62,9 +141,20 @@ ${popupWidths}
 .ed-row.ed-deprecated .ed-label { text-decoration: line-through; }
 .ed-row:hover { background: color-mix(in srgb, var(--orca-accent, #eef1f4) 60%, transparent); }
 .ed-row.ed-selected { background: var(--orca-accent, #eef1f4); color: var(--orca-accent-foreground, inherit); }
-.ed-sections { padding: 6px 8px; max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
+.ed-sections { padding: 6px 8px; max-height: 260px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 3px; }
 .ed-list .ed-sections { border-top: 1px solid var(--orca-border, #d1d9e0); }
+.ed-hover-parts { display: flex; flex-direction: column; max-height: 260px; }
+.ed-hover-parts > .ed-sections { max-height: none; min-height: 0; }
+.ed-hover-parts > .ed-hover-head { flex: none; max-height: 130px; }
+.ed-hover-parts > .ed-hover-body { flex: 1 1 auto; }
+.ed-hover-head:not(:last-child) { padding-bottom: 0; }
+.ed-hover-head + .ed-hover-body { padding-top: 3px; }
 .ed-sections > div { white-space: pre-wrap; overflow-wrap: break-word; }
+.ed-sections > .ed-doc { white-space: normal; display: flex; flex-direction: column; gap: 4px; }
+.ed-doc-item { position: relative; padding-left: 12px; }
+.ed-doc-item::before { content: ''; position: absolute; left: 3px; top: 0.62em; width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: 0.7; }
+.ed-doc-code { font-family: var(--ed-font); white-space: pre-wrap; padding: 3px 6px; border-radius: 3px; background: var(--orca-muted, #f6f8fa); }
+.ed-doc-run { font-family: var(--ed-font); font-size: 0.95em; padding: 0 3px; border-radius: 3px; background: var(--orca-muted, #f6f8fa); }
 .ed-tone-error, .ed-tone-warning, .ed-tone-info { padding-left: 14px; position: relative; }
 .ed-tone-error::before, .ed-tone-warning::before, .ed-tone-info::before { content: ''; position: absolute; left: 0; top: 0.45em; width: 8px; height: 8px; border-radius: 50%; }
 .ed-tone-error::before { background: var(--ed-error); } .ed-tone-warning::before { background: var(--ed-warning); } .ed-tone-info::before { background: var(--ed-info); }
@@ -144,16 +234,22 @@ export class PopupLayer implements FeatureUi {
     for (const [name, { anchor, below }] of this.anchors) this.place(name, anchor, below)
   }
 
-  private sections(sections: readonly Section[]): HTMLDivElement {
-    const box = document.createElement('div')
-    box.className = 'ed-sections'
-    for (const section of sections) {
-      const line = document.createElement('div')
-      line.className = section.tone === 'code' ? 'ed-code' : section.tone === 'muted' ? 'ed-muted' : section.tone === 'text' ? '' : `ed-tone-${section.tone}`
-      line.textContent = section.text
-      box.appendChild(line)
-    }
-    return box
+  private sections(sections: readonly Section[]): HTMLElement {
+    return drawSections(document, sections)
+  }
+
+  /** The button that opens a documentation page outside Orca, in a row of its own; none without a shell. */
+  private documentation(link: string | null | undefined): HTMLDivElement | null {
+    const shell = this.api.shell
+    if (!link || !shell) return null
+    const open = document.createElement('button')
+    open.type = 'button'
+    open.textContent = word(this.api.locale, 'documentation')
+    open.addEventListener('click', () => void shell.openExternal(link).catch(() => undefined))
+    const footer = document.createElement('div')
+    footer.className = 'ed-sections'
+    footer.appendChild(open)
+    return footer
   }
 
   list(view: ListView | null): void {
@@ -197,6 +293,8 @@ export class PopupLayer implements FeatureUi {
     })
     children.push(rows)
     if (view.description && view.description.length > 0) children.push(this.sections(view.description))
+    const documentation = this.documentation(view.link)
+    if (documentation) children.push(documentation)
     element.replaceChildren(...children)
     element.hidden = false
     ;(selected as HTMLElement | null)?.scrollIntoView({ block: 'nearest' })
@@ -206,19 +304,9 @@ export class PopupLayer implements FeatureUi {
   hover(view: HoverView | null): void {
     if (!view) return this.hide('hover')
     const element = this.element('hover')
-    const children: HTMLElement[] = [this.sections(view.sections)]
-    const shell = this.api.shell
-    if (view.link && shell) {
-      const link = view.link
-      const open = document.createElement('button')
-      open.type = 'button'
-      open.textContent = word(this.api.locale, 'documentation')
-      open.addEventListener('click', () => void shell.openExternal(link).catch(() => undefined))
-      const footer = document.createElement('div')
-      footer.className = 'ed-sections'
-      footer.appendChild(open)
-      children.push(footer)
-    }
+    const children: HTMLElement[] = [drawHover(document, view.sections, view.fixed)]
+    const documentation = this.documentation(view.link)
+    if (documentation) children.push(documentation)
     element.replaceChildren(...children)
     element.hidden = false
     element.setAttribute('role', 'tooltip')

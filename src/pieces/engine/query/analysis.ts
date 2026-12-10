@@ -32,6 +32,8 @@ export type Analysis = {
   /** A template's document; null for a script. */
   document: IsmlDocument | null
   fragments: TemplateFragment[]
+  /** The comments of its JavaScript, in source order. */
+  comments: Comment[]
   facts: ScriptFacts
   /** Each use, by the offset it starts at. */
   references: Map<number, Reference>
@@ -61,7 +63,7 @@ export type Analysis = {
 /** Reads a file's text once for every query on it. Never throws. */
 export function analyse(path: string, text: string): Analysis {
   const kind = fileKind(path) ?? 'script'
-  const base = { kind, path, text, roots: [] as Root[], document: null as IsmlDocument | null, fragments: [] as TemplateFragment[] }
+  const base = { kind, path, text, roots: [] as Root[], document: null as IsmlDocument | null, fragments: [] as TemplateFragment[], comments: [] as Comment[] }
   const skipped = text.length > MAX_PARSED_CHARACTERS
   let facts: ScriptFacts
   if (skipped) {
@@ -72,11 +74,13 @@ export function analyse(path: string, text: string): Analysis {
     base.document = parsed.document
     base.fragments = script.fragments
     base.roots = script.fragments.map((fragment) => ({ node: fragment.node, start: fragment.start, end: fragment.end }))
+    base.comments = script.comments
     facts = script.facts
   } else {
-    const program = parseScript(text).program
-    base.roots = [{ node: program, start: 0, end: text.length }]
-    facts = scriptFacts(program)
+    const parsed = parseScript(text)
+    base.roots = [{ node: parsed.program, start: 0, end: text.length }]
+    base.comments = parsed.comments
+    facts = scriptFacts(parsed.program)
   }
   const analysis: Analysis = {
     ...base,

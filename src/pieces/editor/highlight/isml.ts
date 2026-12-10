@@ -5,13 +5,16 @@
 // reads a whole template; a highlighter needs a state per line, so this follows its rules where a
 // line can: an unclosed `${` ends before a line that starts with a tag.
 //
+// Orca's editor has no grammar for a template; its colours follow HTML's there (Monaco's
+// `delimiter.html`, `attribute.value`), an ISML tag a tag's in bold.
+//
 // The state is a stack of frames, outermost first, then `|` and the JavaScript state of the top
 // frame when it holds code: `x` text, `h` an HTML comment, `k` an `<iscomment>` body, `g<kind>`
 // inside a tag (`h` HTML, `i` ISML, `c` iscomment, `s` isscript, `S` script, `y` style, and `/`
 // before the kind for an end tag), `q"` or `q'` a quoted value, `e` a `${…}`, `j` an
 // `<isscript>` body, `J` a `<script>` body, `Y` a `<style>` body.
 import { lexJs, JS_INITIAL } from './js'
-import { C, push, type LineLexer, type LineTokens } from './tokens'
+import { C, HTML_DELIM, push, type LineLexer, type LineTokens } from './tokens'
 
 /** Frames deeper than this are not opened (a value inside a tag inside a value, …). */
 const MAX_FRAMES = 12
@@ -78,7 +81,7 @@ export function lexIsmlLine(text: string, state: string): { tokens: LineTokens; 
     const match = NAME.exec(text)
     if (!match) return false
     const name = match[0].toLowerCase()
-    push(out, i, nameAt, C.punct)
+    push(out, i, nameAt, HTML_DELIM)
     push(out, nameAt, nameAt + match[0].length, name.startsWith('is') ? C.istag : C.tag)
     i = nameAt + match[0].length
     const kind = kindOf(name)
@@ -167,20 +170,20 @@ export function lexIsmlLine(text: string, state: string): { tokens: LineTokens; 
         if (c === 60 && (startsWithIgnoringCase(text, p + 1, 'is') || startsWithIgnoringCase(text, p + 1, '/is'))) break
         p++
       }
-      push(out, i, p, C.string)
+      push(out, i, p, C.value)
       i = p
       if (i >= n) break
       const c = text.charCodeAt(i)
       if (c === quote) {
-        push(out, i, i + 1, C.string)
+        push(out, i, i + 1, C.value)
         i++
         close()
       } else if (c === 36) {
         push(out, i, i + 2, C.expr)
         i += 2
-        if (!open('e', JS_INITIAL + 'e')) push(out, i, n, C.string), (i = n)
+        if (!open('e', JS_INITIAL + 'e')) push(out, i, n, C.value), (i = n)
       } else if (!openTag()) {
-        push(out, i, i + 1, C.string)
+        push(out, i, i + 1, C.value)
         i++
       }
       continue
@@ -193,7 +196,7 @@ export function lexIsmlLine(text: string, state: string): { tokens: LineTokens; 
     }
     if (c === 62 /* > */ || (c === 47 && text.charCodeAt(i + 1) === 62)) {
       const selfClosing = c === 47
-      push(out, i, i + (selfClosing ? 2 : 1), C.punct)
+      push(out, i, i + (selfClosing ? 2 : 1), HTML_DELIM)
       i += selfClosing ? 2 : 1
       const kind = frame.slice(1)
       close()
@@ -213,12 +216,12 @@ export function lexIsmlLine(text: string, state: string): { tokens: LineTokens; 
     }
     if (c === 60 && (startsWithIgnoringCase(text, i + 1, 'is') || startsWithIgnoringCase(text, i + 1, '/is')) && openTag()) continue
     if (c === 61 /* = */) {
-      push(out, i, i + 1, C.punct)
+      push(out, i, i + 1, HTML_DELIM)
       i++
       continue
     }
     if (c === 34 || c === 39) {
-      push(out, i, i + 1, C.string)
+      push(out, i, i + 1, C.value)
       i++
       open('q' + String.fromCharCode(c))
       continue
@@ -232,8 +235,8 @@ export function lexIsmlLine(text: string, state: string): { tokens: LineTokens; 
       p++
     }
     if (p === i) p = i + 1
-    const afterEquals = out.length >= 3 && out[out.length - 1] === C.punct && text.charCodeAt(out[out.length - 2] - 1) === 61 && out[out.length - 2] === i
-    push(out, i, p, afterEquals ? C.string : C.attr)
+    const afterEquals = out.length >= 3 && out[out.length - 1] === HTML_DELIM && text.charCodeAt(out[out.length - 2] - 1) === 61 && out[out.length - 2] === i
+    push(out, i, p, afterEquals ? C.value : C.attr)
     i = p
   }
   return { tokens: out, state: frameStack.join(' ') + '|' + js }

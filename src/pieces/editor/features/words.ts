@@ -2,17 +2,33 @@
 // entries, a problem's code and names), worded here from the engine's own texts
 // (src/pieces/engine/i18n.ts) and the editor's (../i18n.ts). Pure: no DOM, no Orca.
 import { t } from '../../../core/i18n'
-import { messages as engineMessages, problemMessage, type EngineMessageKey } from '../../engine/i18n'
+import { messages as engineMessages, ismlTagDescription, problemMessage, type EngineMessageKey } from '../../engine/i18n'
 import type { CompletionKind, EngineHoverResult, Problem, Target } from '../../engine/protocol'
 import { messages } from '../i18n'
+import { blocksText, cutAtBlock, firstBlock, readMarkdown } from './markdown'
 import type { ListItemView, Section } from './ui'
 
 export type EditorWord = keyof (typeof messages)['en']
 
 /** The most entries a hover lists of one kind (copies, definitions, steps); the rest are counted. */
 export const HOVER_ENTRIES = 8
-/** The longest description, JSDoc or value a pop-up shows. */
+/** The longest JSDoc, value or short description a pop-up shows, in characters of its words. */
 export const MAX_TEXT = 900
+/**
+ * The longest `dw.*` description a hover shows, in characters of its words, cut at a block's end.
+ * Measured on Script API 26.10 (505 pages, 8,515 class and member sections), the largest drawn is
+ * 10,340 characters in 42 blocks (a member of `dw.crypto.Cipher`), the largest class's 7,169: so
+ * every section shows whole today, with half as much again to grow, while a page that grew without
+ * bound still draws at once.
+ */
+export const MAX_DESCRIPTION = 16_000
+/**
+ * The most blocks a hover's description draws, cut at a block's end too. Characters alone would
+ * bound them only loosely (every block holds at least one, so 16,000 one-letter items could pass):
+ * each block is an element and each run one more. The most blocks of a section of Script API 26.10
+ * is 113 (`dw.order.OrderMgr.searchOrders`), so every section shows whole today.
+ */
+export const MAX_DESCRIPTION_BLOCKS = 400
 
 export const word = (locale: string, key: EditorWord, vars?: Record<string, string | number>): string => t(messages, locale, key, vars)
 export const engineWord = (locale: string, key: EngineMessageKey, vars?: Record<string, string | number>): string => t(engineMessages, locale, key, vars)
@@ -25,6 +41,25 @@ function engineCode(locale: string, code: string, fallback: EngineMessageKey): s
 const cut = (text: string, max = MAX_TEXT): string => {
   const plain = text.replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
   return plain.length <= max ? plain : `${plain.slice(0, max - 1).trimEnd()}…`
+}
+
+/**
+ * A `dw.*` description, read whole from its Markdown: whole, cut at a block's end past
+ * `MAX_DESCRIPTION` or `MAX_DESCRIPTION_BLOCKS` (a hover's, which scrolls), or (`brief`) its first
+ * block only, within `MAX_TEXT` (a completion item's). Null when it holds no words. Whatever the
+ * text, it is drawn: should reading it ever fail, its plain text is shown.
+ */
+export function descriptionSection(markdown: string, brief = false): Section | null {
+  let blocks: ReturnType<typeof readMarkdown>
+  try {
+    const read = readMarkdown(markdown)
+    blocks = brief ? firstBlock(read, MAX_TEXT) : cutAtBlock(read, MAX_DESCRIPTION, MAX_DESCRIPTION_BLOCKS)
+  } catch {
+    const plain = cut(markdown.replace(/\s+/g, ' '), brief ? MAX_TEXT : MAX_DESCRIPTION)
+    blocks = plain ? [{ kind: 'paragraph', runs: [{ text: plain, code: false }] }] : []
+  }
+  const text = blocksText(blocks)
+  return text ? { tone: 'text', text, blocks } : null
 }
 
 export const fileName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
@@ -56,12 +91,13 @@ function copy(locale: string, storefront: string | null, path: string | null): S
 
 /**
  * A hover's sections. `describing`: the description of a `dw.*` class or member is still being
- * read, and comes in a later answer.
+ * read, and comes in a later answer. `brief`: its first paragraph only, for a completion item.
  */
-export function hoverSections(locale: string, hover: EngineHoverResult, describing = false): Section[] {
+export function hoverSections(locale: string, hover: EngineHoverResult, describing = false, brief = false): Section[] {
   const out: Section[] = []
   const description = (): void => {
-    if (hover.description) out.push({ tone: 'text', text: cut(hover.description) })
+    const read = hover.description ? descriptionSection(hover.description, brief) : null
+    if (read) out.push(read)
     else if (describing) out.push({ tone: 'muted', text: word(locale, 'readingDescription') })
     else if (hover.descriptionError) out.push({ tone: 'muted', text: engineCode(locale, hover.descriptionError, 'describe_failed') })
   }
@@ -151,6 +187,8 @@ export function hoverSections(locale: string, hover: EngineHoverResult, describi
     }
     case 'tag': {
       out.push({ tone: 'code', text: `<${hover.name}>` })
+      const line = hover.custom ? null : ismlTagDescription(locale, hover.name)
+      if (line) out.push({ tone: 'text', text: line })
       if (hover.attributes.length > 0) out.push({ tone: 'muted', text: word(locale, 'attributes', { names: hover.attributes.slice(0, 20).join(', ') }) })
       if (hover.custom && hover.template) out.push({ tone: 'muted', text: word(locale, 'customTag', { template: hover.template }) })
       out.push(...capped(locale, hover.copies, (entry) => [copy(locale, entry.storefront, entry.path)]))

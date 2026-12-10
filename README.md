@@ -53,6 +53,11 @@ view that says what is missing and how to fix it.
   workspace's cartridges on this machine, with no `b2c`. A git ref of your metadata, while it
   is on, adds its `meta/*.xml` (the checkout's definition wins per attribute), and gives the
   storefronts' cartridge paths when the checkout holds no site archive.
+- **Colours like Orca's own editor.** The editor colours a script, an `.xml` and a
+  `.properties` as Orca's editor does with its default colours, light or dark as Orca is, and a
+  template after HTML's. A `dw.*` description is shown as text, with its links' words; every
+  ISML tag is offered with a line on it and its page in Salesforce's documentation, and an empty
+  `${` offers `pdict`, `Resource`, `URLUtils` and the template's own names.
 - **No build.** Orca loads the `.ts` and `.tsx` files as written.
 
 ### 🔐 Credentials

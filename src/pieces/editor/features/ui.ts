@@ -2,9 +2,14 @@
 // Node), and dom.ts draws it in the surface's pop-up layer and underline layer.
 import type { Pos } from '../surface/buffer'
 import type { Underline } from '../surface/view'
+import type { Block } from './markdown'
 
-/** A line of a pop-up: code (a signature, a name), text, a muted note, or a problem by its severity. */
-export type Section = { tone: 'code' | 'text' | 'muted' | 'error' | 'warning' | 'info'; text: string }
+/**
+ * A line of a pop-up: code (a signature, a name), text, a muted note, or a problem by its severity.
+ * A description read from Markdown (markdown.ts) holds its `blocks`, drawn in place of `text`,
+ * which is then their words for a test.
+ */
+export type Section = { tone: 'code' | 'text' | 'muted' | 'error' | 'warning' | 'info'; text: string; blocks?: Block[] }
 
 export type ListItemView = {
   label: string
@@ -25,14 +30,17 @@ export type ListView = {
   selected: number
   /** The selected completion item's description, once read. */
   description: Section[] | null
+  /** The documentation page of the selected completion item, once its description is read. */
+  link?: string | null
 }
 
 /**
  * The one pointer pop-up over a range: while a thread is halted, the debugger's value of the name
  * first; then what the engine says of it, and the problems there. `label` names it for a screen
- * reader when it holds a value.
+ * reader when it holds a value. The first `fixed` sections (the value and the signature) stay above
+ * the part that scrolls; the rest (the description, the problems) scroll under them.
  */
-export type HoverView = { anchor: Pos; sections: Section[]; link: string | null; label: string | null }
+export type HoverView = { anchor: Pos; sections: Section[]; fixed: number; link: string | null; label: string | null }
 
 /** A debugger value at a place while a thread is halted (7.3): its range in the text, a label and its lines. */
 export type DebugValue = { from: number; to: number; label: string; sections: Section[] }

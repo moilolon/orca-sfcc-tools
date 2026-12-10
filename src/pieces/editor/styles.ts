@@ -1,20 +1,77 @@
 // The editor frame's stylesheet. Chrome comes from Orca's theme variables (`--orca-*`, updated in
 // place on a theme change, with `light` or `dark` on <html>); the syntax colours are the editor's
-// own, one set per scheme; the font, size, weight and line height come from Orca's editor
-// typography (`--ed-*`, set by the view).
+// own, one set per scheme (`SYNTAX_COLOURS`); the font, size, weight and line height come from
+// Orca's editor typography (`--ed-*`, set by the view).
+import { CLASSES, type TokenClass } from './highlight/tokens'
+
+/**
+ * The colour of each class of the highlighter, per scheme: those Orca's own editor gives the same
+ * token with its default colours (Monaco's `vs` for the light scheme, `vs-dark` for the dark one),
+ * as spike S12 found them; a frame cannot read them (docs/plan.md, S12). Plain text is Orca's
+ * foreground, the one token colour that follows Orca's theme. A class Monaco has no counterpart
+ * for takes the nearest one's: `literal` a keyword's, `istag` a tag's (in bold), `expr` (`${ }`,
+ * `{0}`) a script's delimiter, `escape` a string's, `meta` a metatag's. A person whose Orca takes
+ * the editor's colours from the terminal sees other colours there.
+ */
+export const SYNTAX_COLOURS: { readonly light: Readonly<Record<TokenClass, string>>; readonly dark: Readonly<Record<TokenClass, string>> } = {
+  light: {
+    plain: 'var(--orca-foreground, #000000)',
+    comment: '#008000',
+    string: '#a31515',
+    keyword: '#0000ff',
+    literal: '#0000ff',
+    number: '#098658',
+    punct: '#000000',
+    regex: '#800000',
+    tag: '#800000',
+    istag: '#800000',
+    attr: '#ff0000',
+    expr: '#000000',
+    key: '#863b00',
+    escape: '#a31515',
+    meta: '#808080',
+    type: '#008080',
+    value: '#0000ff',
+    'html-delim': '#383838',
+    'xml-delim': '#0000ff'
+  },
+  dark: {
+    plain: 'var(--orca-foreground, #d4d4d4)',
+    comment: '#608b4e',
+    string: '#ce9178',
+    keyword: '#569cd6',
+    literal: '#569cd6',
+    number: '#b5cea8',
+    punct: '#dcdcdc',
+    regex: '#b46695',
+    tag: '#569cd6',
+    istag: '#569cd6',
+    attr: '#9cdcfe',
+    expr: '#dcdcdc',
+    key: '#9cdcfe',
+    escape: '#ce9178',
+    meta: '#569cd6',
+    type: '#3dc9b0',
+    value: '#ce9178',
+    'html-delim': '#808080',
+    'xml-delim': '#808080'
+  }
+}
+
+/** Each class's colour as a variable of the scheme's block. */
+const colourVariables = (scheme: 'light' | 'dark'): string => CLASSES.map((cls) => `--t-${cls}: ${SYNTAX_COLOURS[scheme][cls]};`).join(' ')
+
+/** Each class coloured by its variable; an ISML tag in bold, nothing in italics. */
+const tokenRules = CLASSES.map((cls) => `.t-${cls} { color: var(--t-${cls});${cls === 'istag' ? ' font-weight: 600;' : ''} }`).join(' ')
 
 export const STYLES = `
 :root {
-  --t-comment: #6a737d; --t-string: #0a3069; --t-keyword: #cf222e; --t-literal: #0550ae;
-  --t-number: #0550ae; --t-punct: #57606a; --t-regex: #116329; --t-tag: #116329; --t-istag: #8250df;
-  --t-attr: #0550ae; --t-expr: #cf222e; --t-key: #953800; --t-escape: #0550ae; --t-meta: #6e7781;
+  ${colourVariables('light')}
   --ed-mark-breakpoint: #d1242f; --ed-stopped: #bf8700;
   --ed-error: #d1242f; --ed-warning: #bf8700; --ed-info: #0969da;
 }
 html.dark {
-  --t-comment: #8b949e; --t-string: #a5d6ff; --t-keyword: #ff7b72; --t-literal: #79c0ff;
-  --t-number: #79c0ff; --t-punct: #8b949e; --t-regex: #7ee787; --t-tag: #7ee787; --t-istag: #d2a8ff;
-  --t-attr: #79c0ff; --t-expr: #ff7b72; --t-key: #ffa657; --t-escape: #79c0ff; --t-meta: #8b949e;
+  ${colourVariables('dark')}
   --ed-mark-breakpoint: #f85149; --ed-stopped: #d29922;
   --ed-error: #f85149; --ed-warning: #d29922; --ed-info: #58a6ff;
 }
@@ -72,8 +129,5 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--orca-b
 .ed-input { position: absolute; left: 0; top: 0; width: 1px; height: var(--ed-line); padding: 0; border: 0; margin: 0; outline: none; resize: none; overflow: hidden; opacity: 0; font: inherit; white-space: pre; z-index: -1; }
 .ed-probe { position: absolute; visibility: hidden; white-space: pre; }
 .ed-popups { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 10; font-family: var(--orca-font-sans, system-ui, sans-serif); }
-.t-comment { color: var(--t-comment); font-style: italic; } .t-string { color: var(--t-string); } .t-keyword { color: var(--t-keyword); }
-.t-literal { color: var(--t-literal); } .t-number { color: var(--t-number); } .t-punct { color: var(--t-punct); } .t-regex { color: var(--t-regex); }
-.t-tag { color: var(--t-tag); } .t-istag { color: var(--t-istag); font-weight: 600; } .t-attr { color: var(--t-attr); } .t-expr { color: var(--t-expr); }
-.t-key { color: var(--t-key); } .t-escape { color: var(--t-escape); } .t-meta { color: var(--t-meta); }
+${tokenRules}
 `
