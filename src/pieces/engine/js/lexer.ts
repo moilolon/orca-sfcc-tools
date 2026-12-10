@@ -1,8 +1,9 @@
 // The JavaScript lexer. It never throws: what it cannot read becomes an `invalid` token or a
 // token cut short, with a problem. A `/` is scanned as a punctuator; the parser, which knows when
 // an expression may start, asks for `rescanRegex` there, and for `rescanTemplate` when a `}`
-// closes a `${…}` of a template. `tokenize` reads a whole text without a parser (for
-// highlighting), choosing regex or division from the token before. Pure: no Node, no Orca.
+// closes a `${…}` of a template. `tokenize` reads a whole text without a parser (for folding and
+// the matching bracket), and the highlighter a line at a time, both choosing regex or division
+// with `SlashReader`, from the tokens before. Pure: no Node, no Orca.
 import type { Comment, Problem, ProblemCode } from './ast'
 import { countWork } from '../work'
 
@@ -471,38 +472,264 @@ export class Lexer {
 
 // Keywords that are values: a `/` after them divides.
 const VALUE_KEYWORDS = new Set(['this', 'super', 'null', 'true', 'false'])
+// Keywords whose `(…)` is a statement's head: a statement follows its `)`.
+const HEAD_KEYWORDS = new Set(['if', 'while', 'for', 'with'])
+// Keywords a statement follows (a `{` after them opens a block).
+const BEFORE_STATEMENT = new Set(['else', 'do', 'try', 'finally'])
+// Keywords an expression follows (a `{` after them opens an object).
+const BEFORE_EXPRESSION = new Set(['return', 'typeof', 'case', 'in', 'instanceof', 'new', 'delete', 'void', 'throw', 'extends'])
+
+/** Whether a statement starts at a place: `yes`, `no` (an expression does) or `unknown`. */
+export type StatementStart = 'yes' | 'no' | 'unknown'
 
 /**
- * Every token of `text`, comments included, in order, without a parser: for highlighting. A `/`
- * is a regex where an operand may start (after an operator, an opening bracket, a keyword such as
- * `return`, or at the start), a division otherwise.
+ * What an open brace is: `block` holds statements and a statement follows it (a block, a function
+ * declaration's body); `body` holds statements and an operator follows it (a function expression's
+ * body, an arrow's); `object` an object literal; `template` a template literal's `${`; `unknown`
+ * when the tokens before it cannot tell.
  */
-export function tokenize(text: string, start = 0, end = text.length): { tokens: Token[]; problems: Problem[] } {
+type BraceKind = 'block' | 'body' | 'object' | 'template' | 'unknown'
+/** What an open `(` or `[` is: a statement's head, a function's parameters, a `catch`'s, or anything else. */
+type ParenKind = 'head' | 'params' | 'catch' | 'other'
+/** An open `(` or `[`: its kind, for parameters whether its function stood where a statement starts, and the braces open around it. */
+type Paren = { kind: ParenKind; fn: StatementStart; braces: number }
+
+/**
+ * Tells, token by token without a parser, whether a `/` starts a regular expression or divides.
+ * A `/` is a regex where an operand may start (after an operator, an opening bracket, a keyword
+ * such as `return`, or at the start) and a division after a value; a statement follows the `)`
+ * closing the head of `if`, `while`, `for` (`for each`) or `with`, and the `}` closing a block or a
+ * function declaration's body, so a `/` there is a regex too, where the `)` of a call or a grouping
+ * and the `}` of an object literal or a function expression are followed by a division. A brace is
+ * told from what stands before it: a block where a statement starts (after `;`, `{` of a block,
+ * the `}` of another, the `)` of a head, `else`, `do`, `try`, `finally`), an object where an
+ * expression does (after an operator, `(`, `,`, `=`, `return`), a function's body by how its
+ * `function` stood. Where those tokens cannot tell (after a `:`, which may be a label's, a case's
+ * or a property's; after a name, as in a method; a brace whose opener the reader did not see), a
+ * `/` after its `}` divides, as it always did: a regex read as a division is the lesser fault and
+ * the rarer shape. Two explicit stacks, one step per token: no recursion, linear in the text.
+ */
+export class SlashReader {
+  private readonly braces: BraceKind[] = []
+  private readonly parens: Paren[] = []
+  private previous: Token | null = null
+  private beforePrevious: Token | null = null
+  /** A `function` keyword seen and its `(` not yet: whether it stood where a statement starts. */
+  private pendingFunction: StatementStart | null = null
+  /** The `)` of a function's parameters was the token before: whether that function stood where a statement starts. */
+  private bodyNext: StatementStart | null = null
+  /** What the previous token closed, when it was a `)` or a `}` that tells. */
+  private closed: 'head' | 'params' | 'catch' | 'statement' | 'value' | null = null
+  private readonly startSlash: boolean
+  private readonly startStatement: StatementStart
+
+  /**
+   * `slash`: whether a `/` at the start is a regex; `statement`: whether a statement starts there
+   * (`unknown` for a part of a text whose start the reader cannot see, such as one line).
+   */
+  constructor(start: { slash?: boolean; statement?: StatementStart } = {}) {
+    this.startSlash = start.slash ?? true
+    this.startStatement = start.statement ?? 'yes'
+  }
+
+  /** Whether a `/` or `/=` coming next starts a regular expression. */
+  regexNext(): boolean {
+    const previous = this.previous
+    if (previous === null) return this.startSlash
+    switch (previous.type) {
+      case 'identifier':
+      case 'number':
+      case 'string':
+      case 'regex':
+        return false
+      case 'template':
+        return !previous.templateTail
+      case 'keyword':
+        return !VALUE_KEYWORDS.has(previous.value)
+      case 'punctuator':
+        if (previous.value === ')') return this.closed === 'head'
+        if (previous.value === '}') return this.closed === 'statement'
+        return previous.value !== ']' && previous.value !== '++' && previous.value !== '--'
+      default:
+        return true
+    }
+  }
+
+  /** Whether the innermost open brace is a template's `${`: a `}` coming next continues the template. */
+  inTemplate(): boolean {
+    return this.braces.length > 0 && this.braces[this.braces.length - 1] === 'template'
+  }
+
+  /** Takes in the next token (never a comment); a template token that ends in `${` opens a template brace. */
+  take(token: Token): void {
+    const bodyNext = this.bodyNext
+    this.bodyNext = null
+    let closed: SlashReader['closed'] = null
+    if (token.type === 'punctuator') {
+      switch (token.value) {
+        case '{':
+          this.pendingFunction = null
+          this.braces.push(
+            bodyNext !== null
+              ? braceOfBody(bodyNext)
+              : this.previous?.type === 'punctuator' && this.previous.value === '=>'
+                ? 'body'
+                : braceAt(this.statementStart(token))
+          )
+          break
+        case '}': {
+          const kind = this.braces.pop()
+          this.closeParensInside()
+          closed = kind === 'block' ? 'statement' : kind === 'body' || kind === 'object' ? 'value' : null
+          break
+        }
+        case '(':
+        case '[': {
+          let kind: ParenKind = 'other'
+          let fn: StatementStart = 'unknown'
+          const previous = this.previous
+          if (token.value === '(') {
+            if (this.pendingFunction !== null) {
+              kind = 'params'
+              fn = this.pendingFunction
+            } else if (previous?.type === 'keyword' && !this.keywordIsName()) {
+              if (HEAD_KEYWORDS.has(previous.value)) kind = 'head'
+              else if (previous.value === 'catch') kind = 'catch'
+            }
+            else if (previous?.type === 'identifier' && previous.value === 'each' && this.beforePrevious?.type === 'keyword' && this.beforePrevious.value === 'for') kind = 'head'
+          }
+          this.pendingFunction = null
+          this.parens.push({ kind, fn, braces: this.braces.length })
+          break
+        }
+        case ')':
+        case ']': {
+          const top = this.parens[this.parens.length - 1]
+          // Only a `(` or `[` opened inside the innermost brace closes here.
+          if (top && top.braces === this.braces.length) {
+            this.parens.pop()
+            if (token.value === ')' && top.kind !== 'other') {
+              closed = top.kind
+              if (top.kind === 'params') this.bodyNext = top.fn
+            }
+          }
+          break
+        }
+        case ';':
+          this.pendingFunction = null
+          break
+      }
+    } else if (token.type === 'keyword' && token.value === 'function') {
+      this.pendingFunction = this.statementStart(token)
+    } else if (token.type === 'template' && !token.templateTail) {
+      this.braces.push('template')
+    }
+    this.closed = closed
+    this.beforePrevious = this.previous
+    this.previous = token
+  }
+
+  /** Takes in a `}` read again as a template's continuation: it closes the `${`, and opens another when it ends in `${`. */
+  takeContinuation(token: Token): void {
+    this.braces.pop()
+    this.closeParensInside()
+    if (!token.templateTail) this.braces.push('template')
+    this.bodyNext = null
+    this.pendingFunction = null
+    this.closed = null
+    this.beforePrevious = this.previous
+    this.previous = token
+  }
+
+  /**
+   * Whether the previous token, a keyword, is a name: a property's after `.` or `?.`
+   * (`o.for(1) / 2`), or a method's directly inside an object literal (`{ for(a) {} }`), so its
+   * `(` is no statement's head.
+   */
+  private keywordIsName(): boolean {
+    const before = this.beforePrevious
+    if (before?.type === 'punctuator' && (before.value === '.' || before.value === '?.')) return true
+    const top = this.parens[this.parens.length - 1]
+    const insideBrace = !top || top.braces < this.braces.length
+    return insideBrace && this.braces[this.braces.length - 1] === 'object'
+  }
+
+  /** A `(` or `[` left open inside a brace that closed closes with it. */
+  private closeParensInside(): void {
+    while (this.parens.length > 0 && this.parens[this.parens.length - 1].braces > this.braces.length) this.parens.pop()
+  }
+
+  /** Whether a statement starts at `token`, from the tokens before it. */
+  private statementStart(token: Token): StatementStart {
+    const previous = this.previous
+    if (previous === null) return this.startStatement
+    switch (previous.type) {
+      case 'punctuator':
+        switch (previous.value) {
+          case ';': {
+            // Inside a `for (…;…)` an expression follows a `;`.
+            const top = this.parens[this.parens.length - 1]
+            return top && top.braces === this.braces.length ? 'no' : 'yes'
+          }
+          case '{': {
+            const kind = this.braces[this.braces.length - 1]
+            return kind === 'block' || kind === 'body' ? 'yes' : kind === 'unknown' || kind === undefined ? 'unknown' : 'no'
+          }
+          case '}':
+            return this.closed === 'statement' ? 'yes' : 'unknown'
+          case ')':
+            return this.closed === 'head' || this.closed === 'catch' ? 'yes' : 'unknown'
+          case ':':
+          case '=>':
+            return 'unknown'
+          default:
+            return 'no'
+        }
+      case 'keyword':
+        if (BEFORE_STATEMENT.has(previous.value)) return 'yes'
+        // `return` and a line break: the return ends there.
+        if (previous.value === 'return' && token.newlineBefore) return 'unknown'
+        return BEFORE_EXPRESSION.has(previous.value) ? 'no' : 'unknown'
+      case 'template':
+        return previous.templateTail ? 'unknown' : 'no'
+      default:
+        return 'unknown'
+    }
+  }
+}
+
+function braceAt(start: StatementStart): BraceKind {
+  return start === 'yes' ? 'block' : start === 'no' ? 'object' : 'unknown'
+}
+
+function braceOfBody(fn: StatementStart): BraceKind {
+  return fn === 'yes' ? 'block' : fn === 'no' ? 'body' : 'unknown'
+}
+
+/**
+ * Every token of `text`, comments included, in order, without a parser: for folding and the
+ * matching bracket. A `/` is a regex or a division as `SlashReader` tells. `expression`: the text
+ * is an expression (an ISML `${…}`), not statements.
+ */
+export function tokenize(text: string, start = 0, end = text.length, expression = false): { tokens: Token[]; problems: Problem[] } {
   const comments: Comment[] = []
   const problems: Problem[] = []
   const lexer = new Lexer(text, start, end, comments, problems)
   const tokens: Token[] = []
-  // Open braces: true for a template substitution, false for an ordinary brace.
-  const braces: boolean[] = []
-  let previous: Token | null = null
+  const reader = new SlashReader({ slash: true, statement: expression ? 'no' : 'yes' })
   for (let guard = 0; guard <= text.length + 1; guard++) {
     let token = lexer.next()
     if (token.type === 'eof') break
-    if (token.type === 'punctuator' && (token.value === '/' || token.value === '/=') && regexAllowedAfter(previous)) {
+    if (token.type === 'punctuator' && (token.value === '/' || token.value === '/=') && reader.regexNext()) {
       token = lexer.rescanRegex(token)
-    } else if (token.type === 'punctuator' && token.value === '}' && braces.length > 0 && braces[braces.length - 1]) {
-      braces.pop()
+      reader.take(token)
+    } else if (token.type === 'punctuator' && token.value === '}' && reader.inTemplate()) {
       token = lexer.rescanTemplate(token)
-      if (!token.templateTail) braces.push(true)
-    } else if (token.type === 'punctuator' && token.value === '{') {
-      braces.push(false)
-    } else if (token.type === 'punctuator' && token.value === '}') {
-      braces.pop()
-    } else if (token.type === 'template' && !token.templateTail) {
-      braces.push(true)
+      reader.takeContinuation(token)
+    } else {
+      reader.take(token)
     }
     tokens.push(token)
-    previous = token
   }
   countWork(lexer.scanned)
   if (comments.length === 0) return { tokens, problems }
@@ -515,23 +742,4 @@ export function tokenize(text: string, start = 0, end = text.length): { tokens: 
   }
   while (i < tokens.length) merged.push(tokens[i++])
   return { tokens: merged, problems }
-}
-
-function regexAllowedAfter(previous: Token | null): boolean {
-  if (previous === null) return true
-  switch (previous.type) {
-    case 'identifier':
-    case 'number':
-    case 'string':
-    case 'regex':
-      return false
-    case 'template':
-      return !previous.templateTail
-    case 'keyword':
-      return !VALUE_KEYWORDS.has(previous.value)
-    case 'punctuator':
-      return previous.value !== ')' && previous.value !== ']' && previous.value !== '}' && previous.value !== '++' && previous.value !== '--'
-    default:
-      return true
-  }
 }

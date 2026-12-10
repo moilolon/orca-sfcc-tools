@@ -38,6 +38,27 @@ test('a script’s brackets match across lines, skipping those in strings, comme
   assert.deepEqual(spans(model, syntax.matchBracket({ line: 0, col: 1 })), null, 'an unclosed bracket matches nothing')
 })
 
+test('a regular expression that starts a statement holds no bracket, and the brackets after it still match', () => {
+  for (const head of ['if (x)', 'while (x)', 'for (;;)', 'with (o)', 'if (x) {}', 'if (x) {} else', 'do']) {
+    const text = `function f(y) {\n  ${head} /a{/.test(y);\n  return [y];\n}`
+    const { model, syntax } = reader(text, 'javascript')
+    const brace = text.split('\n')[1].indexOf('/a{/') + 2
+    assert.equal(syntax.matchBracket({ line: 1, col: brace }), null, `${head}: the brace in the regex is none`)
+    assert.deepEqual(spans(model, syntax.matchBracket({ line: 0, col: 15 })), ['0:14:{', '3:0:}'], `${head}: the function's braces`)
+  }
+  // Across lines.
+  const across = reader('if (x)\n  /a{/.test(y);\n{ z(); }', 'javascript')
+  assert.equal(across.syntax.matchBracket({ line: 1, col: 4 }), null)
+  assert.deepEqual(spans(across.model, across.syntax.matchBracket({ line: 2, col: 0 })), ['2:0:{', '2:7:}'])
+  // A division keeps its brackets: `(a) / {` and `{} / (`.
+  const division = reader('x = (a) / {b: (1)}.b / (2);', 'javascript')
+  assert.deepEqual(spans(division.model, division.syntax.matchBracket({ line: 0, col: 10 })), ['0:10:{', '0:17:}'])
+  assert.deepEqual(spans(division.model, division.syntax.matchBracket({ line: 0, col: 23 })), ['0:23:(', '0:25:)'])
+  // In a template's ${…}, a brace at its start opens an object: a `/` after it divides.
+  const expression = reader('<p>${ {a: (1)} / 2 }</p>', 'isml')
+  assert.deepEqual(spans(expression.model, expression.syntax.matchBracket({ line: 0, col: 6 })), ['0:6:{', '0:13:}'])
+})
+
 test('a template’s brackets match only within their own ${…} or <isscript>, the ${ with its }', () => {
   const text = '<div class="${pdict.a(1)}">${ (b) }</div>\n<isscript>\n  var x = [1, (2)];\n</isscript>'
   const { model, syntax } = reader(text, 'isml')

@@ -1,7 +1,8 @@
 // The editor frame's stylesheet. Chrome comes from Orca's theme variables (`--orca-*`, updated in
 // place on a theme change, with `light` or `dark` on <html>); the syntax colours are the editor's
 // own, one set per scheme (`SYNTAX_COLOURS`); the font, size, weight and line height come from
-// Orca's editor typography (`--ed-*`, set by the view).
+// Orca's editor typography (`--ed-*`, set by the view). Folding (11.3) draws a chevron in the
+// gutter and a sign after a folded line with borders and gradients, never with text characters.
 import { CLASSES, type TokenClass } from './highlight/tokens'
 
 /**
@@ -69,11 +70,13 @@ export const STYLES = `
   ${colourVariables('light')}
   --ed-mark-breakpoint: #d1242f; --ed-stopped: #bf8700;
   --ed-error: #d1242f; --ed-warning: #bf8700; --ed-info: #0969da;
+  --ed-stopped-fill: 4%; --ed-caller-fill: 2%; --ed-selection-fill: 12%; --ed-selection-fill-focused: 16%;
 }
 html.dark {
   ${colourVariables('dark')}
   --ed-mark-breakpoint: #f85149; --ed-stopped: #d29922;
   --ed-error: #f85149; --ed-warning: #d29922; --ed-info: #58a6ff;
+  --ed-stopped-fill: 5%; --ed-caller-fill: 3%; --ed-selection-fill: 20%; --ed-selection-fill-focused: 26%;
 }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--orca-background, #fff); color: var(--orca-foreground, #1f2328); }
 #app { position: absolute; inset: 0; display: flex; flex-direction: column; }
@@ -95,7 +98,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--orca-b
 .ed-inner { position: relative; min-width: 100%; }
 .ed-gutter { position: sticky; left: 0; top: 0; width: var(--ed-gutter); height: 100%; z-index: 3; background: var(--orca-background, #fff); color: var(--orca-muted-foreground, #8c959f); user-select: none; cursor: default; }
 .ed-gutter-lines { position: absolute; left: 0; right: 0; top: 0; will-change: transform; }
-.ed-gutter-line { position: relative; height: var(--ed-line); padding-right: 12px; text-align: right; font-size: 0.92em; }
+.ed-gutter-line { position: relative; height: var(--ed-line); padding-right: 26px; text-align: right; font-size: 0.92em; }
 .ed-gutter-line.ed-current { color: var(--orca-foreground, #1f2328); }
 .ed-mark { position: absolute; left: 4px; top: 50%; width: 10px; height: 10px; margin-top: -5px; border-radius: 50%; box-sizing: border-box; }
 .ed-gutter-marks .ed-mark { cursor: pointer; }
@@ -108,15 +111,28 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--orca-b
 /* Where a thread is halted: a solid arrow on the line it stopped at, a chevron on a caller's. */
 .ed-mark-stopped::after { content: ''; position: absolute; left: 1px; top: -1px; width: 0; height: 0; border-left: 9px solid var(--ed-stopped); border-top: 6px solid transparent; border-bottom: 6px solid transparent; }
 .ed-mark-caller::after { content: ''; position: absolute; left: 0; top: 2px; width: 5px; height: 5px; border-top: 2px solid var(--ed-stopped); border-right: 2px solid var(--ed-stopped); transform: rotate(45deg); }
+/* Folding: a chevron after the number of a line that opens a range, pointing down while it is open (shown when the pointer is over the gutter) and right once folded (always shown). */
+.ed-fold { position: absolute; right: 6px; top: 50%; width: 12px; height: 12px; margin-top: -6px; cursor: pointer; opacity: 0; transition: opacity 0.1s; }
+.ed-gutter:hover .ed-fold, .ed-fold-closed { opacity: 1; }
+.ed-fold::before { content: ''; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; box-sizing: border-box; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translate(-50%, -75%) rotate(45deg); }
+.ed-fold-closed::before { transform: translate(-75%, -50%) rotate(-45deg); }
+.ed-fold:hover { color: var(--orca-foreground, #1f2328); }
+/* After a folded line: a sign that lines are hidden there (three dots in a pill), a click unfolds them. */
+.ed-folds { position: absolute; left: 0; top: 0; height: 0; pointer-events: none; }
+.ed-fold-sign { position: absolute; left: 0; top: 0; height: var(--ed-line); box-sizing: border-box; padding: 0 3px; border-radius: 4px; pointer-events: auto; cursor: pointer;
+  background: radial-gradient(circle, var(--orca-muted-foreground, #59636e) 0 1.2px, transparent 1.7px) center / 6px 6px repeat-x content-box, color-mix(in srgb, var(--orca-foreground, #1f2328) 9%, transparent); }
+.ed-fold-sign:hover { background-color: color-mix(in srgb, var(--orca-foreground, #1f2328) 16%, transparent); }
 .ed-highlight { position: absolute; left: 0; right: 0; top: 0; height: 0; pointer-events: none; }
-.ed-highlight-line { position: absolute; left: -6px; right: 0; top: 0; height: var(--ed-line); background: color-mix(in srgb, var(--ed-stopped) 24%, transparent); box-shadow: inset 2px 0 0 var(--ed-stopped); }
-.ed-highlight-caller { background: color-mix(in srgb, var(--ed-stopped) 11%, transparent); }
+/* The halted line: framed, with a faint tint, so the selection's or a range's tint over it leaves the text its contrast (commands/styles.ts); a caller's line, the bar and a fainter tint. */
+.ed-highlight-line { position: absolute; left: -6px; right: 0; top: 0; height: var(--ed-line); box-sizing: border-box; background: color-mix(in srgb, var(--ed-stopped) var(--ed-stopped-fill), transparent); box-shadow: inset 2px 0 0 var(--ed-stopped), inset 0 1px 0 var(--ed-stopped), inset 0 -1px 0 var(--ed-stopped); }
+.ed-highlight-caller { background: color-mix(in srgb, var(--ed-stopped) var(--ed-caller-fill), transparent); box-shadow: inset 2px 0 0 var(--ed-stopped); }
 .ed-highlight-label { position: absolute; top: 0; padding: 0 6px; white-space: nowrap; font: 11px/var(--ed-line) var(--orca-font-sans, system-ui, sans-serif); color: var(--orca-muted-foreground, #59636e); }
 .ed-text { position: absolute; top: 0; bottom: 0; left: calc(var(--ed-gutter) + 6px); right: 0; cursor: text; white-space: pre; tab-size: 4; }
 .ed-lines { position: absolute; left: 0; top: 0; will-change: transform; }
 .ed-line { height: var(--ed-line); }
-.ed-selection > div { position: absolute; left: 0; top: 0; height: var(--ed-line); background: color-mix(in srgb, var(--orca-primary, #0969da) 22%, transparent); }
-.ed-focused .ed-selection > div { background: color-mix(in srgb, var(--orca-primary, #0969da) 30%, transparent); }
+/* The selection's tint keeps every syntax colour at 3:1 or more with Orca's fallback primary (commands/styles.test.ts); Orca's own is looked at in the loaded editor. */
+.ed-selection > div { position: absolute; left: 0; top: 0; height: var(--ed-line); background: color-mix(in srgb, var(--orca-primary, #0969da) var(--ed-selection-fill), transparent); }
+.ed-focused .ed-selection > div { background: color-mix(in srgb, var(--orca-primary, #0969da) var(--ed-selection-fill-focused), transparent); }
 .ed-underlines > div { position: absolute; left: 0; top: 0; height: var(--ed-line); pointer-events: none; background-repeat: repeat-x; background-position: left bottom; background-size: 6px 3px; }
 .ed-underline.ed-error { background-image: linear-gradient(135deg, transparent 33%, var(--ed-error) 33% 66%, transparent 66%); }
 .ed-underline.ed-warning { background-image: linear-gradient(135deg, transparent 33%, var(--ed-warning) 33% 66%, transparent 66%); }
