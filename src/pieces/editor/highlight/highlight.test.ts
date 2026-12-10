@@ -258,9 +258,10 @@ test('in a script, a typed bracket re-lexes its own line, and the highlighter ag
   const buffer = new TextBuffer(body.join('\n'))
   const highlighter = new Highlighter(buffer, LEXERS.javascript)
   highlighter.ensure(60)
-  for (const typed of ['{', '(', '}', ')']) {
+  // Each on a line of its own, so no bracket typed before changes what the next one opens.
+  for (const [line, typed] of [[31, '{'], [34, '('], [37, '}'], [40, ')']] as const) {
     highlighter.lexed = 0
-    buffer.replace({ line: 30, col: 0 }, { line: 30, col: 0 }, typed)
+    buffer.replace({ line, col: 0 }, { line, col: 0 }, typed)
     highlighter.ensure(60)
     assert.equal(highlighter.lexed, 1, `typing ${typed} re-lexes one line`)
   }
