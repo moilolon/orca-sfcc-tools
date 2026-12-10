@@ -302,7 +302,7 @@ test('complete 9. every ISML tag of Salesforce’s list is offered, with its pag
   assert.deepEqual(labels(custom), ['isbadge'])
   assert.equal(custom.items[0].link, undefined)
   assert.equal(ismlTagDescription('en', 'isbadge'), null)
-  // A tag the parser takes for a custom one still has its own attributes.
+  // The tags the parser once took for custom ones have their own attributes.
   assert.deepEqual(labels(await completeAt('<isbuynow ‸></isbuynow>', TEMPLATE)), ['payment-request'])
   assert.deepEqual(labels(await completeAt('<isapplepay sku="${pdict.id}" ‸/>', TEMPLATE)), ['class', 'id'])
 })

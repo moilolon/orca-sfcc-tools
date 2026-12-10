@@ -16,12 +16,17 @@
 import type { Problem, ProblemCode, Range } from '../js/ast'
 import { countWork } from '../work'
 
-/** ISML's own tags (the grammar's list). Any other `<is…>` is a custom tag. */
+/**
+ * ISML's own tags: Salesforce's list, the one `ISML_TAG_ATTRIBUTES` of ../query/isml-tags.ts and
+ * the `isml-tag` rule of the ISML grammar hold (tests keep the three equal). Any other `<is…>` is a
+ * custom tag.
+ */
 export const ISML_TAGS: ReadonlySet<string> = new Set([
-  'isactivedatacontext', 'isactivedatahead', 'isanalyticsoff', 'isbreak', 'iscache', 'iscomment',
-  'iscomponent', 'iscontent', 'iscontinue', 'iscookie', 'isdecorate', 'iselseif', 'iselse', 'isif',
-  'isinclude', 'isloop', 'ismodule', 'isnext', 'isobject', 'isprint', 'isredirect', 'isremove',
-  'isreplace', 'isscript', 'isselect', 'isset', 'isslot', 'isstatus'
+  'isactivedatacontext', 'isactivedatahead', 'isanalyticsoff', 'isapplepay', 'isbreak', 'isbuynow',
+  'iscache', 'iscomment', 'iscomponent', 'iscontent', 'iscontinue', 'iscookie', 'isdecorate', 'iselseif',
+  'iselse', 'isif', 'isinclude', 'isloop', 'ismodule', 'isnext', 'isobject', 'ispayment',
+  'ispaymentmessages', 'isprint', 'isredirect', 'isremove', 'isreplace', 'isscript', 'isselect', 'isset',
+  'isslot', 'isstatus'
 ])
 
 /** ISML tags that hold content and need their end tag. Every other ISML tag (custom ones included) is empty. */

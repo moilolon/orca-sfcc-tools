@@ -865,9 +865,9 @@ Changing it needs the owner's yes.
       `b2c docs read b2c-commerce/b2c-isml` and the tag pages it links; a test holds the list),
       each item with its page (`ismlTagLink`) and a line of the plugin's own words in both
       languages (`ismlTagDescription` of the engine's `i18n.ts`, shown in its description and its
-      hover; Salesforce's text is not copied); the parser's `ISML_TAGS` lacks four of them
-      (`isapplepay`, `isbuynow`, `ispayment`, `ispaymentmessages`), so an ISML tag's attributes
-      are looked for there before a custom tag's. At the start of a name in a template's
+      hover; Salesforce's text is not copied); the parser's `ISML_TAGS` names the same tags (a
+      test keeps the two equal), so none of them is read as a custom tag, even where a module
+      declares one of its name. At the start of a name in a template's
       JavaScript (an empty `${`, after an operator, a name typed with no dot before it; never on a
       name being declared, in a number, a comment (the analysis keeps each fragment's, `comments`),
       a string or a regular expression, nor on an object's key before its `:`), `complete.ts` answers the context `name`: the

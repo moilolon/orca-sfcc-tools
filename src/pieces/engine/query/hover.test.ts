@@ -255,3 +255,20 @@ test('hover 7. when in doubt, nothing: unknown values, a guessed name off the li
   assert.equal((await hoverAt('<div class="pr‸ice"></div>', TEMPLATE)).hover, null)
   assert.equal((await hoverAt('<p>Some te‸xt</p>', TEMPLATE)).hover, null)
 })
+
+test('hover 5. the payment tags and <isapplepay> hover as ISML’s own tags, a module of the same name aside', async () => {
+  const marked: Record<string, string> = {
+    isapplepay: '<isapple‸pay sku="${pdict.id}" class="dw-apple-pay-logo-black"/>',
+    isbuynow: '<isbuy‸now payment-request="${request}"></isbuynow>',
+    ispayment: '<ispay‸ment payment-request="${request}"></ispayment>',
+    ispaymentmessages: '<ispaymentmess‸ages payment-request="${request}"></ispaymentmessages>'
+  }
+  const attributes: Record<string, string[]> = { isapplepay: ['sku', 'class', 'id'], isbuynow: ['payment-request'], ispayment: ['payment-request'], ispaymentmessages: ['payment-request'] }
+  for (const [name, text] of Object.entries(marked)) {
+    const tag = as((await hoverAt(text, TEMPLATE)).hover, 'tag')
+    assert.deepEqual([tag.name, tag.custom, tag.attributes, tag.template, tag.copies], [name, false, attributes[name], null, []], name)
+    // A module that declares a tag of the same name does not make it a custom one, as for <isprint>.
+    const shadowed = as((await hoverAt(`<ismodule template="components/badge" name="${name.slice(2)}" attribute="label" />\n${text}`, TEMPLATE)).hover, 'tag')
+    assert.deepEqual([shadowed.custom, shadowed.attributes], [false, attributes[name]], name)
+  }
+})
