@@ -785,16 +785,25 @@ range drawn as one line with a sign that it hides lines, unfolded by a click, by
 lands inside it (a find, a go to line, a definition) and by an edit in it. Folding is the view's
 only: the text, the selection's offsets, the history and what is saved are unchanged.
 
+With it, the fills 11.2's contrast test left out (the owner's yes): the fills of the occurrences
+of the word at the caret and of the matching bracket, and the selection's, keep every syntax
+colour of both schemes readable over them, as find's matches do.
+
 **Files.** `src/pieces/editor/surface/` (the view and its gutter; the model only for the lines
 hidden from caret movement), a new `folding.ts` beside it for the ranges, read from the engine's
-parsers, `src/pieces/editor/styles.ts` for the gutter's mark and the folded line, tests beside
-each, `CLAUDE.md`. It rewrites parts of the view 11.2 changed: it runs
+parsers, `src/pieces/editor/styles.ts` for the gutter's mark and the folded line,
+`src/pieces/editor/commands/styles.ts` and its test for the fills, tests beside each,
+`CLAUDE.md`. It rewrites parts of the view 11.2 changed: it runs
 after 11.2 is merged.
 
 **Accepted when.** Tests of the folding ranges of a script and a template (invented fixtures,
 and the broken ones the parsers recover from); of caret movement and selection across a folded
 range through the model; scrolling a 3,000-line file with folded ranges within phase 7.1's
 bound; the breakpoint marks and the problems' underlines stay on their lines with ranges folded;
+the contrast test of `commands/styles.test.ts` holds the occurrence and bracket fills to the
+ratio it holds find's matches to, for every syntax colour of both schemes, and the selection's
+with the fallback colour (Orca's own colour, which the frame cannot measure, is looked at in the
+loaded editor in both schemes);
 with the plugin loaded, a capture of the editor with a range folded (an invented file), opened
 and looked at, and the owner folds and unfolds in a template and a script.
 
