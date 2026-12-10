@@ -7,18 +7,10 @@
 // pass are blocks taken, the best of up to `MOST_BLOCKS`: other work only ever slows a run, so a
 // best time still too slow after them is the code's. Test only: it reads Node's `process`.
 
-/**
- * This thread's processor time, in milliseconds; the wall clock where the runtime cannot say
- * (`process.threadCpuUsage` came with Node 23.9).
- */
-export const threadTime: () => number = (() => {
-  const usage = (process as { threadCpuUsage?: () => { user: number; system: number } }).threadCpuUsage
-  if (typeof usage !== 'function') return () => performance.now()
-  return () => {
-    const used = usage.call(process)
-    return (used.user + used.system) / 1000
-  }
-})()
+import { threadTime } from '../../../core/test-support'
+
+/** This thread's processor time, in milliseconds: the one every timed test reads (src/core/test-support.ts). */
+export { threadTime }
 
 /** The shortest block of runs, in milliseconds of the thread's time: some ten ticks. */
 export const BLOCK_MS = 150

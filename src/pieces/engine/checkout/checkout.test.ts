@@ -7,6 +7,7 @@ import { offsetOf } from '../fixtures/read'
 import { CheckoutIndex, GitError, localeFallbacks, splitRouteId, templateName, type CheckoutOptions } from './checkout'
 import { MemoryFiles } from './memory'
 import { fixtureEntries, fixtureFiles, FakeRef, generatedCheckout } from './testing'
+import { threadTime, timedRounds } from '../../../core/test-support'
 
 const BASE = 'cartridges/app_garden_base'
 const CORE = 'cartridges/app_garden_core'
@@ -469,30 +470,34 @@ test('the status counts the invented checkout: what resolves and what dangles', 
 })
 
 test('timings: the invented checkout and a generated 3,000-file checkout, built and updated', async () => {
+  // This thread's time (the files are in memory, so all of it is the index's own work), the best
+  // of up to three rounds: other work on the machine does not count.
   const time = async (run: () => Promise<unknown>) => {
-    const started = performance.now()
+    const started = threadTime()
     await run()
-    return performance.now() - started
+    return threadTime() - started
   }
-  const fixture = new CheckoutIndex(fixtureFiles(), { dw: DW })
-  const fixtureBuild = await time(() => fixture.build())
-  const generated = generatedCheckout(3000)
-  assert.ok(generated.paths().length >= 3000, `${generated.paths().length} files`)
-  const large = new CheckoutIndex(generated, { dw: DW })
-  const largeBuild = await time(() => large.build())
-  const largeStatus = await time(async () => large.status())
-  const changed = 'cartridges/app_gen_2/cartridge/scripts/lib/module7.js'
-  generated.set(changed, "'use strict';\nmodule.exports = {};\n", 2)
-  const largeUpdate = await time(() => large.update([changed]))
-  const rebuild = await time(() => large.build())
-  const counts = large.status().counts
-  console.log(
-    `invented checkout: build ${fixtureBuild.toFixed(1)} ms; generated ${generated.paths().length} files: build ${largeBuild.toFixed(1)} ms, status ${largeStatus.toFixed(1)} ms, update after one file ${largeUpdate.toFixed(1)} ms, rebuild with nothing changed ${rebuild.toFixed(1)} ms`
-  )
-  assert.equal(counts.requiresUnresolved, 0)
-  assert.equal(large.storefronts()[0].cartridges.length, 6)
-  assert.ok(large.routeIds('GenSite').includes('Page0-Show'))
-  // Generous bounds: the test machine may be busy. The numbers are in the log.
-  assert.ok(largeBuild < 10_000, `build took ${largeBuild} ms`)
-  assert.ok(largeUpdate < 2_000, `update took ${largeUpdate} ms`)
+  // Generous bounds; the numbers are in the log.
+  const { over } = await timedRounds({ largeBuild: 10_000, largeUpdate: 2_000 }, async () => {
+    const fixture = new CheckoutIndex(fixtureFiles(), { dw: DW })
+    const fixtureBuild = await time(() => fixture.build())
+    const generated = generatedCheckout(3000)
+    assert.ok(generated.paths().length >= 3000, `${generated.paths().length} files`)
+    const large = new CheckoutIndex(generated, { dw: DW })
+    const largeBuild = await time(() => large.build())
+    const largeStatus = await time(async () => large.status())
+    const changed = 'cartridges/app_gen_2/cartridge/scripts/lib/module7.js'
+    generated.set(changed, "'use strict';\nmodule.exports = {};\n", 2)
+    const largeUpdate = await time(() => large.update([changed]))
+    const rebuild = await time(() => large.build())
+    const counts = large.status().counts
+    console.log(
+      `invented checkout, this thread's time: build ${fixtureBuild.toFixed(1)} ms; generated ${generated.paths().length} files: build ${largeBuild.toFixed(1)} ms, status ${largeStatus.toFixed(1)} ms, update after one file ${largeUpdate.toFixed(1)} ms, rebuild with nothing changed ${rebuild.toFixed(1)} ms`
+    )
+    assert.equal(counts.requiresUnresolved, 0)
+    assert.equal(large.storefronts()[0].cartridges.length, 6)
+    assert.ok(large.routeIds('GenSite').includes('Page0-Show'))
+    return { largeBuild, largeUpdate }
+  })
+  assert.deepEqual(over, [])
 })

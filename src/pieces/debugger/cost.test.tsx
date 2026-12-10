@@ -5,7 +5,7 @@ import { afterEach, assert, mount, test, type TestPanel } from 'orca/testing'
 import type { DebuggerScripts, DebuggerSource, DebuggerState } from './protocol'
 import { builds, section, WINDOW_LINES } from './section'
 import { treeCost, VIEW_BUDGET } from '../../panel/panel'
-import { orcaHost } from '../../core/test-support'
+import { orcaHost, threadTime, timedRounds } from '../../core/test-support'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 const PATH = 'cartridges/app_example/cartridge/scripts/long.js'
@@ -116,50 +116,55 @@ test('a cartridge of 20,000 scripts in one folder, open: its tree is built once 
   // Orca's `derived` builds on every draw: the tree of one large cartridge open took a tenth of a
   // second at each change of the debugger's state (its folders were grouped in n² copies), which a
   // loaded machine turns into the seconds after which Orca suspends a panel.
-  let state = STATE
   const BIG: DebuggerScripts = { cartridges: [{ name: 'app_big', path: 'cartridges/app_big', files: Array.from({ length: 20_000 }, (_, f) => `cartridges/app_big/cartridge/scripts/file${f}.js`) }], truncated: false }
-  let draws = 0
-  const started = performance.now()
-  panel = await mount(
-    {
-      setup: section.setup,
-      default: () => {
-        draws++
-        return section.render('en')
+  // The panel draws on this thread: its processor time is what the draws cost, whatever else the
+  // machine runs. Generous bounds, held by the best of up to three rounds: before, each was 0.5 s
+  // or more on the same machine.
+  const { best, rounds, over } = await timedRounds({ perPost: 50, page: 250 }, async () => {
+    panel?.unmount()
+    let state = STATE
+    let draws = 0
+    const started = threadTime()
+    panel = await mount(
+      {
+        setup: section.setup,
+        default: () => {
+          draws++
+          return section.render('en')
+        }
+      },
+      {
+        host: orcaHost({ capabilities: CAPABILITIES, requests: { 'debugger.state': () => state, 'debugger.scripts': () => BIG } }),
+        persisted: { plugin: { debuggerWorkspace: 'w-example', debuggerScriptsOpen: ['c:cartridges/app_big', 'd:cartridges/app_big/cartridge', 'd:cartridges/app_big/cartridge/scripts'] } }
       }
-    },
-    {
-      host: orcaHost({ capabilities: CAPABILITIES, requests: { 'debugger.state': () => state, 'debugger.scripts': () => BIG } }),
-      persisted: { plugin: { debuggerWorkspace: 'w-example', debuggerScriptsOpen: ['c:cartridges/app_big', 'd:cartridges/app_big/cartridge', 'd:cartridges/app_big/cartridge/scripts'] } }
+    )
+    const firstMs = threadTime() - started
+    assert.deepEqual(panel.errors, [])
+    const tree = { type: 'Tree' } as const
+    assert.ok(panel.find(tree))
+    const built = builds.scripts
+
+    // Ten posts that change the session, not the scripts: ten draws, the tree built no more.
+    const before = draws
+    const postsStarted = threadTime()
+    for (let i = 0; i < 10; i++) {
+      state = { ...state, status: i % 2 ? 'attached' : 'connecting' }
+      await panel.post('debugger.state', state)
     }
-  )
-  const firstMs = performance.now() - started
-  assert.deepEqual(panel.errors, [])
-  const tree = { type: 'Tree' } as const
-  assert.ok(panel.find(tree))
-  const built = builds.scripts
+    const perPost = (threadTime() - postsStarted) / 10
+    assert.equal(draws - before, 10)
+    assert.equal(builds.scripts, built)
 
-  // Ten posts that change the session, not the scripts: ten draws, the tree built no more.
-  const before = draws
-  const postsStarted = performance.now()
-  for (let i = 0; i < 10; i++) {
-    state = { ...state, status: i % 2 ? 'attached' : 'connecting' }
-    await panel.post('debugger.state', state)
-  }
-  const perPostMs = (performance.now() - postsStarted) / 10
-  assert.equal(draws - before, 10)
-  assert.equal(builds.scripts, built)
-
-  // A folder's next page builds it once more, in linear time.
-  const pageStarted = performance.now()
-  await panel.activateItem(tree, 'm:d:cartridges/app_big/cartridge/scripts')
-  const pageMs = performance.now() - pageStarted
-  assert.equal(builds.scripts, built + 1)
-
-  console.log(`debugger tree of 20,000 scripts: first draw ${firstMs.toFixed(1)} ms; a post that leaves the scripts alone ${perPostMs.toFixed(1)} ms; a page more ${pageMs.toFixed(1)} ms`)
-  // Generous bounds: before, each was 0.5 s or more on the same machine.
-  assert.ok(perPostMs < 50, `${perPostMs} ms per post`)
-  assert.ok(pageMs < 250, `${pageMs} ms for a page`)
+    // A folder's next page builds it once more, in linear time.
+    const pageStarted = threadTime()
+    await panel.activateItem(tree, 'm:d:cartridges/app_big/cartridge/scripts')
+    const page = threadTime() - pageStarted
+    assert.equal(builds.scripts, built + 1)
+    console.log(`debugger tree of 20,000 scripts, this thread's time: first draw ${firstMs.toFixed(1)} ms; a post that leaves the scripts alone ${perPost.toFixed(1)} ms; a page more ${page.toFixed(1)} ms`)
+    return { perPost, page }
+  })
+  console.log(`debugger tree of 20,000 scripts: a post ${best.perPost.toFixed(1)} ms, a page ${best.page.toFixed(1)} ms (best of ${rounds} round(s))`)
+  assert.deepEqual(over, [])
 })
 
 test('an open script’s rows are built once per change of the script, its window or its marks, never on each draw', async () => {

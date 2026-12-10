@@ -1244,10 +1244,11 @@ control, ASCII boxes).
 ## Development
 
 - `npm install`. Node 22.18 or later. `tsconfig.json` extends `.orca/types`, which is ignored
-  and written by `orca plugin types .`: `npm run typecheck` runs it first, so a clean clone
-  needs no other step (`npm run types` writes them alone, for the editor).
-- `npm run typecheck`, `npm test` (`orca plugin test .`), `npm run check`
-  (`orca plugin check .`), `npm run validate` (`orca plugin validate .`) and
+  and written by `orca plugin types .`: `npm run typecheck` and `npm test` run it first (a test
+  reads them), so a clean clone needs no other step (`npm run types` writes them alone, for the
+  editor).
+- `npm run typecheck`, `npm test` (`orca plugin types .`, then `orca plugin test .`),
+  `npm run check` (`orca plugin check .`), `npm run validate` (`orca plugin validate .`) and
   `npm run manifest -- --check`: all five must exit 0 before a pull request, with their output
   in it. The hosted job `checks` (`.github/workflows/checks.yml`) runs only the last, which needs
   only Node: the other four need Orca and run on the owner's machine.
