@@ -136,8 +136,10 @@ export class SurfaceView implements Geometry {
     this.gutterLines = element('div', 'ed-gutter-lines', this.gutter)
     this.textLayer = element('div', 'ed-text', this.inner)
     this.highlightLayer = element('div', 'ed-highlight', this.textLayer)
-    this.rangeLayer = element('div', 'ed-ranges', this.textLayer)
     this.selectionLayer = element('div', 'ed-selection', this.textLayer)
+    // Above the selection, under the text: a range's frame (find's current match, which is always
+    // the selection) is drawn over the selection's fill, never dimmed by it.
+    this.rangeLayer = element('div', 'ed-ranges', this.textLayer)
     this.lineLayer = element('div', 'ed-lines', this.textLayer)
     this.underlineLayer = element('div', 'ed-underlines', this.textLayer)
     this.compositionLayer = element('div', 'ed-composition', this.textLayer)
@@ -426,7 +428,10 @@ export class SurfaceView implements Geometry {
       x: (line, col) => this.x(line, col)
     })
     for (const box of boxes) {
-      html += `<div class="ed-range ed-range-${escapeAttribute(box.kind)}" style="transform:translate(${box.x}px,${box.line * this.lineHeight}px);width:${box.width}px"></div>`
+      // On whole pixels, so a frame's line is drawn crisp, not spread over two pixels at half strength.
+      const left = Math.round(box.x)
+      const width = Math.max(1, Math.round(box.x + box.width) - left)
+      html += `<div class="ed-range ed-range-${escapeAttribute(box.kind)}" style="transform:translate(${left}px,${box.line * this.lineHeight}px);width:${width}px"></div>`
     }
     if (html === this.rangeHtml) return
     this.rangeHtml = html

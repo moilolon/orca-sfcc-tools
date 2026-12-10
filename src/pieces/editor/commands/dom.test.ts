@@ -88,6 +88,10 @@ test('while the find bar shows matches no occurrence is drawn, so no tint is lai
     view.key('Escape')
     assert.equal(handle.bar.isOpen, false)
     assert.equal(view.rangeTexts('occurrence').length, 3, 'with the bar closed, they come back')
+    view.key('g', { ctrlKey: true })
+    assert.equal(handle.session.mode, 'goto')
+    assert.ok(handle.session.finder.matches().length > 0, 'the last search still has its matches')
+    assert.equal(view.rangeTexts('occurrence').length, 3, 'go to line shows no matches: the occurrences are drawn')
   } finally {
     handle.dispose()
     dom.restore()

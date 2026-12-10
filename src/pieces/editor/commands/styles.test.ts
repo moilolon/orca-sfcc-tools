@@ -53,23 +53,36 @@ test('every syntax colour of both schemes keeps 3:1 over a find match', () => {
   }
 })
 
-test('the current match adds no fill over the selection it is, only a border that stands out', () => {
+test('the current match is the one seen first: no fill over the selection it is, a 2px frame that stands out', () => {
   const rule = /\.ed-range-find-current \{([^}]*)\}/.exec(COMMAND_STYLES)
   assert.ok(rule, 'the current match’s rule')
   assert.match(rule[1], /background:\s*none/)
-  assert.match(rule[1], /border:\s*1px solid var\(--ed-find-border\)/)
+  assert.match(rule[1], /border:\s*2px solid var\(--ed-find-border\)/)
   for (const scheme of ['light', 'dark'] as const) {
-    const ratio = contrast(hex(variable(scheme, '--ed-find-border')), hex(BACKGROUNDS[scheme]))
-    assert.ok(ratio >= MIN_CONTRAST, `${scheme} border: ${ratio.toFixed(2)}`)
+    const background = hex(BACKGROUNDS[scheme])
+    const frame = hex(variable(scheme, '--ed-find-border'))
+    const others = over(variable(scheme, '--ed-find'), background)
+    const onBackground = contrast(frame, background)
+    const onOthers = contrast(frame, others)
+    assert.ok(onBackground >= MIN_CONTRAST, `${scheme} frame on the background: ${onBackground.toFixed(2)}`)
+    assert.ok(onOthers >= MIN_CONTRAST, `${scheme} frame against the other matches’ tint: ${onOthers.toFixed(2)}`)
+    // With no fill of its own, the current match's text lies on the background (and the selection's fill).
+    for (const [cls, colour] of Object.entries(SYNTAX_COLOURS[scheme])) {
+      const ratio = contrast(hex(colour), background)
+      assert.ok(ratio >= MIN_CONTRAST, `${scheme} ${cls} ${colour} in the current match: ${ratio.toFixed(2)}`)
+    }
   }
 })
 
-test('the ranges are drawn under the text: their layer comes before the lines’ in the surface', () => {
+test('the ranges are drawn over the selection and under the text, on whole pixels', () => {
   const here = dirname(fileURLToPath(import.meta.url))
   const source = readFileSync(join(here, '..', 'surface', 'view.ts'), 'utf8')
+  const selection = source.indexOf("element('div', 'ed-selection', this.textLayer)")
   const ranges = source.indexOf("element('div', 'ed-ranges', this.textLayer)")
   const lines = source.indexOf("element('div', 'ed-lines', this.textLayer)")
-  assert.ok(ranges > 0 && lines > 0, 'both layers are made')
-  assert.ok(ranges < lines, 'the range layer is made before the line layer, so it paints under it')
+  assert.ok(selection > 0 && ranges > 0 && lines > 0, 'the three layers are made')
+  assert.ok(selection < ranges, 'the range layer is made after the selection’s, so the frame paints over its fill')
+  assert.ok(ranges < lines, 'the range layer is made before the line layer, so it paints under the text')
   assert.ok(!/\.ed-ranges \{[^}]*z-index/.test(COMMAND_STYLES), 'no z-index lifts the ranges over the text')
+  assert.match(source, /const left = Math\.round\(box\.x\)/, 'a range box starts on a whole pixel')
 })
