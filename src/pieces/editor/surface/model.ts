@@ -4,10 +4,13 @@
 // commands of ../commands/ (find and replace, moving, duplicating and commenting lines) change the
 // text through `command`, one undo step each, and the brackets and quotes closed as they are opened
 // through `typingAid`, which the model asks before it types a character, deletes one back or breaks
-// a line.
+// a line. Folding (view.ts, folds.ts) is the view's only: the model's text, offsets and history
+// never change with it, and the caret's moves step over the lines folded away (`hidden`), so an
+// arrow, a page or a click never lands in one; deleting, which works on the text, does not.
 import { comparePos, diffRange, pos, samePos, TextBuffer, type Change, type Pos } from './buffer'
 import { History, type ChangeKind, type Selection } from './history'
 import { merge3 } from '../merge'
+import type { HiddenLines } from './folds'
 
 export type { Selection }
 
@@ -96,6 +99,8 @@ export class EditorModel {
   /** An IME composition: where it started and the provisional text it has put in. */
   composition: { from: Pos; text: string } | null = null
   geometry: Geometry | null = null
+  /** The lines folded away, which the caret's moves step over (the view's folds); none by default. */
+  hidden: HiddenLines | null = null
   /** What closes brackets and quotes as they are typed; none by default. */
   typingAid: TypingAid | null = null
   /**
@@ -178,10 +183,10 @@ export class EditorModel {
     let keepGoal = false
     switch (unit) {
       case 'char':
-        next = this.charStep(head, dir)
+        next = this.overHidden(this.charStep(head, dir), head, dir)
         break
       case 'word':
-        next = this.wordStep(head, dir)
+        next = this.overHidden(this.wordStep(head, dir), head, dir)
         break
       case 'line':
       case 'page':
@@ -198,6 +203,18 @@ export class EditorModel {
       }
     }
     this.setSelection(extend ? this.selection.anchor : next, next, keepGoal)
+  }
+
+  /**
+   * A step that landed in a line folded away goes past the fold: forward to the start of the next
+   * line shown (or stays where it was when none is), back to the end of the line that folds it.
+   */
+  private overHidden(next: Pos, from: Pos, dir: -1 | 1): Pos {
+    const hidden = this.hidden
+    if (!hidden || !hidden.isHidden(next.line)) return next
+    const line = hidden.lineOfRow(hidden.rowOf(next.line) + (dir > 0 ? 1 : 0))
+    if (dir > 0) return line > next.line ? pos(line, 0) : from
+    return pos(line, this.buffer.line(line).length)
   }
 
   /** One character back or forward, a surrogate pair and a line break counting as one. */
@@ -264,7 +281,11 @@ export class EditorModel {
   private vertical(head: Pos, lines: number): Pos {
     const geometry = this.geometry
     if (this.goal === null) this.goal = geometry ? geometry.x(head.line, head.col) : visualColumn(this.buffer.line(head.line), head.col)
-    const line = Math.max(0, Math.min(this.buffer.lineCount - 1, head.line + lines))
+    // In rows on screen: a fold's hidden lines take none.
+    const hidden = this.hidden
+    const line = hidden
+      ? hidden.lineOfRow(Math.max(0, Math.min(hidden.rowCount - 1, hidden.rowOf(head.line) + lines)))
+      : Math.max(0, Math.min(this.buffer.lineCount - 1, head.line + lines))
     if (line === head.line) return lines < 0 ? pos(line, 0) : pos(line, this.buffer.line(line).length)
     const text = this.buffer.line(line)
     return pos(line, geometry ? geometry.colAt(line, this.goal) : columnAt(text, this.goal))

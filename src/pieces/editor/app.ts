@@ -111,6 +111,9 @@ async function main(kind: EditorKind): Promise<void> {
   // Until the file is named, its language: a template for the `.isml` editor, else a guess among the others.
   const language = kind === 'isml' ? 'isml' : guessLanguage(sync.initial, ['javascript', 'xml', 'properties'])
   const view = new SurfaceView(surface, model, { lexer: LEXERS[language], label: word('editorLabel') })
+  // Folding (11.3): its texts in Orca's language, and the ranges of the language guessed until the file is named.
+  view.setFoldWords(word)
+  view.setFoldLanguage(language)
   const identity = new IdentityStore()
   // Completion, hover, warnings, go to definition, signature help and references (7.2).
   const features = startFeatures({ api, view, model, identity, language: () => language })
@@ -169,6 +172,7 @@ async function main(kind: EditorKind): Promise<void> {
     if (current.state === 'identified') {
       const language = languageOfPath(current.path)
       if (language) view.setLexer(LEXERS[language])
+      if (language) view.setFoldLanguage(language)
       showNotice(notice, null)
     } else if (current.state === 'ambiguous') {
       const total = current.candidates.length + current.more

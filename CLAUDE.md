@@ -975,6 +975,64 @@ Changing it needs the owner's yes.
       of the line (`surface/geometry.ts`), so a draw costs what is in view whatever the line's
       length or its matches out of view (a test holds it by counted work on a 600 KB line). Their
       CSS and the bar's are in `commands/styles.ts`.
+      **Folding** (phase 11.3, `surface/folding.ts` and `surface/folds.ts`). Folding is the
+      view's only: the model's text, offsets and history and what is saved never change. The
+      ranges come from the engine's lexer and ISML parser (`foldRanges`): in a script what stands
+      between a `{` and its `}` or a `[` and its `]` (a block, an object, an array, a class's body,
+      a `switch`'s cases), punctuator tokens as the matching bracket reads them, and a comment of
+      several lines; in a template (and an `.xml`, read by the same parser) an element with its
+      end tag, `<isscript>` and `<script>` with the script in them, an `<iscomment>` or `<!-- -->`
+      of several lines; nothing in a `.properties`. A script is lexed, not parsed: a parse of a
+      dense 200,000-character script took several times as long. A range hides lines `start + 1`
+      to `end` under its first line: a bracket or a tag up to the line before its closer, which
+      stays in view, a comment through its last line unless code follows it there; one that would
+      hide no line is none, one line opens at most one (the widest), a broken file folds what was
+      recovered (a closer with no opener skipped, an opener never closed folding to the end of its
+      script). They are read `FOLD_DELAY_MS` after the text last changed and once the frame is
+      idle (`requestIdleCallback`, at most `FOLD_IDLE_MS` later; a change meanwhile calls it off),
+      never on a key, and never past `MAX_FOLDING_CHARACTERS`, the matching bracket's bound
+      (`MAX_READ_CHARACTERS` of `surface/parsed.ts`, 200,000): past it nothing is read, the ranges
+      read before stay and follow the text, with nothing said (a file opened past it folds
+      nothing). A read at the bound, of a dense script or a template, is held to `BOUND_READ_MS`
+      (150 ms) by its best of up to three rounds (`folding.test.ts`); the least of nine reads, on a
+      machine loaded to the full, was 18 to 32 ms for the script and 13 to 20 ms for the template. `surface/parsed.ts` keeps the template parsed last and the script lexed
+      last, so the matching bracket and tag and folding read a text once per version between them.
+      Ranges read again as they were draw nothing. The language is the guessed one until the file
+      is named (`setFoldLanguage`, from `app.ts`, which also gives the texts, `setFoldWords`).
+      `FoldState` keeps which are folded and turns a line into its row on screen and back, the
+      union of the folded ranges' lines taking none; between two reads the ranges follow the text
+      by its changes, and a change in one (a line it hides, across its edges, a line break on its
+      first line; an outside write and an undo included) drops it and unfolds it, while a new read
+      keeps a folded range only where the same range is read again. Every place that turns a line
+      into a row goes through it: the lines in the DOM, the gutter (numbers, breakpoint marks, the
+      fold marks), the underlines, the range layer (a source asked per run of lines shown, never
+      for hidden ones), the halted line, the caret, the selection, the composition, `boxAt()`,
+      `posAtPoint()`, the gutter's clicks, `revealCaret()`, `revealLine()` and the scroller's
+      height, which is written as soon as what is folded changes and before `revealCaret()` and
+      `revealLine()` scroll, since a browser clamps `scrollTop` to the content's height when it is
+      written (the stand-in scroller clamps as one does). A caret or a selection's end that lands
+      in a folded range (a find, a go to line, a definition, a halt, an undo) unfolds it, and so
+      does a halted line set in one; folding a range the caret or a selection's end is in puts that
+      end at the end of its first line, a caret having no place in lines drawn nowhere: the one
+      way folding changes the selection's offsets, with no undo step. The model's caret moves
+      (`EditorModel.hidden`) step over the lines folded away: an arrow down from a folded line
+      lands after it, right at its end goes past it, a page counts rows; deleting works on the
+      text. The gutter's chevron (`ed-fold`, shown on hover while open, always once folded) folds
+      and unfolds; the sign after a folded line (`ed-fold-sign`, three dots drawn with a gradient,
+      its tooltip how many lines it hides, one in the singular) unfolds; no key is bound. `view-folds.test.ts` drives
+      the real surface in the stand-in document of `surface/testing.ts`; scrolling a 3,000-line
+      template with 700 ranges folded is held to half a frame at the median
+      (`folding-performance.test.ts`). With it, the tints behind the text are held where they are
+      drawn together (`commands/styles.test.ts`): the text lies over at most two, the halted line's
+      faint one (the line is framed) and either the selection's or one range's, since a range the
+      selection covers is drawn as its frame alone (`ed-range-selected`, the view splits it at the
+      selection's edges) and the matching bracket and tag are frames only; every syntax colour of
+      both schemes keeps 3:1 over each stack, with Orca's fallback colours (its own are looked at
+      in the loaded editor), and every frame keeps 3:1 against what can lie behind it. The current
+      match has a 2px frame and no tint; the other matches a tint and no frame, so the current one
+      is told at a glance, but on the halted line or a caller's (the view marks a range there
+      `ed-range-highlighted`), where a match's tint alone does not stand out, and where the
+      selection covers them, where each has a 1px frame.
     - `scripts/build-manifest.ts`: the manifest merge (run by Node, which strips the types).
 - **Rules of the plugin:**
     - Upload, logs, the sandbox, debugging and API documentation go through the official `b2c`

@@ -1,7 +1,9 @@
 // The JavaScript lexer: tokens with their positions, regex or division, templates, comments, and
 // what it does with what it cannot read.
 import { assert, test } from 'orca/testing'
+import { walk } from './ast'
 import { Lexer, tokenize, type Token } from './lexer'
+import { parseScript } from './parser'
 
 const kinds = (tokens: Token[]) => tokens.map((t) => `${t.type}:${t.value}`)
 
@@ -107,4 +109,96 @@ test('lexing a slice of a text keeps the positions of the whole text', () => {
   const text = '<div>${ pdict.name }</div>'
   const { tokens } = tokenize(text, 7, 19)
   assert.deepEqual(tokens.map((t) => [t.value, t.start]), [['pdict', 8], ['.', 13], ['name', 14]])
+})
+
+/** What each `/` of `text` is to `tokenize`: `re(…)` a regular expression, `div` a division. */
+const slashes = (text: string, expression = false) =>
+  tokenize(text, 0, text.length, expression)
+    .tokens.filter((t) => t.type === 'regex' || t.value === '/' || t.value === '/=')
+    .map((t) => (t.type === 'regex' ? `re(${t.value})` : 'div'))
+
+/** The regular expression literals the parser reads in `text`. */
+function parsedRegexes(text: string): string[] {
+  const found: { start: number; value: string }[] = []
+  walk(parseScript(text).program, (node) => {
+    if (node.type === 'Literal' && node.kind === 'regex') found.push({ start: node.start, value: String(node.value) })
+  })
+  return found.sort((a, b) => a.start - b.start).map((f) => `re(${f.value})`)
+}
+
+// A statement follows each of these, so its `/` starts a regular expression.
+const STATEMENT_THEN_REGEX: [string, string[]][] = [
+  ['if (x) /a{/.test(y)', ['re(/a{/)']],
+  ['while (x) /a{/.test(y)', ['re(/a{/)']],
+  ['for (;;) /a{/.test(y)', ['re(/a{/)']],
+  ['for (var k in o) /a{/.test(k)', ['re(/a{/)']],
+  ['for each (var v in o) /a{/.test(v)', ['re(/a{/)']],
+  ['with (o) /a{/.test(y)', ['re(/a{/)']],
+  ['if (x) {} /a{/.test(y);', ['re(/a{/)']],
+  ['if (x) { f(); }\n/a{/.test(y);', ['re(/a{/)']],
+  ['function f() {} /a{/.test(y);', ['re(/a{/)']],
+  ['try {} catch (e) {} /a{/.test(y);', ['re(/a{/)']],
+  ['if (x) {} else /a{/.test(y)', ['re(/a{/)']],
+  ['do /a{/.test(y); while (x)', ['re(/a{/)']],
+  ['if (f(g(x))) /a{/.test(y)', ['re(/a{/)']],
+  ['if (x)\n/a{/.test(y)', ['re(/a{/)']],
+  ['if (a &&\n    b)\n  /a{/.test(y)', ['re(/a{/)']],
+  ['function f() {\n  if (a) {\n    b();\n  }\n  /a{/.test(y);\n}', ['re(/a{/)']],
+  ['var o = { m: function () { if (a) {} /x/.test(b) } } / 2', ['re(/x/)', 'div']]
+]
+
+// A value comes before each of these, so its `/` divides.
+const VALUE_THEN_DIVISION: [string, string[]][] = [
+  ['x = (a + b) / c / d', ['div', 'div']],
+  ['x = {}/1', ['div']],
+  ['x = { a: 1 } / 2', ['div']],
+  ['x = a[i] / 2', ['div']],
+  ['x = f() / g()', ['div']],
+  ['x = f(a)\n/ g', ['div']],
+  ['if (x) y = (a) / b', ['div']],
+  ['if ((x) / 2) y()', ['div']],
+  ['while (f(x) / 2) y()', ['div']],
+  ['x = function () {} / 2', ['div']],
+  ['f(function () {} / 2)', ['div']],
+  ['x = `a${ {b: 1} }c` / 2', ['div']],
+  ['x = i++ / 2', ['div']],
+  // A keyword after `.` is a property's name, never a statement's head.
+  ['x = o.for(1) / 2 / 3', ['div', 'div']],
+  ['x = o.if(x) / 2 / 3', ['div', 'div']],
+  ['x = o.while(x) / 2 / 3', ['div', 'div']],
+  ['x = o?.with(x) / 2 / 3', ['div', 'div']],
+  ['x = o.catch(e) / 2 / 3', ['div', 'div']]
+]
+
+test('a slash after the ) of a statement’s head or the } of a block starts a regex; after a value it divides', () => {
+  for (const [text, expected] of [...STATEMENT_THEN_REGEX, ...VALUE_THEN_DIVISION]) {
+    assert.deepEqual(slashes(text), expected, JSON.stringify(text))
+  }
+  // The parser tells them by its own context and agrees.
+  for (const [text, expected] of STATEMENT_THEN_REGEX) assert.deepEqual(parsedRegexes(text), expected.filter((e) => e !== 'div'), `parser: ${JSON.stringify(text)}`)
+  for (const [text] of VALUE_THEN_DIVISION) assert.deepEqual(parsedRegexes(text), [], `parser: ${JSON.stringify(text)}`)
+})
+
+test('where the tokens before cannot tell, a slash after a } divides, as before', () => {
+  // After a `:` a brace may be a label's block or a property's object; after a name, a method's body.
+  assert.deepEqual(slashes('a: {} /re/'), ['div', 'div'])
+  assert.deepEqual(slashes('case 1: {} /re/'), ['div', 'div'])
+  assert.deepEqual(slashes('x = { m() {} / 2 }'), ['div'])
+  // A keyword named as an object literal's method is a name too: its `(…)` is no head, its body's `}` no block's.
+  assert.deepEqual(slashes('x = { for(a) {} / 2 }'), ['div'])
+  assert.deepEqual(slashes('x = { if(a) { return (b) / 2 } }'), ['div'])
+  assert.deepEqual(slashes('if (o.if(x)) /a{/.test(y)'), ['re(/a{/)'], 'a head still opens after a method so named')
+  // An arrow's body cannot be divided (a syntax error, which the parser reads as a regex): a division, as before.
+  assert.deepEqual(slashes('x = y => {} / 2'), ['div'])
+  // An ISML `${…}` is an expression: a brace at its start opens an object.
+  assert.deepEqual(slashes('{a: 1} / 2', true), ['div'])
+  assert.deepEqual(slashes('{} /a{/.test(y)'), ['re(/a{/)'], 'at the start of statements, a block')
+})
+
+test('telling regex from division is linear and keeps no recursion, however deep the brackets', () => {
+  for (const depth of [1_000, 100_000]) {
+    const text = 'if ('.repeat(depth) + 'x' + ')'.repeat(depth) + ' /a{/.test(y);' + '{'.repeat(depth) + '}'.repeat(depth) + ' /b/'
+    const { tokens } = tokenize(text)
+    assert.deepEqual(tokens.filter((t) => t.type === 'regex').map((t) => t.value), ['/a{/', '/b/'], `depth ${depth}`)
+  }
 })

@@ -1,5 +1,5 @@
 // The editor piece's texts in English and Spanish: the command's answers, the editor frame's
-// notices, and the find bar's labels (each one line, at most NOTICE_MAX_CHARS characters, like a
+// notices, the find bar's labels and folding's tooltips (each one line, at most NOTICE_MAX_CHARS characters, like a
 // panel notice).
 import { defineMessages } from '../../core/i18n'
 
@@ -80,7 +80,12 @@ export const messages = defineMessages(
     gotoLabel: 'Go to line',
     gotoPlaceholder: 'Line, or line:column (1 to {count})',
     gotoInvalid: 'Not a line of this file',
-    replaceAllRefused: 'The text changed since the count: check it, then replace all again'
+    replaceAllRefused: 'The text changed since the count: check it, then replace all again',
+    // Folding (11.3): the gutter mark's tooltip and the folded line's sign.
+    foldRange: 'Fold',
+    unfoldRange: 'Unfold',
+    foldedLine: '1 line folded: click to unfold',
+    foldedLines: '{count} lines folded: click to unfold'
   },
   {
     title: 'Editor',
@@ -156,6 +161,10 @@ export const messages = defineMessages(
     gotoLabel: 'Ir a la línea',
     gotoPlaceholder: 'Línea, o línea:columna (de 1 a {count})',
     gotoInvalid: 'No es una línea de este fichero',
-    replaceAllRefused: 'El texto cambió tras el recuento: revísalo y reemplaza todo de nuevo'
+    replaceAllRefused: 'El texto cambió tras el recuento: revísalo y reemplaza todo de nuevo',
+    foldRange: 'Plegar',
+    unfoldRange: 'Desplegar',
+    foldedLine: '1 línea plegada: haz clic para desplegar',
+    foldedLines: '{count} líneas plegadas: haz clic para desplegar'
   }
 )

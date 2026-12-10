@@ -6,7 +6,8 @@
 //   It never throws; it returns a tree (ESTree-shaped, `js/ast.ts`) where every node has `start`
 //   and `end` offsets of `text`, the comments (JSDoc as `doc`, also attached to the declaration
 //   that follows), and the syntax problems with their ranges.
-// - `tokenize(text)`: the tokens of a script, comments included, for highlighting.
+// - `tokenize(text)`: the tokens of a script, comments included, for folding and the matching
+//   bracket, a `/` told regex or division by `SlashReader` of `js/lexer.ts` (the highlighter's too).
 // - `scriptFacts(program)`: scopes, declarations, the declaration of each identifier use,
 //   `require` calls with what they bind, and exports (`module.exports`, `exports.x`,
 //   `Object.assign`, `module.superModule`).

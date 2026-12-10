@@ -8,7 +8,7 @@
 // slash `r` (a `/` starts a regex) or `d` (divides); stack, innermost last, `s` a template's `${`,
 // `e` an ISML `${`, `b` a brace inside one of those (plain code keeps no braces, so its states
 // stay short and a change settles quickly).
-import { KEYWORDS, Lexer, type Token } from '../../engine/js/lexer'
+import { KEYWORDS, Lexer, SlashReader, type Token } from '../../engine/js/lexer'
 import type { Comment, Problem } from '../../engine/js/ast'
 import { C, push, type LineLexer, type LineTokens } from './tokens'
 
@@ -25,29 +25,9 @@ const MORE_KEYWORDS = new Set(['let', 'yield', 'async', 'await', 'of', 'static',
 const LITERALS = new Set(['true', 'false', 'null', 'this', 'super', 'undefined'])
 /** A capitalised name: Monaco's `type.identifier` (`Resource`, `URLUtils`, `NaN`). */
 const TYPE_NAME = /^[A-Z]/
-const VALUE_KEYWORDS = new Set(['this', 'super', 'null', 'true', 'false'])
 
 /** What one part of a line ended in: the state, and where an ISML `${` closed (just after its `}`), if it did. */
 export type JsRun = { state: string; closedAt: number | null }
-
-/** Whether a `/` after this token starts a regex. */
-function slashAfter(token: Token): 'r' | 'd' {
-  switch (token.type) {
-    case 'identifier':
-    case 'number':
-    case 'string':
-    case 'regex':
-      return 'd'
-    case 'template':
-      return token.templateTail ? 'd' : 'r'
-    case 'keyword':
-      return VALUE_KEYWORDS.has(token.value) ? 'd' : 'r'
-    case 'punctuator':
-      return token.value === ')' || token.value === ']' || token.value === '}' || token.value === '++' || token.value === '--' ? 'd' : 'r'
-    default:
-      return 'r'
-  }
-}
 
 /** Where a template literal's text ends from `from`: at a closing backtick or a `${`, or the end. */
 function templateText(text: string, from: number, to: number): { end: number; closed: 'tick' | 'substitution' | null } {
@@ -113,6 +93,11 @@ export function lexJs(text: string, from: number, to: number, state: string, out
   // The engine's lexer skips a shebang only at offset 0 of its text; a line never is one here.
   const lexer = new Lexer(text, at, to, comments, problems)
   if (at === 0 && text.startsWith('#!')) lexer.pos = 0
+  // Whether a `/` is a regex, told as the engine's tokenize tells it, from this part of the line:
+  // a `)` or `}` whose opener is on an earlier line is followed by a division, as it always was
+  // (carrying the open brackets from line to line would change every later line's state with each
+  // one typed, and a change would no longer settle).
+  const reader = new SlashReader({ slash: slash === 'r', statement: 'unknown' })
   let emitted = 0
   let previousWord = ''
   const flushComments = (before: number) => {
@@ -138,10 +123,9 @@ export function lexJs(text: string, from: number, to: number, state: string, out
         token = lexer.rescanTemplate(token)
         const end = templateEnd(text, token)
         push(out, token.start, token.end, C.string)
-        if (end === 'substitution') {
-          push1('s')
-          slash = 'r'
-        } else slash = 'd'
+        if (end === 'substitution') push1('s')
+        reader.takeContinuation(token)
+        slash = reader.regexNext() ? 'r' : 'd'
         if (end === null) return { state: 't' + slash + stack, closedAt: null }
         continue
       }
@@ -181,7 +165,8 @@ export function lexJs(text: string, from: number, to: number, state: string, out
         push(out, token.start, token.end, C.plain)
     }
     previousWord = token.type === 'keyword' || token.type === 'identifier' ? token.value : ''
-    slash = slashAfter(token)
+    reader.take(token)
+    slash = reader.regexNext() ? 'r' : 'd'
   }
   flushComments(to + 1)
   // A block comment the lexer could not close goes on into the next line.

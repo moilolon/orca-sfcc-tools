@@ -36,6 +36,32 @@ test('JavaScript: keywords, literals, strings, numbers, regexes and comments, wi
   assert.ok(has(each, 'each', 'keyword'), 'Rhino’s for each')
 })
 
+test('JavaScript: a slash after the ) of a statement’s head or the } of a block on the line is a regex', () => {
+  for (const line of ['if (x) /a{/.test(y)', 'while (x) /a{/.test(y)', 'for (;;) /a{/.test(y)', 'with (o) /a{/.test(y)', 'for each (var v in o) /a{/.test(v)', 'if (x) {} /a{/.test(y);', 'x(); function f() {} /a{/.test(y);', 'if (x) {} else /a{/.test(y)', 'do /a{/.test(y); while (x)']) {
+    const [tokens] = lexAll(javascript, line)
+    assert.ok(has(tokens, '/a{/', 'regex'), line)
+  }
+  // The head at a line's end, the regex on the next: the state carries it.
+  const [, next] = lexAll(javascript, 'if (x)\n  /a{/.test(y);')
+  assert.ok(has(next, '/a{/', 'regex'))
+  // After a value, a division: no regex coloured.
+  for (const line of ['x = (a + b) / c / d', 'x = {}/1', 'x = { a: 1 } / 2', 'x = a[i] / 2', 'x = f() / g()', 'x = function () {} / 2', 'if (x) y = (a) / b / c', 'x = o.for(1) / 2 / 3', 'x = o.if(x) / 2 / 3', 'x = { for(a) {} / 2 }']) {
+    const [tokens] = lexAll(javascript, line)
+    assert.ok(!tokens.some(([, c]) => c === 'regex'), line)
+  }
+  // A `)` or `}` whose opener is on an earlier line divides, as it always did: the state carries no brackets.
+  const [, , closing] = lexAll(javascript, 'if (x) {\n  y();\n} /a/.test(z)')
+  assert.ok(!closing.some(([, c]) => c === 'regex'))
+  // Nor can a line tell what its start is: a function at it may be an expression's (`var f =` above).
+  const [, body] = lexAll(javascript, 'var f =\nfunction () {} / 2')
+  assert.ok(!body.some(([, c]) => c === 'regex'))
+  let state = javascript.initial
+  for (const line of ['function f() {', '  if (a) {', '    b(c);', '  }', '}']) {
+    state = javascript.line(line, state).state
+    assert.ok(state === 'nr' || state === 'nd', `a plain state, no brackets: ${state}`)
+  }
+})
+
 test('JavaScript: what Orca colours as a keyword, a type or plain', () => {
   const [line] = lexAll(javascript, 'var p = new Product(); if (this.ok === undefined || x === NaN) return map.get(Infinity, false, null);')
   for (const word of ['true', 'false', 'null', 'this', 'undefined']) {
@@ -225,6 +251,22 @@ test('the incremental highlighter gives every line what lexing from the start gi
       assert.deepEqual(describeTokens(buffer.line(l), highlighter.tokens(l)), fresh[l], `line ${l} after inserting ${JSON.stringify(text)}`)
     }
   }
+})
+
+test('in a script, a typed bracket re-lexes its own line, and the highlighter agrees with lexing from the start', () => {
+  const body = Array.from({ length: 3_000 }, (_, i) => (i % 3 === 0 ? `if (x${i}) /a{/.test(y);` : i % 3 === 1 ? `function f${i}() { return (a) / b; }` : `} /b/.test(z${i});`))
+  const buffer = new TextBuffer(body.join('\n'))
+  const highlighter = new Highlighter(buffer, LEXERS.javascript)
+  highlighter.ensure(60)
+  // Each on a line of its own, so no bracket typed before changes what the next one opens.
+  for (const [line, typed] of [[31, '{'], [34, '('], [37, '}'], [40, ')']] as const) {
+    highlighter.lexed = 0
+    buffer.replace({ line, col: 0 }, { line, col: 0 }, typed)
+    highlighter.ensure(60)
+    assert.equal(highlighter.lexed, 1, `typing ${typed} re-lexes one line`)
+  }
+  const fresh = lexAll(LEXERS.javascript, buffer.text())
+  for (let l = 0; l <= 60; l++) assert.deepEqual(describeTokens(buffer.line(l), highlighter.tokens(l)), fresh[l], `line ${l}`)
 })
 
 test('a typed key re-lexes its own line; a quote re-lexes only until the state agrees, never past what is asked', () => {
