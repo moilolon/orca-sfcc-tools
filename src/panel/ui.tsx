@@ -2,7 +2,12 @@
 // look like one panel. Each block is built only from Orca's own components and holds no text of
 // its own: the caller words everything in Orca's language. CLAUDE.md, "Panel look", says which
 // block goes where.
-import { Badge, Box, Button, Callout, Code, EmptyState, Field, Input, Link, Row, Spinner, Stack, Text, type IconName, type OrcaNode, type Tone } from 'orca'
+//
+// Two generations live here until phase 12.2 has moved every piece's view: the blocks in Orca's
+// style (`ViewHeader`, `RichRow`, `PlainRow`, `Section`, `Control`), which the shell and the setup
+// view use, and the old ones they replace (`Group`, `LabelledRow`, `ListRow`), which only the
+// pieces' views still use and which go with 12.2. The rest is shared by both.
+import { Badge, Box, Button, Callout, Code, Collapsible, EmptyState, Field, IconButton, Input, Link, List, ListItem, Row, Spinner, Stack, Text, type IconName, type OrcaNode, type Tone } from 'orca'
 
 /**
  * The plugin's tones, by what they mean rather than by colour: `ok` done or ready, `busy` working
@@ -67,7 +72,7 @@ export function StateMark({ tone, label = '' }: { tone: StateTone; label?: strin
 
 /**
  * A label on the left and its value on the right: a text (cut with an ellipsis when it does not
- * fit), a `StateBadge` or a small control.
+ * fit), a `StateBadge` or a small control. Old block, replaced by `Control` and removed with 12.2.
  */
 export function LabelledRow({ label, children }: { label: string; children?: OrcaNode }) {
   return (
@@ -80,7 +85,10 @@ export function LabelledRow({ label, children }: { label: string; children?: Orc
   )
 }
 
-/** A titled part of a view. Never a card: a view is a list of groups, one under the other. */
+/**
+ * A titled part of a view. Never a card: a view is a list of groups, one under the other. Old
+ * block, replaced by `Section` and removed with 12.2.
+ */
 export function Group({ title, action, children }: { title: string; action?: OrcaNode; children?: OrcaNode }) {
   return (
     <Stack gap="xs">
@@ -192,7 +200,7 @@ export function TextField({
   onSave: (value: string) => void
 }) {
   return (
-    <Field label={label} error={error}>
+    <Control label={label} error={error}>
       <Row align="center" gap="xs">
         <Box grow>
           <Input label={label} labelHidden value={value} maxLength={maxLength} invalid={!!error} disabled={disabled} onChange={onChange} onSubmit={onSave} />
@@ -201,7 +209,7 @@ export function TextField({
           {saveLabel}
         </Button>
       </Row>
-    </Field>
+    </Control>
   )
 }
 
@@ -231,7 +239,8 @@ export function ErrorState({
  * as a `Text` holding a `RelativeTime` or a `Code` path), a short note on the right (`uploading…`,
  * `3 new`) and, after it, the item's own small buttons (`actions`, `IconButton`s with a label).
  * `current` sets the name in a heavier weight. With `onPress` the name is a link that opens the
- * item (the log entry, the file at its line).
+ * item (the log entry, the file at its line). Old block, replaced by `RichRow` and `PlainRow` and
+ * removed with 12.2.
  */
 export function ListRow({
   tone,
@@ -365,6 +374,236 @@ export function ShowMore({
         {label(total - shown)}
       </Button>
     </Row>
+  )
+}
+
+// ---------------------------------------------------------------------------------------------
+// The blocks in Orca's style (phase 12): drawn after Orca's own tabs (sessions, files, source
+// control) as far as a components panel can (spike S11: no header component, no segmented control,
+// a `Collapsible` whose title is a string with no room for actions, no icon on its own).
+
+/**
+ * An action drawn as an icon: a header's, a rich row's. Always with a label, which Orca uses as its
+ * accessible name and its tooltip.
+ */
+export type IconAction = { icon: IconName; label: string; onPress: () => unknown; disabled?: boolean }
+
+function iconActions(actions: readonly IconAction[], size: 'xs' | 'sm'): OrcaNode {
+  return actions.map((action) => (
+    <IconButton key={`${action.icon}-${action.label}`} icon={action.icon} size={size} variant="ghost" label={action.label} disabled={action.disabled ?? false} onPress={action.onPress} />
+  ))
+}
+
+/**
+ * The head of a view: its title, a muted subtitle under it (what the view is about: a workspace, a
+ * session), both cut when they do not fit, and the view's actions as icons on the right. A
+ * section's actions go here too: a folded section has no room for them (S11).
+ */
+export function ViewHeader({ title, subtitle, actions = [] }: { title: string; subtitle?: string; actions?: readonly IconAction[] }) {
+  return (
+    <Row justify="between" align="center" gap="sm">
+      <Box grow minWidth={0}>
+        <Text weight="semibold" truncate>
+          {title}
+        </Text>
+        {subtitle ? (
+          <Text size="sm" muted truncate>
+            {subtitle}
+          </Text>
+        ) : null}
+      </Box>
+      {actions.length > 0 ? (
+        <Row align="center" gap="xs">
+          {iconActions(actions, 'sm')}
+        </Row>
+      ) : null}
+    </Row>
+  )
+}
+
+/** A pill of a row: a state or a fact in one or two words, coloured by its tone. */
+export type Pill = { label: string; tone: StateTone }
+
+function pillsOf(pills: readonly Pill[]): OrcaNode {
+  return pills.map((pill, index) => (
+    <Badge key={`pill-${index}`} tone={TONES[pill.tone]}>
+      {pill.label}
+    </Badge>
+  ))
+}
+
+/**
+ * The item of a list that matters most in its view (a workspace, a new error, a problem): a state
+ * mark, its title (a link when `onPress` opens the item), a muted subtitle under it (a path, a
+ * branch; a text is cut, anything else drawn as given, such as a `Text` holding a `RelativeTime`),
+ * its pills beside the subtitle, and its own actions as icons on the right. A path is the subtitle
+ * with the file's name as the title, so a name is never cut in two. It costs up to
+ * `RICH_ROW_NODES` nodes: a view draws at most two lists of them at once, every other list
+ * `PlainRow`s.
+ */
+export function RichRow({
+  tone,
+  title,
+  subtitle,
+  pills = [],
+  actions = [],
+  current = false,
+  onPress,
+  markLabel
+}: {
+  tone: StateTone
+  title: string
+  subtitle?: OrcaNode
+  pills?: readonly Pill[]
+  actions?: readonly IconAction[]
+  current?: boolean
+  onPress?: () => unknown
+  markLabel?: string
+}) {
+  const sub = subtitle === undefined || subtitle === null || subtitle === '' ? null : typeof subtitle === 'string' ? (
+    <Text size="sm" muted truncate>
+      {subtitle}
+    </Text>
+  ) : (
+    subtitle
+  )
+  return (
+    <Row align="center" gap="sm">
+      <StateMark tone={tone} label={markLabel ?? title} />
+      <Box grow minWidth={0}>
+        <Text truncate weight={current ? 'semibold' : 'regular'}>
+          {onPress ? <Link onPress={onPress}>{title}</Link> : title}
+        </Text>
+        {pills.length > 0 ? (
+          <Row align="center" gap="xs" wrap>
+            {sub}
+            {pillsOf(pills)}
+          </Row>
+        ) : (
+          sub
+        )}
+      </Box>
+      {iconActions(actions, 'xs')}
+    </Row>
+  )
+}
+
+/**
+ * The most nodes a `RichRow` costs (S11): its mark, a link title, a subtitle, two pills and two
+ * actions. A test holds the block to it.
+ */
+export const RICH_ROW_NODES = 16
+
+/**
+ * An item of a list that is read more than acted on (an environment, a seen error, a breakpoint):
+ * Orca's own list item, an icon, its title, a muted description and its pills under them. With
+ * `onPress` the whole row opens the item, so it holds no other control. It costs up to
+ * `PLAIN_ROW_NODES` nodes with two pills.
+ */
+export function PlainRow({
+  title,
+  description,
+  icon,
+  pills = [],
+  current = false,
+  disabled = false,
+  onPress
+}: {
+  title: string
+  description?: string
+  icon?: IconName
+  pills?: readonly Pill[]
+  current?: boolean
+  disabled?: boolean
+  onPress?: () => unknown
+}) {
+  return (
+    <ListItem title={title} description={description || undefined} icon={icon} current={current} disabled={disabled} onPress={onPress}>
+      {pills.length > 0 ? (
+        <Row align="center" gap="xs" wrap>
+          {pillsOf(pills)}
+        </Row>
+      ) : null}
+    </ListItem>
+  )
+}
+
+/**
+ * The list `PlainRow`s go in: Orca draws a list item only as a direct child of a list, and refuses
+ * the panel otherwise. `label` names the list for screen readers (the section's title).
+ */
+export function PlainList({ label, children }: { label: string; children?: OrcaNode }) {
+  return <List label={label}>{children}</List>
+}
+
+/** The most nodes a `PlainRow` with two pills costs (S11). A test holds the block to it. */
+export const PLAIN_ROW_NODES = 6
+
+/**
+ * A section's title with its count written in it, as Orca's folded sections show it: `Workspaces
+ * (3)`. Orca's `Collapsible` takes a string title, so the count cannot be a badge.
+ */
+export function sectionTitle(title: string, count?: number): string {
+  return count === undefined ? title : `${title} (${count})`
+}
+
+/**
+ * A part of a view that folds: its title (with its count, when it is a list) and what it holds,
+ * one row under the other. Its actions are not drawn here, as a folded section has no room for them
+ * (S11): they go in the view's header above it. Whether it is open is the caller's, kept in an atom
+ * (persisted when a scenario must open it).
+ */
+export function Section({
+  title,
+  count,
+  open,
+  onOpenChange,
+  children
+}: {
+  title: string
+  count?: number
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  children?: OrcaNode
+}) {
+  return (
+    <Collapsible title={sectionTitle(title, count)} open={open} onChange={onOpenChange}>
+      <Stack gap="xs">{children}</Stack>
+    </Collapsible>
+  )
+}
+
+/**
+ * One setting or fact with its one label. `beside`: a state or a value read at a glance, the label
+ * muted on the left and the value on the right (a text, cut when it does not fit; a `StateBadge`).
+ * Otherwise the label is above the control (a `Select` or an `Input` with its own label hidden, a
+ * list of `Checkbox`es), as Orca's `Field` draws it. A refusal is said under it, in the failed tone.
+ * A `Switch` needs no block: Orca draws its label beside it.
+ */
+export function Control({ label, beside = false, error, children }: { label: string; beside?: boolean; error?: string; children?: OrcaNode }) {
+  if (!beside) {
+    return (
+      <Field label={label} error={error}>
+        {children}
+      </Field>
+    )
+  }
+  const row = (
+    <Row justify="between" align="center" gap="sm">
+      <Text muted truncate>
+        {label}
+      </Text>
+      {typeof children === 'string' || typeof children === 'number' ? <Text truncate>{String(children)}</Text> : children}
+    </Row>
+  )
+  if (!error) return row
+  return (
+    <Stack gap="none">
+      {row}
+      <Text size="sm" tone={TONES.failed}>
+        {error}
+      </Text>
+    </Stack>
   )
 }
 

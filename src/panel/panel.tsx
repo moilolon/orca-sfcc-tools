@@ -9,28 +9,7 @@
 //
 // What the panel knows of a piece is its section (src/panel/sections.ts): the name, whether it is
 // delivered and has a view, what it listens to and what it draws. Nothing here names a piece.
-import {
-  atom,
-  Box,
-  Button,
-  Checkbox,
-  Collapsible,
-  env,
-  Field,
-  Heading,
-  IconButton,
-  read,
-  Row,
-  Select,
-  set,
-  Skeleton,
-  Separator,
-  Stack,
-  Switch,
-  type IconName,
-  type OrcaNode,
-  type PanelContext
-} from 'orca'
+import { atom, Box, Button, Checkbox, env, IconButton, read, Row, Select, set, Skeleton, Separator, Stack, Switch, type IconName, type OrcaNode, type PanelContext } from 'orca'
 import { CORE_MESSAGES, t, wordError, type CoreMessageKey } from '../core/i18n'
 import { ROLES, type ConfigState, type Role, type RoleState } from '../core/instances'
 import type { PanelSection, PieceId } from '../core/piece'
@@ -39,8 +18,8 @@ import type { CoreStatus } from '../protocol'
 import { plugin } from './bridge'
 import { lastView } from './navigation'
 import { SECTIONS } from './sections'
-import { ErrorState, Group, LabelledRow, ListRow, Notice, NoticeLine, NOTICE_MAX_CHARS, StateBadge, TextField, TONES, type StateTone } from './ui'
-import { BAR_KEY, FAILED_VIEW_KEY, SETUP_VIEW, SUFFIXES_OPEN_KEY, viewBoxKey } from './views'
+import { Control, ErrorState, Notice, NoticeLine, NOTICE_MAX_CHARS, PlainList, PlainRow, Section, StateBadge, TextField, TONES, ViewHeader, type IconAction, type StateTone } from './ui'
+import { BAR_KEY, FAILED_VIEW_KEY, SETUP_FOLDED_KEY, SETUP_VIEW, SUFFIXES_OPEN_KEY, viewBoxKey } from './views'
 
 const status = atom<CoreStatus | null>(null)
 const loading = atom(false)
@@ -219,10 +198,6 @@ function attentionOf(current: CoreStatus | null, failure: string | null, failedP
   return null
 }
 
-function RefreshButton({ busy }: { busy: boolean }) {
-  return <IconButton icon="refresh" size="sm" variant="ghost" label={text('refresh')} disabled={busy} onPress={() => void load({ recheck: true })} />
-}
-
 /**
  * One fact of the status line as a small button that opens the setup view: an icon and a short
  * name, with the whole state in its tooltip (`Development: Not configured`). The icon says the
@@ -238,10 +213,25 @@ function StatusChip({ name, tooltip, icon, tone, onPress }: { name: string; tool
 
 /**
  * The line under the bar: each environment as a `StatusChip`; b2c only when it is missing or slow
- * to answer (its version is in the setup view); and, when something needs attention, what in a few words and a
- * button to the setup view (Orca's buttons take no warning tone, so the words go in a badge).
+ * to answer (its version is in the setup view); and, when something needs attention, what in a
+ * few words and a button to the setup view (Orca's buttons take no warning tone, so the words go in
+ * a badge); then the refresh, while a piece's view is open (the setup view's header has its own).
  */
-function StatusLine({ current, failure, busy, attention, onAttention }: { current: CoreStatus | null; failure: string | null; busy: boolean; attention: Attention | null; onAttention?: () => void }) {
+function StatusLine({
+  current,
+  failure,
+  busy,
+  attention,
+  onAttention,
+  refresh
+}: {
+  current: CoreStatus | null
+  failure: string | null
+  busy: boolean
+  attention: Attention | null
+  onAttention?: () => void
+  refresh: boolean
+}) {
   const toSetup = () => set(lastView, SETUP_VIEW)
   let state: OrcaNode = null
   if (current) {
@@ -276,7 +266,7 @@ function StatusLine({ current, failure, busy, attention, onAttention }: { curren
       <Box grow />
       {attention ? <StateBadge tone={attention.tone}>{text(attention.key)}</StateBadge> : null}
       {attention && onAttention ? <IconButton icon="settings" size="sm" variant="ghost" label={text('openSetup')} onPress={onAttention} /> : null}
-      <RefreshButton busy={busy} />
+      {refresh ? <IconButton icon="refresh" size="sm" variant="ghost" label={text('refresh')} disabled={busy} onPress={refreshAction(busy).onPress} /> : null}
     </Row>
   )
 }
@@ -302,29 +292,40 @@ function FailedSection({ section, locale }: { section: PanelSection; locale: str
   return <Notice tone="failed" title={text('sectionFailedTitle', { piece: section.title(locale) })} detail={text('sectionFailedBody')} />
 }
 
-/** Each environment: a mark, its name and its state; when it is not ready, why, in a few words. */
-function Environments({ current, busy }: { current: CoreStatus; busy: boolean }) {
-  const notReady = ROLES.some((role) => current.instances[role] !== 'ready')
+/** The sections of the setup view, each folded or not by the person; kept, so a scenario can fold one. */
+type SetupSection = 'workspace' | 'environments' | 'sandbox' | 'b2c' | 'errors' | 'analysis' | 'pieces'
+
+/** The setup sections folded away, by name; every section is open until folded. */
+const setupFolded = atom<Readonly<Partial<Record<SetupSection, boolean>>>>(SETUP_FOLDED_KEY, {}, { persist: 'plugin' })
+
+/** A section of the setup view, open unless the person folded it. */
+function SetupPart({ name, title, count, children }: { name: SetupSection; title: string; count?: number; children?: OrcaNode }) {
+  const folded = read(setupFolded)
   return (
-    <Group
-      title={text('instances')}
-      action={
-        notReady ? (
-          <Button size="xs" variant="ghost" icon="refresh" disabled={busy} onPress={() => void load()}>
-            {text('recheck')}
-          </Button>
-        ) : undefined
-      }
-    >
-      {ROLES.map((role) => {
-        const state = ROLE_STATES[current.instances[role]]
-        // Without a file, every environment is absent for the same reason, said once below.
-        const missing = role === 'sandbox' && sandboxMissing(current)
-        const reason = state.reason && current.config === 'ok' ? text(missing ? 'sandboxNotFoundReason' : state.reason) : undefined
-        return <ListRow key={role} tone={state.tone} title={text(ROLE_KEYS[role])} detail={reason} note={text(state.key)} noteTone={state.tone} />
-      })}
+    <Section title={title} count={count} open={folded[name] !== true} onOpenChange={(open) => set(setupFolded, { ...read(setupFolded), [name]: !open })}>
+      {children}
+    </Section>
+  )
+}
+
+/**
+ * Each environment: its icon and state, its name, and, when it is not ready, why in a few words;
+ * then the suffix of its keys, folded away. Checking again is the header's refresh.
+ */
+function Environments({ current, busy }: { current: CoreStatus; busy: boolean }) {
+  return (
+    <SetupPart name="environments" title={text('instances')} count={ROLES.length}>
+      <PlainList label={text('instances')}>
+        {ROLES.map((role) => {
+          const state = ROLE_STATES[current.instances[role]]
+          // Without a file, every environment is absent for the same reason, said once above.
+          const missing = role === 'sandbox' && sandboxMissing(current)
+          const reason = state.reason && current.config === 'ok' ? text(missing ? 'sandboxNotFoundReason' : state.reason) : undefined
+          return <PlainRow key={role} icon={state.icon} title={text(ROLE_KEYS[role])} description={reason} pills={[{ label: text(state.key), tone: state.tone }]} />
+        })}
+      </PlainList>
       <Suffixes current={current} busy={busy} />
-    </Group>
+    </SetupPart>
   )
 }
 
@@ -357,10 +358,16 @@ function SettingText({ name, label, kept, maxLength, disabled }: { name: TextSet
   )
 }
 
-/** A refusal of a setting that is not typed (a switch, a choice), said under its control. */
+/** A refusal of a switch, said in one line under it (a choice's is said by its `Control`). */
 function SettingError({ name }: { name: string }) {
+  const error = refusalOf(name)
+  return error ? <NoticeLine tone="failed" text={error} /> : null
+}
+
+/** The refusal of a setting, worded, until it is set again; or nothing. */
+function refusalOf(name: string): string | undefined {
   const error = read(settingErrors)[name]
-  return error ? <NoticeLine tone="failed" text={wordError(env.locale, error)} /> : null
+  return error ? wordError(env.locale, error) : undefined
 }
 
 /** Whether the settings of the project cannot be changed now: kept nowhere, or something on its way. */
@@ -379,13 +386,11 @@ function Suffixes({ current, busy }: { current: CoreStatus; busy: boolean }) {
     ['productionSuffix', 'roleProduction']
   ]
   return (
-    <Collapsible title={text('suffixesTitle')} open={read(suffixesOpen)} onChange={(open) => set(suffixesOpen, open)}>
-      <Stack gap="xs">
-        {suffixes.map(([name, label]) => (
-          <SettingText key={name} name={name} label={text(label)} kept={String(own.values[name])} maxLength={MAX_SUFFIX} disabled={disabled} />
-        ))}
-      </Stack>
-    </Collapsible>
+    <Section title={text('suffixesTitle')} open={read(suffixesOpen)} onOpenChange={(open) => set(suffixesOpen, open)}>
+      {suffixes.map(([name, label]) => (
+        <SettingText key={name} name={name} label={text(label)} kept={String(own.values[name])} maxLength={MAX_SUFFIX} disabled={disabled} />
+      ))}
+    </Section>
   )
 }
 
@@ -395,21 +400,22 @@ function ErrorReads({ current, busy }: { current: CoreStatus; busy: boolean }) {
   if (!own) return null
   const disabled = settingsDisabled(current, busy)
   const files = own.values.errorsFilter
-  const filesError = read(settingErrors).errorsFilter
   const options = ERRORS_INTERVALS.map((minutes) => ({ value: String(minutes), label: minutes === 0 ? text('errorsIntervalOff') : text('errorsIntervalEvery', { minutes }) }))
   return (
-    <Group title={text('errorsGroup')}>
-      <Select
-        label={text('errorsInterval')}
-        value={String(own.values.errorsInterval)}
-        options={options}
-        disabled={disabled}
-        onChange={(value) => {
-          if (Number(value) !== own.values.errorsInterval) void setSetting('errorsInterval', Number(value))
-        }}
-      />
-      <SettingError name="errorsInterval" />
-      <Field label={text('errorsFiles')} error={filesError ? wordError(env.locale, filesError) : undefined}>
+    <SetupPart name="errors" title={text('errorsGroup')}>
+      <Control label={text('errorsInterval')} error={refusalOf('errorsInterval')}>
+        <Select
+          label={text('errorsInterval')}
+          labelHidden
+          value={String(own.values.errorsInterval)}
+          options={options}
+          disabled={disabled}
+          onChange={(value) => {
+            if (Number(value) !== own.values.errorsInterval) void setSetting('errorsInterval', Number(value))
+          }}
+        />
+      </Control>
+      <Control label={text('errorsFiles')} error={refusalOf('errorsFilter')}>
         {LOG_FILES.map((file) => (
           <Checkbox
             key={file}
@@ -420,22 +426,22 @@ function ErrorReads({ current, busy }: { current: CoreStatus; busy: boolean }) {
             onChange={(checked) => void setSetting('errorsFilter', checked ? [...files, file] : files.filter((other) => other !== file))}
           />
         ))}
-      </Field>
-    </Group>
+      </Control>
+    </SetupPart>
   )
 }
 
-/** Whether the engine reads the metadata ref, and which ref: the field keeps it while it is off. */
+/** Whether the engine reads the metadata ref, and where: the field keeps it while it is off. */
 function Metadata({ current, busy }: { current: CoreStatus; busy: boolean }) {
   const own = current.settings
   if (!own) return null
   const disabled = settingsDisabled(current, busy)
   return (
-    <Group title={text('metadataGroup')}>
+    <SetupPart name="analysis" title={text('metadataGroup')}>
       <Switch label={text('readMetadataRef')} checked={own.values.readMetadataRef} disabled={disabled} onChange={(checked) => void setSetting('readMetadataRef', checked)} />
       <SettingError name="readMetadataRef" />
       <SettingText name="metadataRef" label={text('metadataRef')} kept={own.values.metadataRef} maxLength={MAX_REF} disabled={disabled} />
-    </Group>
+    </SetupPart>
   )
 }
 
@@ -506,9 +512,12 @@ function SandboxChoice({ current, busy }: { current: CoreStatus; busy: boolean }
     if (name !== choice.chosen) void chooseSandbox(name)
   }
   return (
-    <Group title={text('sandboxGroup')}>
+    <SetupPart name="sandbox" title={text('sandboxGroup')}>
+      {/* The section's title is its one label shown: "Sandbox to use" stacked under "Sandbox"
+          would say it twice. The choice keeps it for screen readers. */}
       <Select
         label={text('sandboxChoice')}
+        labelHidden
         value={choice.chosen === null ? PLAIN_KEYS_OPTION : `${NAME_OPTION}${choice.chosen}`}
         options={options}
         disabled={disabled}
@@ -522,26 +531,29 @@ function SandboxChoice({ current, busy }: { current: CoreStatus; busy: boolean }
           action={{ label: sandboxUseLabel(env.locale, choice.plain), disabled, onPress: () => void chooseSandbox(null) }}
         />
       ) : null}
-    </Group>
+    </SetupPart>
   )
 }
 
 const ACTIVE_REASONS = { uploading: 'activeUploading', focused: 'activeFocused', kept: 'activeKept' } as const
 
 /**
- * Where dw.json is read from: the workspace the plugin is on and why, in a few words (a worker
- * that does not say leaves both out), and the source, in a word; its state; when it cannot be
- * used, how to fix it.
+ * The workspace dw.json is read from (the view's header names it): why it is the one, in a few
+ * words (a worker that does not say leaves it out); the state of its dw.json, and how to fix one
+ * that cannot be used; and whether the settings below can be kept for its project.
  */
-function ConfigFile({ config, busy, workspace, kept, unknown, stale }: { config: ConfigState; busy: boolean; workspace: CoreStatus['workspace']; kept: boolean; unknown: boolean; stale: boolean }) {
+function WorkspacePart({ config, busy, workspace, kept, unknown, stale }: { config: ConfigState; busy: boolean; workspace: CoreStatus['workspace']; kept: boolean; unknown: boolean; stale: boolean }) {
   const recheck = { label: text('recheck'), icon: 'refresh' as const, disabled: busy, onPress: () => void load() }
   return (
-    <Group title={text('configGroup')}>
-      {workspace === undefined ? null : <LabelledRow label={text('activeWorkspace')}>{workspace ? workspace.name : text('activeNone')}</LabelledRow>}
-      {workspace ? <LabelledRow label={text('activeReason')}>{text(ACTIVE_REASONS[workspace.reason])}</LabelledRow> : null}
-      <LabelledRow label={text('configState')}>
+    <SetupPart name="workspace" title={text('workspaceGroup')}>
+      {workspace ? (
+        <Control label={text('activeReason')} beside>
+          {text(ACTIVE_REASONS[workspace.reason])}
+        </Control>
+      ) : null}
+      <Control label={text('configFile')} beside>
         <StateBadge tone={CONFIG_STATES[config].tone}>{text(CONFIG_STATES[config].key)}</StateBadge>
-      </LabelledRow>
+      </Control>
       {config === 'invalid' ? <Notice tone="failed" title={text('configInvalidTitle')} detail={text('configInvalidFix')} action={recheck} /> : null}
       {config === 'missing' ? <Notice tone="attention" title={text('configMissingTitle')} detail={text('configMissingFix')} action={recheck} /> : null}
       {unknown || stale ? (
@@ -550,7 +562,7 @@ function ConfigFile({ config, busy, workspace, kept, unknown, stale }: { config:
       ) : kept ? null : (
         <NoticeLine tone="off" text={text('settingsNotKept')} />
       )}
-    </Group>
+    </SetupPart>
   )
 }
 
@@ -573,17 +585,17 @@ function B2cState({ value, busy, path }: { value: CoreStatus['b2c']; busy: boole
   const state = shown === 'found' && value.version ? text('b2cFound', { version: value.version }) : text(badge.key)
   const recheck = { label: text('recheck'), icon: 'refresh' as const, disabled: busy, onPress: () => void load({ recheck: true }) }
   return (
-    <Group title={text('b2c')}>
-      <LabelledRow label={text('configState')}>
+    <SetupPart name="b2c" title={text('b2c')}>
+      <Control label={text('configState')} beside>
         <StateBadge tone={badge.tone}>{state}</StateBadge>
-      </LabelledRow>
+      </Control>
       {shown === 'missing' ? (
         <Notice tone="failed" title={text('b2cMissingTitle')} detail={`${wordError(env.locale, value.reason ?? 'b2c_not_found')} ${text('b2cMissingFix')}`} action={recheck} />
       ) : shown === 'slow' ? (
         <Notice tone="attention" title={text('b2cSlowTitle')} detail={text('b2cSlowFix')} action={recheck} />
       ) : null}
       {path !== null && (shown === 'missing' || path !== '') ? <SettingText name="b2cPath" label={text('b2cPath')} kept={path} maxLength={MAX_B2C_PATH} disabled={busy || read(saving) !== null} /> : null}
-    </Group>
+    </SetupPart>
   )
 }
 
@@ -592,34 +604,48 @@ function Pieces({ sections, failed, locale }: { sections: readonly PanelSection[
   const listed = sections.filter((section) => section.delivered || failed.includes(section.id))
   if (listed.length === 0) return null
   return (
-    <Group title={text('pieces')}>
-      {listed.map((section) =>
-        failed.includes(section.id) ? (
-          <ListRow key={section.id} tone="failed" title={section.title(locale)} note={text('pieceFailed')} noteTone="failed" />
-        ) : (
-          <ListRow key={section.id} tone="ok" title={section.title(locale)} note={text('pieceDelivered')} noteTone="ok" />
-        )
-      )}
-    </Group>
+    <SetupPart name="pieces" title={text('pieces')} count={listed.length}>
+      <PlainList label={text('pieces')}>
+        {listed.map((section) => (
+          <PlainRow
+            key={section.id}
+            icon={section.icon}
+            title={section.title(locale)}
+            pills={[failed.includes(section.id) ? { label: text('pieceFailed'), tone: 'failed' } : { label: text('pieceDelivered'), tone: 'ok' }]}
+          />
+        ))}
+      </PlainList>
+    </SetupPart>
   )
 }
 
+/** The refresh: reads the setup again, b2c's version with it. */
+function refreshAction(busy: boolean): IconAction {
+  return { icon: 'refresh', label: text('refresh'), disabled: busy, onPress: () => void load({ recheck: true }) }
+}
+
+/**
+ * The setup view: a header naming the workspace the plugin works on, with the refresh; why the
+ * setup cannot be read, if so; then a section per part of the setup, each one folding.
+ */
 function SetupView({ sections, failed, locale, busy }: { sections: readonly PanelSection[]; failed: readonly PieceId[]; locale: string; busy: boolean }) {
   const current = read(status)
   const failure = read(problem)
+  const workspace = current?.workspace
   return (
     <Stack gap="md">
-      {failure ? <ErrorState title={text('errorTitle')} message={wordError(locale, failure)} retryLabel={text('tryAgain')} busy={busy} onRetry={() => void load()} /> : null}
+      <ViewHeader title={text('setup')} subtitle={workspace === undefined ? undefined : workspace ? workspace.name : text('activeNone')} actions={[refreshAction(busy)]} />
+      {failure ?<ErrorState title={text('errorTitle')} message={wordError(locale, failure)} retryLabel={text('tryAgain')} busy={busy} onRetry={() => void load()} /> : null}
       {sections
         .filter((section) => failed.includes(section.id))
         .map((section) => (
           <FailedSection key={section.id} section={section} locale={locale} />
         ))}
       {current ? (
-        <Stack gap="md">
+        <Stack gap="sm">
+          <WorkspacePart config={current.config} busy={busy} workspace={current.workspace} kept={current.settings?.kept ?? true} unknown={current.settings?.unknown === true} stale={current.settings?.stale === true} />
           <Environments current={current} busy={busy} />
           <SandboxChoice current={current} busy={busy} />
-          <ConfigFile config={current.config} busy={busy} workspace={current.workspace} kept={current.settings?.kept ?? true} unknown={current.settings?.unknown === true} stale={current.settings?.stale === true} />
           <B2cState value={current.b2c} busy={busy} path={current.settings?.b2cPath ?? null} />
           <ErrorReads current={current} busy={busy} />
           <Metadata current={current} busy={busy} />
@@ -890,13 +916,9 @@ export function createPanel(sections: readonly PanelSection[], options: { now?: 
       // No piece to show: the setup view alone, with no bar that would offer one choice.
       if (views.length === 0) {
         return (
-          <Stack key={viewBoxKey(SETUP_VIEW)} gap="md">
-            <Row justify="between" align="center">
-              <Heading level={2}>{text('setup')}</Heading>
-              <RefreshButton busy={busy} />
-            </Row>
+          <Box key={viewBoxKey(SETUP_VIEW)}>
             <SetupView sections={sections} failed={failed} locale={locale} busy={busy} />
-          </Stack>
+          </Box>
         )
       }
 
@@ -907,7 +929,7 @@ export function createPanel(sections: readonly PanelSection[], options: { now?: 
         <Stack gap="sm">
           <Bar key={BAR_KEY} views={views} active={active} locale={locale} />
           <Separator />
-          <StatusLine current={current} failure={failure} busy={busy} attention={attention} onAttention={open ? () => set(lastView, SETUP_VIEW) : undefined} />
+          <StatusLine current={current} failure={failure} busy={busy} attention={attention} onAttention={open ? () => set(lastView, SETUP_VIEW) : undefined} refresh={open !== undefined} />
           <Box key={viewBoxKey(active)} paddingY="xs">
             {open ? (
               <PieceView section={open} failed={failed.includes(open.id)} locale={locale} now={now} />

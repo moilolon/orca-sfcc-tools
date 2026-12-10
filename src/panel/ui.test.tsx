@@ -1,8 +1,40 @@
 // The building blocks of the panel: what each one draws, with Orca's own components only, and
 // that Orca would drop none of their props.
-import { atom, Button, Code, derived, read, RelativeTime, set, Text, type OrcaNode } from 'orca'
+import { atom, Button, Code, derived, read, RelativeTime, Select, set, Stack, Text, type OrcaNode } from 'orca'
 import { afterEach, assert, mount, test, type TestPanel } from 'orca/testing'
-import { Actions, Empty, ErrorState, Group, LabelledRow, ListRow, MaskedText, memo, MARK_WIDTH, MAX_ROWS, Notice, NOTICE_ICONS, NoticeLine, PAGE_SIZE, placeholderParts, ShowMore, StateBadge, StateMark, TONES, type StateTone } from './ui'
+import { LABEL_MAX_CHARS, treeCost, VIEW_BUDGET } from './panel'
+import {
+  Actions,
+  Control,
+  Empty,
+  ErrorState,
+  Group,
+  LabelledRow,
+  ListRow,
+  MaskedText,
+  memo,
+  MARK_WIDTH,
+  MAX_ROWS,
+  Notice,
+  NOTICE_ICONS,
+  NOTICE_MAX_CHARS,
+  NoticeLine,
+  PAGE_SIZE,
+  placeholderParts,
+  PLAIN_ROW_NODES,
+  PlainList,
+  PlainRow,
+  RICH_ROW_NODES,
+  RichRow,
+  Section,
+  sectionTitle,
+  ShowMore,
+  StateBadge,
+  StateMark,
+  TONES,
+  ViewHeader,
+  type StateTone
+} from './ui'
 
 let panel: TestPanel | undefined
 afterEach(() => panel?.unmount())
@@ -307,4 +339,282 @@ test('memo builds a value once per change of its inputs, where Orca’s derived 
   await panel.settled()
   assert.ok(panel.find({ text: '19 of 1000, 5' }))
   assert.equal(memoBuilds, 2)
+})
+
+// ---------------------------------------------------------------------------------------------
+// The blocks in Orca's style (phase 12)
+
+test('ViewHeader holds a title, a muted subtitle under it, both cut, and its actions as named icons', async () => {
+  const pressed: string[] = []
+  let shown = await draw(() => (
+    <ViewHeader
+      title="Setup"
+      subtitle="garden-shop-checkout-fix"
+      actions={[
+        { icon: 'refresh', label: 'Refresh', onPress: () => pressed.push('refresh') },
+        { icon: 'settings', label: 'Open setup', disabled: true, onPress: () => pressed.push('setup') }
+      ]}
+    />
+  ))
+  const texts = shown.findAll({ type: 'Text' })
+  assert.deepEqual(texts.map((item) => item.text), ['Setup', 'garden-shop-checkout-fix'])
+  assert.equal(texts[0].props.weight, 'semibold')
+  assert.equal(texts[1].props.muted, true)
+  assert.ok(texts.every((item) => item.props.truncate === true))
+  // Icons only, each named: Orca shows the name as its tooltip.
+  assert.deepEqual(shown.findAll({ type: 'IconButton' }).map((item) => [item.label, item.props.icon, item.disabled]), [
+    ['Refresh', 'refresh', false],
+    ['Open setup', 'settings', true]
+  ])
+  assert.equal(shown.find({ type: 'Button' }), null)
+  assert.equal(shown.find({ type: 'Heading' }), null)
+  await shown.press({ role: 'button', label: 'Refresh' })
+  assert.deepEqual(pressed, ['refresh'])
+  shown.unmount()
+  // No subtitle and no actions: the title alone.
+  shown = await draw(() => <ViewHeader title="Setup" />)
+  assert.deepEqual(shown.findAll({ type: 'Text' }).map((item) => item.text), ['Setup'])
+  assert.equal(shown.find({ type: 'IconButton' }), null)
+})
+
+test('RichRow: a mark, a link title, a muted subtitle with its pills, and its actions as named icons', async () => {
+  const pressed: string[] = []
+  let shown = await draw(() => (
+    <RichRow
+      tone="failed"
+      title="CartHelpers.js"
+      subtitle="app_custom/cartridge/scripts/helpers"
+      pills={[
+        { label: '3×', tone: 'failed' },
+        { label: 'new', tone: 'attention' }
+      ]}
+      actions={[
+        { icon: 'play', label: 'Deploy', onPress: () => pressed.push('deploy') },
+        { icon: 'delete', label: 'Forget', onPress: () => pressed.push('forget') }
+      ]}
+      onPress={() => pressed.push('open')}
+    />
+  ))
+  const row = shown.tree()
+  assert.ok(row && typeof row === 'object' && row.type === 'Row', 'one row')
+  const mark = row.children?.[0]
+  assert.ok(mark && typeof mark === 'object' && mark.type === 'Box' && mark.props?.width === MARK_WIDTH, 'it leads with a state mark')
+  assert.ok(shown.find({ type: 'Link', text: 'CartHelpers.js' }), 'the title is a link')
+  const subtitle = shown.find({ type: 'Text', text: 'app_custom/cartridge/scripts/helpers' })
+  assert.equal(subtitle?.props.muted, true)
+  assert.equal(subtitle?.props.truncate, true, 'a path is cut, never the name')
+  assert.deepEqual(shown.findAll({ type: 'Badge' }).filter((badge) => badge.text).map((badge) => [badge.text, badge.props.tone]), [
+    ['3×', 'danger'],
+    ['new', 'warning']
+  ])
+  assert.deepEqual(shown.findAll({ type: 'IconButton' }).map((item) => item.label), ['Deploy', 'Forget'])
+  await shown.press({ type: 'Link', text: 'CartHelpers.js' })
+  await shown.press({ role: 'button', label: 'Forget' })
+  assert.deepEqual(pressed, ['open', 'forget'])
+  shown.unmount()
+  // Without a press, the title is plain text; a subtitle may be any node, drawn as given.
+  shown = await draw(() => (
+    <RichRow
+      tone="ok"
+      title="main"
+      current
+      subtitle={
+        <Text size="sm" muted>
+          <RelativeTime at={0} />
+        </Text>
+      }
+    />
+  ))
+  assert.equal(shown.find({ type: 'Link' }), null)
+  assert.equal(shown.find({ type: 'Text', text: 'main' })?.props.weight, 'semibold')
+  assert.ok(shown.find({ type: 'RelativeTime' }))
+})
+
+test('PlainRow is Orca’s own list item, in its list: an icon, a title, a description and its pills', async () => {
+  let opened = 0
+  const shown = await draw(() => (
+    <PlainList label="Environments">
+      <PlainRow icon="warning" title="Staging" description="No usable credentials" pills={[{ label: 'Incomplete', tone: 'attention' }]} />
+      <PlainRow icon="check" title="Sandbox" pills={[{ label: 'Ready', tone: 'ok' }]} onPress={() => opened++} />
+    </PlainList>
+  ))
+  assert.equal(shown.find({ type: 'List' })?.label, 'Environments')
+  const rows = shown.findAll({ type: 'ListItem' })
+  assert.deepEqual(rows.map((row) => [row.label, row.props.description, row.props.icon]), [
+    ['Staging', 'No usable credentials', 'warning'],
+    ['Sandbox', undefined, 'check']
+  ])
+  assert.deepEqual(shown.findAll({ type: 'Badge' }).map((badge) => [badge.text, badge.props.tone]), [
+    ['Incomplete', 'warning'],
+    ['Ready', 'success']
+  ])
+  await shown.press({ type: 'ListItem', label: 'Sandbox' })
+  assert.equal(opened, 1)
+  // Orca refuses a list item outside a list: the block is always drawn in its PlainList.
+  assert.deepEqual(shown.refusals, [])
+})
+
+test('Section folds what it holds under its title, with its count written in it', async () => {
+  const open = atom(true)
+  const shown = await draw(() => (
+    <Section title="Environments" count={4} open={read(open)} onOpenChange={(next) => set(open, next)}>
+      <Text>Sandbox</Text>
+    </Section>
+  ))
+  assert.equal(sectionTitle('Workspaces', 3), 'Workspaces (3)')
+  assert.equal(sectionTitle('Workspace'), 'Workspace')
+  assert.equal(shown.find({ type: 'Collapsible' })?.label, 'Environments (4)')
+  assert.ok(shown.find({ text: 'Sandbox' }))
+  await shown.toggle({ type: 'Collapsible', label: 'Environments (4)' })
+  assert.equal(read(open), false)
+  assert.equal(shown.find({ text: 'Sandbox' }), null, 'folded away')
+  // Its actions are not drawn in it: they go in the view's header.
+  assert.equal(shown.find({ role: 'button' }), null)
+})
+
+test('Control: a state or a value beside its label; any other control under its label; a refusal under it', async () => {
+  let shown = await draw(() => (
+    <Control label="Why" beside>
+      It is focused
+    </Control>
+  ))
+  assert.equal(shown.find({ type: 'Row' })?.props.justify, 'between')
+  const texts = shown.findAll({ type: 'Text' })
+  assert.deepEqual(texts.map((item) => item.text), ['Why', 'It is focused'])
+  assert.equal(texts[0].props.muted, true)
+  assert.ok(texts.every((item) => item.props.truncate === true))
+  assert.equal(shown.find({ type: 'Field' }), null)
+  shown.unmount()
+  shown = await draw(() => (
+    <Control label="dw.json file" beside error="The dw.json file could not be read.">
+      <StateBadge tone="failed">Not valid JSON</StateBadge>
+    </Control>
+  ))
+  assert.equal(shown.find({ type: 'Badge' })?.text, 'Not valid JSON')
+  assert.equal(shown.find({ type: 'Text', text: 'The dw.json file could not be read.' })?.props.tone, 'danger')
+  shown.unmount()
+  // Above: Orca's field holds the one label shown; the control inside hides its own.
+  shown = await draw(() => (
+    <Control label="Check every" error="That interval is not offered.">
+      <Select label="Check every" labelHidden value="0" options={[{ value: '0', label: 'Only when asked' }]} />
+    </Control>
+  ))
+  const field = shown.find({ type: 'Field' })
+  assert.equal(field?.label, 'Check every')
+  assert.equal(field?.props.error, 'That interval is not offered.')
+  assert.equal(shown.find({ type: 'Select' })?.props.labelHidden, true)
+})
+
+// ---------------------------------------------------------------------------------------------
+// What the new blocks cost toward Orca's limits (`treeCost` of src/panel/panel.tsx)
+
+/** A text of the longest a block's text may be: every text a view draws is held to it. */
+const LONGEST = 'W'.repeat(NOTICE_MAX_CHARS)
+/** A label of the longest a label, a pill or an action's name may be. */
+const LONGEST_LABEL = 'W'.repeat(LABEL_MAX_CHARS)
+
+const noop = () => undefined
+
+function fullRichRow(key: string) {
+  return (
+    <RichRow
+      key={key}
+      tone="busy"
+      title={LONGEST}
+      subtitle={LONGEST}
+      markLabel={LONGEST}
+      current
+      pills={[
+        { label: LONGEST_LABEL, tone: 'failed' },
+        { label: LONGEST_LABEL, tone: 'attention' }
+      ]}
+      actions={[
+        { icon: 'play', label: LONGEST_LABEL, onPress: noop },
+        { icon: 'delete', label: LONGEST_LABEL, onPress: noop }
+      ]}
+      onPress={noop}
+    />
+  )
+}
+
+function fullPlainRow(key: string) {
+  return (
+    <PlainRow
+      key={key}
+      icon="warning"
+      title={LONGEST}
+      description={LONGEST}
+      current
+      pills={[
+        { label: LONGEST_LABEL, tone: 'failed' },
+        { label: LONGEST_LABEL, tone: 'attention' }
+      ]}
+      onPress={noop}
+    />
+  )
+}
+
+/** What a component draws costs toward Orca's limits, as Orca counts it. */
+async function costOf(component: () => OrcaNode): Promise<{ bytes: number; nodes: number }> {
+  const shown = await draw(component)
+  const cost = treeCost(shown.tree())
+  shown.unmount()
+  return cost
+}
+
+test('each new block, with its longest texts, costs what S11 measured: a rich row 16 nodes, a plain row 6', async () => {
+  const rich = await costOf(() => fullRichRow('one'))
+  assert.equal(rich.nodes, RICH_ROW_NODES, `rich row: ${rich.nodes} nodes`)
+  assert.equal(RICH_ROW_NODES, 16)
+  // A plain row is drawn in its list, which costs one node of its own.
+  const list = await costOf(() => <PlainList label={LONGEST_LABEL}>{fullPlainRow('one')}</PlainList>)
+  assert.equal(list.nodes - 1, PLAIN_ROW_NODES, `plain row: ${list.nodes - 1} nodes`)
+  assert.equal(PLAIN_ROW_NODES, 6)
+  const header = await costOf(() => (
+    <ViewHeader
+      title={LONGEST}
+      subtitle={LONGEST}
+      actions={[
+        { icon: 'refresh', label: LONGEST_LABEL, onPress: noop },
+        { icon: 'settings', label: LONGEST_LABEL, onPress: noop }
+      ]}
+    />
+  ))
+  const section = await costOf(() => (
+    <Section title={LONGEST_LABEL} count={MAX_ROWS} open onOpenChange={noop}>
+      {null}
+    </Section>
+  ))
+  const beside = await costOf(() => (
+    <Control label={LONGEST_LABEL} beside error={LONGEST}>
+      {LONGEST}
+    </Control>
+  ))
+  const above = await costOf(() => (
+    <Control label={LONGEST_LABEL} error={LONGEST}>
+      {null}
+    </Control>
+  ))
+  // Their own cost, whatever they hold: a header 9 nodes, a section 2, a control 8 beside and 1 above.
+  assert.deepEqual([header.nodes, section.nodes, beside.nodes, above.nodes], [9, 2, 8, 1])
+  for (const [name, cost] of Object.entries({ rich, list, header, section, beside, above })) assert.ok(cost.bytes < 2048, `${name}: ${cost.bytes} bytes`)
+})
+
+test('a list of MAX_ROWS of each row fits a view, and two lists of rich rows at once still do', async () => {
+  const rows = (row: (key: string) => OrcaNode) => Array.from({ length: MAX_ROWS }, (_, i) => row(`r${i}`))
+  const rich = await costOf(() => <Stack gap="xs">{rows(fullRichRow)}</Stack>)
+  assert.equal(rich.nodes, 1 + MAX_ROWS * RICH_ROW_NODES, `${rich.nodes} nodes`)
+  const plain = await costOf(() => <PlainList label={LONGEST_LABEL}>{rows(fullPlainRow)}</PlainList>)
+  assert.equal(plain.nodes, 1 + MAX_ROWS * PLAIN_ROW_NODES, `${plain.nodes} nodes`)
+  // The most a view may draw at once: two lists of rich rows and one of plain rows, each full.
+  const fullest = await costOf(() => (
+    <Stack gap="md">
+      <Stack gap="xs">{rows(fullRichRow)}</Stack>
+      <Stack gap="xs">{rows((key) => fullRichRow(`b${key}`))}</Stack>
+      <PlainList label={LONGEST_LABEL}>{rows(fullPlainRow)}</PlainList>
+    </Stack>
+  ))
+  assert.ok(fullest.nodes <= VIEW_BUDGET.nodes && fullest.bytes <= VIEW_BUDGET.bytes, `${fullest.nodes} nodes, ${fullest.bytes} bytes`)
+  // A third full list of rich rows beside them would not fit: why a view draws two at most.
+  assert.ok(fullest.nodes + rich.nodes > VIEW_BUDGET.nodes, `${fullest.nodes + rich.nodes} nodes`)
 })
