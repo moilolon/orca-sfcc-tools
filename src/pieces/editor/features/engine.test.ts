@@ -34,7 +34,7 @@ test('on an invented template, the real engine: a completion list accepted, a ho
   try {
     const h = harness(ISML, { requests: engine.requests, identity: located(TEMPLATE) })
     // Completion: typing an ISML tag opens the list by itself; typing on filters it; Enter takes the item.
-    h.type('<isp')
+    h.type('<ispr')
     await settle()
     const list = h.ui.now().list
     assert.equal(list?.role, 'completion')

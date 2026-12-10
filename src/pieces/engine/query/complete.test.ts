@@ -5,7 +5,9 @@
 import { assert, test } from 'orca/testing'
 import { CheckoutIndex } from '../checkout/checkout'
 import { fixtureFiles } from '../checkout/testing'
-import { complete, MAX_COMPLETION_ITEMS, type Completion } from './complete'
+import { ismlTagDescription } from '../i18n'
+import { complete, MAX_COMPLETION_ITEMS, TEMPLATE_GLOBALS, type Completion } from './complete'
+import { ISML_TAG_PAGES } from './isml-tags'
 import { at, BASE, committedDw, dwLookup, fixtureContext } from './testing'
 
 const SCRIPT = `${BASE}/cartridge/scripts/helpers/garden.js`
@@ -27,7 +29,7 @@ test('complete 1. ISML tags after <, with the custom tags of the template and of
   // The replaced range is the name typed.
   assert.deepEqual(bare.range, { start: bare.text.indexOf('<is') + 1, end: bare.text.indexOf('<is') + 3 })
   const custom = await completeAt('<isinclude template="components/modules" />\n<isb‸', TEMPLATE)
-  assert.deepEqual(labels(custom), ['isbadge', 'isbreak'])
+  assert.deepEqual(labels(custom), ['isbadge', 'isbreak', 'isbuynow'])
   assert.equal(custom.items[0].detail, 'components/badge')
   assert.equal(custom.items[0].id, 'tag:isbadge')
   const own = await completeAt('<ismodule template="components/tile" name="tile" attribute="product" />\n<ist‸', TEMPLATE)
@@ -270,4 +272,85 @@ test('complete 8. at most 200 items, said truncated; when in doubt, nothing', as
     assert.deepEqual(labels(answer), [], marked)
   }
   assert.equal((await completeAt('<p>Plain text ‸</p>', TEMPLATE)).context, 'none')
+})
+
+/**
+ * Salesforce's ISML tags: the table of the ISML page and the tag pages it links
+ * (`b2c docs read b2c-commerce/b2c-isml`, documentation of version 26.10).
+ */
+const OFFICIAL_ISML_TAGS = [
+  'isactivedatacontext', 'isactivedatahead', 'isanalyticsoff', 'isapplepay', 'isbreak', 'isbuynow', 'iscache', 'iscomment',
+  'iscomponent', 'iscontent', 'iscontinue', 'iscookie', 'isdecorate', 'iselse', 'iselseif', 'isif', 'isinclude', 'isloop',
+  'ismodule', 'isnext', 'isobject', 'ispayment', 'ispaymentmessages', 'isprint', 'isredirect', 'isremove', 'isreplace',
+  'isscript', 'isselect', 'isset', 'isslot', 'isstatus'
+]
+
+test('complete 9. every ISML tag of Salesforce’s list is offered, with its page and a line of the plugin’s own in both languages', async () => {
+  const all = await completeAt('<‸', TEMPLATE)
+  assert.equal(all.context, 'tag')
+  assert.deepEqual(labels(all), OFFICIAL_ISML_TAGS)
+  for (const item of all.items) {
+    assert.equal(item.link, `${ISML_TAG_PAGES}b2c-${item.label}.html`, item.label)
+    for (const locale of ['en', 'es']) {
+      const line = ismlTagDescription(locale, item.label)
+      assert.ok(line && line.length <= 76 && !line.includes('\n'), `${locale} ${item.label}`)
+    }
+  }
+  assert.notEqual(ismlTagDescription('es', 'isprint'), ismlTagDescription('en', 'isprint'))
+  // A custom tag has no page and no line.
+  const custom = await completeAt('<isinclude template="components/modules" />\n<isba‸', TEMPLATE)
+  assert.deepEqual(labels(custom), ['isbadge'])
+  assert.equal(custom.items[0].link, undefined)
+  assert.equal(ismlTagDescription('en', 'isbadge'), null)
+  // A tag the parser takes for a custom one still has its own attributes.
+  assert.deepEqual(labels(await completeAt('<isbuynow ‸></isbuynow>', TEMPLATE)), ['payment-request'])
+  assert.deepEqual(labels(await completeAt('<isapplepay sku="${pdict.id}" ‸/>', TEMPLATE)), ['class', 'id'])
+})
+
+test('complete 10. an empty ${ and the start of a name offer the template’s names, then what every template reads', async () => {
+  const empty = await completeAt('<isset name="total" value="${1}" scope="page" />\n<p>${‸}</p>', TEMPLATE)
+  assert.equal(empty.context, 'name')
+  assert.deepEqual(empty.range, { start: empty.offset, end: empty.offset })
+  assert.deepEqual(labels(empty), ['total', ...[...TEMPLATE_GLOBALS].sort((a, b) => (a < b ? -1 : 1))])
+  const resource = empty.items.find((item) => item.label === 'Resource')
+  assert.equal(resource?.kind, 'class')
+  assert.equal(resource?.id, 'dwclass:dw.web.Resource')
+  const request = empty.items.find((item) => item.label === 'request')
+  assert.equal(request?.kind, 'property')
+  assert.match(request?.detail ?? '', /Request/)
+  // An unclosed ${, typed just now, and the start of an expression after an operator.
+  assert.ok(labels(await completeAt('<p>${‸', TEMPLATE)).includes('pdict'))
+  const typed = await completeAt('<p>${count + pd‸}</p>', TEMPLATE)
+  assert.deepEqual(labels(typed), ['pdict'])
+  assert.deepEqual(typed.range, { start: typed.offset - 2, end: typed.offset })
+  // Names visible there: an <isloop>'s inside it, an <isscript>'s after it, never one declared later.
+  const loop = await completeAt('<isloop items="${pdict.items}" var="line" status="state">${l‸}</isloop>', TEMPLATE)
+  assert.deepEqual(labels(loop), ['line'])
+  const script = await completeAt("<isscript>var helper = require('*/cartridge/scripts/helpers/garden');</isscript>${h‸}", TEMPLATE)
+  assert.deepEqual(labels(script), ['helper'])
+  assert.deepEqual(labels(await completeAt('${la‸}<isset name="later" value="${1}" scope="page" />', TEMPLATE)), [])
+  // Not at a name: after a dot, inside a number, a name being declared; and never in a script.
+  assert.ok(!labels(await completeAt('${pdict.‸}', TEMPLATE)).includes('pdict'))
+  assert.deepEqual(labels(await completeAt('${1‸}', TEMPLATE)), [])
+  assert.deepEqual(labels(await completeAt('<isscript>var p‸ = 1;</isscript>', TEMPLATE)), [])
+  assert.equal((await completeAt('var total = p‸')).context, 'none')
+})
+
+test('complete 11. no names inside a comment, a string or a regular expression, nor on an object’s key', async () => {
+  const quiet = [
+    '<isscript>// pd‸</isscript>',
+    '<isscript>// pd‸\nvar a = 1;</isscript>',
+    '<isscript>/* pd‸ */</isscript>',
+    '<isscript>/* pd‸</isscript>',
+    '${/re‸/}',
+    '${/re/g‸}',
+    "${'pd‸'}",
+    '<isscript>var a = "pd‸</isscript>',
+    '<isscript>var o = { pd‸: 1 };</isscript>',
+    '<isscript>var o = { a: 1, pd‸: 2 };</isscript>'
+  ]
+  for (const text of quiet) assert.deepEqual(labels(await completeAt(text, TEMPLATE)), [], text)
+  // Right after a comment, a string or a regex, and in an object's value or shorthand, names are offered again.
+  const offered = ['<isscript>/* a */ pd‸</isscript>', '<isscript>// a\npd‸</isscript>', "${'a' + pd‸}", '<isscript>var o = { a: pd‸ };</isscript>', '<isscript>var o = { pd‸ };</isscript>']
+  for (const text of offered) assert.ok(labels(await completeAt(text, TEMPLATE)).includes('pdict'), text)
 })

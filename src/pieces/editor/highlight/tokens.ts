@@ -1,6 +1,13 @@
 // What a line lexer gives the highlighter: a line's tokens as a flat list of numbers (start, end,
 // class index), and the state the next line starts in. A state is a short string, compared with
 // `===`: when a line's new end state equals the one it had, the lines after it need no new lexing.
+//
+// The classes are those Orca's editor (Monaco, with its default themes) tells apart in a script, an
+// `.xml` and a `.properties`, plus the plugin's own for a template: `type` a capitalised name
+// (Monaco's `type.identifier`), `value` an attribute's value in markup (`attribute.value`, another
+// colour than a script's string in the light theme), and the `<`, `>`, `/>` and `=` of a tag, apart
+// for HTML (and ISML) and for XML, whose colours differ (`delimiter.html`, `delimiter.xml`). Their
+// colours, one set per scheme, are in ../styles.ts.
 
 export const CLASSES = [
   'plain',
@@ -17,12 +24,20 @@ export const CLASSES = [
   'expr',
   'key',
   'escape',
-  'meta'
+  'meta',
+  'type',
+  'value',
+  'html-delim',
+  'xml-delim'
 ] as const
 
 export type TokenClass = (typeof CLASSES)[number]
 
 export const C: { readonly [K in TokenClass]: number } = Object.fromEntries(CLASSES.map((name, index) => [name, index])) as { [K in TokenClass]: number }
+
+/** The indexes of the two classes whose names hold a hyphen. */
+export const HTML_DELIM = C['html-delim']
+export const XML_DELIM = C['xml-delim']
 
 /** start, end, class; start, end, class; … in order, never overlapping. */
 export type LineTokens = number[]

@@ -5,12 +5,15 @@ import { assert, test } from 'orca/testing'
 import type { Completion, CompletionItem, EngineHoverResult, Problem, SignatureHelp } from '../../engine/protocol'
 import { REASK_DELAY_MS, DESCRIBE_DELAY_MS, filterItems, opensAfter } from './completion'
 import { NO_WORKSPACE, STAND_IN } from './document'
+import { drawHover, drawSections, type DrawElement } from './dom'
 import { HINT_MS } from './features'
+import { signatureLength } from './hover'
 import { featureKey, SHORTCUTS } from './keys'
 import { PROBLEMS_DELAY_MS } from './problems'
 import { SIGNATURE_DELAY_MS, splitLabel } from './signature'
 import { FakeEngine, harness, located, READY, settle } from './testing'
-import type { DebugValue } from './ui'
+import type { DebugValue, Section } from './ui'
+import { MAX_DESCRIPTION, MAX_TEXT } from './words'
 
 const TEMPLATE = 'cartridges/app_garden_base/cartridge/templates/default/checks/editor.isml'
 const SCRIPT = 'cartridges/app_garden_base/cartridge/scripts/checks/editor.js'
@@ -150,10 +153,35 @@ test('Ctrl+Space asks anywhere and says when there is nothing; the selected item
   const tag: EngineHoverResult = { kind: 'tag', name: 'isprint', custom: false, attributes: ['value', 'encoding'], template: null, copies: [], range: null, description: null, descriptionError: null }
   described.resolve({ ...READY, hover: tag })
   await settle()
-  assert.deepEqual(h.ui.now().list?.description?.map((each) => each.text), ['<isprint>', 'Attributes: value, encoding'])
+  // ISML's own tag: a line of the plugin's own words on it.
+  assert.deepEqual(h.ui.now().list?.description?.map((each) => each.text), ['<isprint>', 'Writes a value, formatted and encoded.', 'Attributes: value, encoding'])
   // Another selection: the old description is not drawn over it.
   h.key('ArrowDown')
   assert.equal(h.ui.now().list?.description, null)
+})
+
+test('the selected item’s description is read from its Markdown into blocks, with its documentation page: the item’s own, else the hover’s', async () => {
+  const engine = new FakeEngine()
+  const h = harness('<p>‸</p>', { requests: engine.requests, identity: located(TEMPLATE) })
+  h.type('<is')
+  const at = h.offset() - 2
+  const tag = { ...item('isprint', 'tag'), id: 'tag:isprint', link: 'https://docs.example.com/b2c-isprint.html' }
+  engine.last('complete').resolve(completion([tag, item('isif', 'tag')], at, at + 2, 'tag'))
+  await settle()
+  h.clock.advance(DESCRIBE_DELAY_MS)
+  engine.last('hover').resolve({ ...READY, hover: { kind: 'tag', name: 'isprint', custom: false, attributes: [], template: null, copies: [], range: null, description: null, descriptionError: null } })
+  await settle()
+  assert.equal(h.ui.now().list?.link, 'https://docs.example.com/b2c-isprint.html', 'a tag’s own page')
+  h.key('ArrowDown')
+  assert.equal(h.ui.now().list?.link, null, 'gone with the selection')
+  h.clock.advance(DESCRIBE_DELAY_MS)
+  const markdown = ['- getProduct(productID: [String](/script-api/TopLevel.String.md)): [Product](/script-api/dw.catalog.Product.md)', '  - : Finds the [Product](/script-api/dw.catalog.Product.md#id) with the `id` given.'].join('\n')
+  engine.last('hover').resolve({ ...READY, hover: { ...member, description: markdown } })
+  await settle()
+  const description = h.ui.now().list?.description?.at(-1)
+  assert.equal(description?.text, 'Finds the Product with the id given.', 'the signature is not repeated, a link is its words')
+  assert.deepEqual(description?.blocks, [{ kind: 'paragraph', runs: [{ text: 'Finds the Product with the ', code: false }, { text: 'id', code: true }, { text: ' given.', code: false }] }])
+  assert.equal(h.ui.now().list?.link, 'https://developer.example.com/dw.catalog.ProductMgr', 'a dw.* member’s page, from its hover')
 })
 
 test('the list’s range moves with each change by its place: an outside write after it changes nothing the accept replaces; one before it closes the list', async () => {
@@ -299,7 +327,7 @@ test('hover: the pointer rests on a name, the engine’s data is worded, and it 
   assert.deepEqual(h.ui.now().hover?.sections, [
     { tone: 'code', text: 'static getProduct(productID: String): Product' },
     { tone: 'muted', text: 'dw.catalog.ProductMgr' },
-    { tone: 'text', text: 'Returns the product with the given id.' }
+    { tone: 'text', text: 'Returns the product with the given id.', blocks: [{ kind: 'paragraph', runs: [{ text: 'Returns the product with the given id.', code: false }] }] }
   ])
   assert.equal(h.ui.now().hover?.link, 'https://developer.example.com/dw.catalog.ProductMgr')
   assert.deepEqual(h.ui.now().hover?.anchor, { line: 0, col: 11 })
@@ -310,6 +338,164 @@ test('hover: the pointer rests on a name, the engine’s data is worded, and it 
   assert.ok(h.ui.now().hover, 'still inside')
   h.features.pointerMoved(2, false)
   assert.equal(h.ui.now().hover, null)
+})
+
+/** An element of the stand-in document: its tag (`#text` for a text node), class, text and children. */
+type Drawn = DrawElement & { tag: string; children: Drawn[] }
+
+/** Sections drawn by the pop-ups' own code into a stand-in document, as the frame draws them. */
+function drawn(sections: readonly Section[] | null | undefined): Drawn {
+  const element = (tag: string): Drawn => {
+    const node: Drawn = {
+      tag,
+      className: '',
+      textContent: null,
+      children: [],
+      appendChild: (child: object) => node.children.push(child as Drawn)
+    }
+    return node
+  }
+  return drawSections({ createElement: element, createTextNode: (text: string) => ({ ...element('#text'), textContent: text }) }, sections ?? [])
+}
+
+/** Each drawn element's class and its text, depth first; code spans as `` `text` ``. */
+function outline(node: Drawn): string[] {
+  const text = (each: Drawn): string => (each.tag === 'code' ? `\`${each.textContent}\`` : each.tag === '#text' ? (each.textContent ?? '') : each.children.map(text).join(''))
+  if (node.className.startsWith('ed-doc-') || node.tag !== 'div') return [`${node.className}: ${text(node)}`]
+  return node.className === 'ed-sections' || node.className === 'ed-doc' ? node.children.flatMap(outline) : [`${node.className || 'text'}: ${node.textContent}`]
+}
+
+const DESCRIPTION = [
+  'Finds the [product](/script-api/dw.catalog.Product.md) with the `id` given, **or** null.',
+  '',
+  '- one item',
+  '- an item with `code`',
+  '',
+  '```',
+  'var p = ProductMgr.getProduct(id);',
+  '```'
+].join('\n')
+
+test('the blocks are drawn: a description in a hover and in the completion list comes out as paragraphs, items and code, never as Markdown', async () => {
+  const want = ['ed-code: static getProduct(productID: String): Product', 'ed-muted: dw.catalog.ProductMgr', 'ed-doc-p: Finds the product with the `id` given, or null.', 'ed-doc-item: one item', 'ed-doc-item: an item with `code`', 'ed-doc-code: var p = ProductMgr.getProduct(id);']
+  const engine = new FakeEngine()
+  const h = harness('ProductMgr.getProduct(id);', { requests: engine.requests, identity: located(SCRIPT), language: 'javascript' })
+  h.features.pointerRest(14, h.clock.now)
+  engine.last('hover').resolve({ ...READY, hover: { ...member, description: DESCRIPTION } })
+  await settle()
+  assert.deepEqual(outline(drawn(h.ui.now().hover?.sections)), want)
+  // The completion list draws the selected item's description the same way: its first paragraph.
+  const list = harness('var product = ProductMgr‸;', { requests: engine.requests, identity: located(SCRIPT), language: 'javascript' })
+  list.type('.')
+  const at = list.offset()
+  engine.last('complete').resolve(completion([item('getProduct', 'method', 'getProduct(productID: String): Product')], at, at))
+  await settle()
+  list.clock.advance(DESCRIBE_DELAY_MS)
+  engine.last('hover').resolve({ ...READY, hover: { ...member, description: DESCRIPTION } })
+  await settle()
+  const lines = outline(drawn(list.ui.now().list?.description))
+  assert.deepEqual(lines.slice(-1), [want[2]])
+  assert.ok(!lines.some((line) => line.startsWith('ed-doc-item') || line.startsWith('ed-doc-code')), lines.join('\n'))
+  assert.ok(lines.every((line) => !line.includes('](') && !line.includes('**') && !line.includes('```')), lines.join('\n'))
+})
+
+/** An invented class page's description: `count` paragraphs of about 90 characters each. */
+const longDescription = (count: number): string =>
+  Array.from({ length: count }, (_, at) => `Paragraph ${at + 1} of an invented page, with words enough to wrap over a line or two.`).join('\n\n')
+
+/** The description a hover draws (its last section's blocks), each block's words. */
+async function hoverDescription(description: string): Promise<{ texts: string[]; link: string | null | undefined }> {
+  const engine = new FakeEngine()
+  const h = harness('ProductMgr.getProduct(id);', { requests: engine.requests, identity: located(SCRIPT), language: 'javascript' })
+  h.features.pointerRest(14, h.clock.now)
+  engine.last('hover').resolve({ ...READY, hover: { ...member, description } })
+  await settle()
+  const blocks = h.ui.now().hover?.sections.at(-1)?.blocks ?? []
+  return { texts: blocks.map((block) => block.runs.map((run) => run.text).join('')), link: h.ui.now().hover?.link }
+}
+
+test('a hover draws the whole description, past what a completion item shows; past its bound, it ends at a block with …', async () => {
+  // As long as the largest dw.* section today (10,340 characters), far past the 900 a hover once
+  // showed: every paragraph, none cut.
+  const long = longDescription(130)
+  assert.ok(long.length > 10_000 && long.length > 10 * MAX_TEXT)
+  const whole = await hoverDescription(long)
+  assert.equal(whole.texts.length, 130)
+  assert.equal(whole.texts.at(-1), 'Paragraph 130 of an invented page, with words enough to wrap over a line or two.')
+  assert.ok(whole.texts.every((text) => !text.includes('…')))
+  // Past the bound: whole paragraphs, the last of them ended with …, and the page still linked.
+  const count = Math.ceil(MAX_DESCRIPTION / 80) + 10
+  const cut = await hoverDescription(longDescription(count))
+  assert.ok(cut.texts.length > 130 && cut.texts.length < count, `${cut.texts.length} of ${count}`)
+  assert.ok(cut.texts.join('').length <= MAX_DESCRIPTION + 1)
+  const last = cut.texts.length
+  assert.equal(cut.texts.at(-1), `Paragraph ${last} of an invented page, with words enough to wrap over a line or two.…`, 'cut at a block’s end')
+  assert.equal(cut.link, 'https://developer.example.com/dw.catalog.ProductMgr')
+})
+
+/** A hover drawn by the pop-ups' own code into a stand-in document: each part's class and outline. */
+function drawnHover(view: { sections: readonly Section[]; fixed: number } | null | undefined): { part: string; lines: string[] }[] {
+  const element = (tag: string): Drawn => {
+    const node: Drawn = { tag, className: '', textContent: null, children: [], appendChild: (child: object) => node.children.push(child as Drawn) }
+    return node
+  }
+  const parts = drawHover({ createElement: element, createTextNode: (text: string) => ({ ...element('#text'), textContent: text }) }, view?.sections ?? [], view?.fixed ?? 0)
+  assert.equal(parts.className, 'ed-hover-parts')
+  return parts.children.map((part) => ({ part: part.className, lines: part.children.flatMap(outline) }))
+}
+
+test('a hover is two parts: the signature (and a halted value) stay above, the description scrolls under them; a part with nothing is not drawn', async () => {
+  const engine = new FakeEngine()
+  const h = harness('ProductMgr.getProduct(id);', { requests: engine.requests, identity: located(SCRIPT), language: 'javascript' })
+  let release: (value: DebugValue | null) => void = () => {}
+  h.features.setValueSource(() => new Promise((resolve) => (release = resolve)))
+  // A long description: the signature in the head, which never scrolls; the rest in the body.
+  h.features.pointerRest(14, h.clock.now)
+  engine.last('hover').resolve({ ...READY, hover: { ...member, description: longDescription(130) } })
+  await settle()
+  const long = drawnHover(h.ui.now().hover)
+  assert.deepEqual(long.map((each) => each.part), ['ed-sections ed-hover-head', 'ed-sections ed-hover-body'])
+  assert.deepEqual(long[0].lines, ['ed-code: static getProduct(productID: String): Product'])
+  assert.equal(long[1].lines[0], 'ed-muted: dw.catalog.ProductMgr')
+  assert.equal(long[1].lines.length, 1 + 130)
+  // A halted value comes first, in the head with the signature.
+  release({ from: 11, to: 21, label: 'Value while stopped', sections: [{ tone: 'code', text: 'getProduct = function' }, { tone: 'muted', text: 'Members' }] })
+  await settle()
+  assert.deepEqual(drawnHover(h.ui.now().hover)[0].lines, ['ed-code: getProduct = function', 'ed-muted: Members', 'ed-code: static getProduct(productID: String): Product'])
+  h.features.debugChanged()
+  // Every overload's signature stays above.
+  h.features.pointerRest(14, h.clock.now)
+  release(null)
+  const first = (member as Extract<EngineHoverResult, { kind: 'dw-member' }>).members[0]
+  const overloads = { ...member, members: [first, { ...first, signature: 'static getProduct(productID: String, site: String): Product' }], description: null }
+  engine.last('hover').resolve({ ...READY, hover: overloads })
+  await settle()
+  assert.deepEqual(drawnHover(h.ui.now().hover)[0].lines, ['ed-code: static getProduct(productID: String): Product', 'ed-code: static getProduct(productID: String, site: String): Product'])
+  // Nothing past the signature: the head alone, no scrolling part with nothing in it.
+  h.features.pointerRest(2, h.clock.now)
+  release(null)
+  engine.last('hover').resolve({ ...READY, hover: { kind: 'dw-class', classId: 'dw.catalog.ProductMgr', instance: false, super: null, deprecated: false, link: 'https://developer.example.com/dw.catalog.ProductMgr', describe: { classId: 'dw.catalog.ProductMgr' }, range: { start: 0, end: 10 }, description: null, descriptionError: null } })
+  await settle()
+  assert.deepEqual(drawnHover(h.ui.now().hover), [{ part: 'ed-sections ed-hover-head', lines: ['ed-code: class dw.catalog.ProductMgr'] }])
+  // No signature (problems alone, or text first): the body alone, as one box.
+  assert.deepEqual(drawnHover({ sections: [{ tone: 'error', text: 'Unknown attribute' }], fixed: 0 }), [{ part: 'ed-sections ed-hover-body', lines: ['ed-tone-error: Unknown attribute'] }])
+  assert.equal(signatureLength([{ tone: 'text', text: 'words' }, { tone: 'code', text: 'x' }]), 0)
+  assert.equal(signatureLength([{ tone: 'code', text: 'a' }, { tone: 'code', text: 'b' }, { tone: 'muted', text: 'c' }]), 2)
+})
+
+test('a completion item’s description stays short: its first paragraph only', async () => {
+  const engine = new FakeEngine()
+  const h = harness('var product = ProductMgr‸;', { requests: engine.requests, identity: located(SCRIPT), language: 'javascript' })
+  h.type('.')
+  const at = h.offset()
+  engine.last('complete').resolve(completion([item('getProduct', 'method', 'getProduct(productID: String): Product')], at, at))
+  await settle()
+  h.clock.advance(DESCRIBE_DELAY_MS)
+  engine.last('hover').resolve({ ...READY, hover: { ...member, description: longDescription(40) } })
+  await settle()
+  const description = h.ui.now().list?.description?.at(-1)
+  assert.deepEqual(description?.blocks, [{ kind: 'paragraph', runs: [{ text: 'Paragraph 1 of an invented page, with words enough to wrap over a line or two.', code: false }] }])
+  assert.equal(h.ui.now().list?.link, 'https://developer.example.com/dw.catalog.ProductMgr', 'the rest is on its page')
 })
 
 test('hover by key (Mod+I) at the caret; Escape and a caret move close it; a text change drops a late answer', async () => {
