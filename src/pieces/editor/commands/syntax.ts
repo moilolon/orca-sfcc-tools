@@ -33,8 +33,9 @@ export type Span = { from: Pos; to: Pos }
 
 type Read = { version: number; language: Language; brackets: Bracket[]; byOffset: Map<number, number>; tags: Tag[]; scripts: [number, number][] }
 
-function bracketsOf(text: string, start: number, end: number, part: number, out: Bracket[]): void {
-  bracketsIn(tokenize(text, start, end).tokens, part, out)
+/** The brackets of a part of the text: statements (an `<isscript>`), or an expression (a `${…}`). */
+function bracketsOf(text: string, start: number, end: number, part: number, out: Bracket[], expression: boolean): void {
+  bracketsIn(tokenize(text, start, end, expression).tokens, part, out)
 }
 
 function bracketsIn(tokens: readonly Token[], part: number, out: Bracket[]): void {
@@ -50,11 +51,11 @@ function readTemplate(text: string, document: IsmlDocument, brackets: Bracket[],
       part++
       // The `{` of `${` and its `}` are a pair too.
       brackets.push({ at: node.start + 1, ch: '{', part })
-      bracketsOf(text, node.codeStart, node.codeEnd, part, brackets)
+      bracketsOf(text, node.codeStart, node.codeEnd, part, brackets, true)
       if (node.closed && text[node.codeEnd] === '}') brackets.push({ at: node.codeEnd, ch: '}', part })
     } else if (node.type === 'IsScript') {
       part++
-      bracketsOf(text, node.codeStart, node.codeEnd, part, brackets)
+      bracketsOf(text, node.codeStart, node.codeEnd, part, brackets, false)
       scripts.push([node.codeStart, node.codeEnd])
     } else if (node.type === 'Element' && node.close && !node.selfClosing) {
       const nameAt = node.close.start + 2

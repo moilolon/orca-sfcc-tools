@@ -110,6 +110,24 @@ test('an XML file folds its elements; a .properties file folds nothing', () => {
   assert.deepEqual(foldRanges(lines('a.b=1\n# comment\nc.d=2\ne.f=3'), 'properties'), [])
 })
 
+test('a regular expression that starts a statement folds nothing, its brace no pair', () => {
+  // After the `)` of a statement's head or the `}` of a block a `/` starts a regex: the `{` in
+  // `/a{/` would otherwise open a pair that never closes, folding from there to the end.
+  for (const head of ['if (x)', 'while (x)', 'for (;;)', 'with (o)', 'for each (var v in o)', 'if (x) {}', 'if (x) {} else', 'do']) {
+    const script = `function f(y) {\n    ${head} /a{/.test(y);\n    var o = {\n        a: 1\n    };\n    return o;\n}`
+    assert.deepEqual(shown(foldRanges(lines(script), 'javascript')), ['1-6', '3-4'], head)
+  }
+  // Across lines: the head at a line's end, the regex on the next.
+  const across = 'if (a &&\n    b)\n    /a{/.test(y);\nvar o = {\n    a: 1\n};'
+  assert.deepEqual(shown(foldRanges(lines(across), 'javascript')), ['4-5'])
+  // In a template's <isscript>, too.
+  const template = '<isscript>\n    if (x) /a{/.test(y);\n    var o = {\n        a: 1\n    };\n</isscript>\n<div>\n    t\n</div>'
+  assert.deepEqual(shown(foldRanges(lines(template), 'isml')), ['1-5', '3-4', '7-8'])
+  // A division keeps its braces: an object divided, a call divided.
+  const division = 'var x = {\n    a: 1\n} / 2, y = f(\n    1\n) / {\n    b: 2\n}.b;'
+  assert.deepEqual(shown(foldRanges(lines(division), 'javascript')), ['1-2', '5-6'])
+})
+
 test('a broken file folds what the parsers recovered', () => {
   // A missing `}`: the function's body runs to the end; the blocks that close still fold.
   const script = 'function f() {\n    if (a) {\n        b();\n    }\n    c();\n\nvar x = [\n    1,\n    2\n];'
