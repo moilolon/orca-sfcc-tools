@@ -72,6 +72,28 @@ test('the occurrences of the word at the caret are drawn where it stands; one al
   }
 })
 
+test('while the find bar shows matches no occurrence is drawn, so no tint is laid over a match’s', () => {
+  const { dom, view, handle, model } = setup('total = total + 1;\nother = total;')
+  try {
+    model.setSelection({ line: 0, col: 2 })
+    assert.equal(view.rangeTexts('occurrence').length, 3, 'the word at the caret, everywhere')
+    view.key('f', { ctrlKey: true })
+    handle.session.search('total', { caseSensitive: false, wholeWord: true })
+    const matches = [...view.rangeTexts('find'), ...view.rangeTexts('find-current')]
+    assert.equal(matches.length, 3, 'a whole-word search finds every occurrence')
+    assert.deepEqual(view.rangeTexts('occurrence'), [], 'no occurrence over the matches')
+    handle.session.search('nowhere')
+    assert.equal(view.rangeTexts('occurrence').length, 3, 'with no match, the occurrences come back')
+    handle.session.search('total')
+    view.key('Escape')
+    assert.equal(handle.bar.isOpen, false)
+    assert.equal(view.rangeTexts('occurrence').length, 3, 'with the bar closed, they come back')
+  } finally {
+    handle.dispose()
+    dom.restore()
+  }
+})
+
 test('the matching bracket is looked for once the caret rests and the frame is idle; a key meanwhile calls it off', async () => {
   const { dom, view, handle, model } = setup('f(a, [b]);')
   try {

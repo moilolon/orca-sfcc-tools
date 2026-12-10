@@ -87,9 +87,13 @@ export function startCommands(options: CommandsOptions): CommandsHandle {
   model.typingAid = new PairAid(model, { contextAt: highlightContext(view.highlighter, model.buffer), language })
 
   // Find's matches in view, the one selected apart.
-  view.setRangeSource('find', (first, last, columns) => (!bar.isOpen || session.mode === 'goto' ? [] : findRanges(session.finder, first, last, columns)))
-  // The word at the caret, everywhere it stands in view.
-  view.setRangeSource('occurrences', (first, last, columns) => occurrenceRanges(model, first, last, columns))
+  const findShown = () => bar.isOpen && session.mode !== 'goto'
+  view.setRangeSource('find', (first, last, columns) => (findShown() ? findRanges(session.finder, first, last, columns) : []))
+  // The word at the caret, everywhere it stands in view; none while the bar shows matches, so no
+  // tint is laid over a match's (a whole-word search would otherwise tint every match twice).
+  view.setRangeSource('occurrences', (first, last, columns) =>
+    findShown() && session.finder.matches().length > 0 ? [] : occurrenceRanges(model, first, last, columns)
+  )
   // The matching bracket or tag, looked for once the caret rests and the frame is idle: a key typed
   // meanwhile calls the look off, so typing never waits for a parse (syntax.ts, at most one per text).
   let matched: RangeMark[] = []

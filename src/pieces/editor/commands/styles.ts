@@ -4,11 +4,14 @@
 // variables (`--orca-*`); the controls' shapes drawn with borders, never with text characters.
 //
 // The ranges' layer lies under the text's (../surface/view.ts), so a fill tints what is behind a
-// letter and never covers it. Find's matches are tinted lightly enough that every syntax colour of
-// both schemes (SYNTAX_COLOURS of ../styles.ts) keeps 3:1 over them (styles.test.ts). The current
-// match is always the selection, whose fill is under it already: it adds no fill of its own, which
-// would stack on the selection's and dim the text, only a border in find's colour, so it is told
-// from the others by its hue and its frame.
+// letter and never covers it. Find's tint alone, over the editor backgrounds the syntax colours
+// were taken with (Monaco's white and #1e1e1e), keeps every syntax colour of both schemes
+// (SYNTAX_COLOURS of ../styles.ts) at 3:1 or more (styles.test.ts). No occurrence is drawn while
+// the bar shows matches (dom.ts, dom.test.ts), so no other range's tint is laid over a match. The
+// current match is always the selection, whose fill is under it already: it adds no fill of its
+// own, which would stack on the selection's and dim the text, only a border in find's colour, so
+// it is told from the others by its hue and its frame. What the selection's fill leaves of the
+// contrast depends on Orca's theme and is not measured here.
 
 export const COMMAND_STYLES = `
 :root { --ed-find: rgba(234, 92, 0, 0.16); --ed-find-border: #c24e00; --ed-occurrence: rgba(87, 96, 106, 0.18); --ed-bracket: rgba(9, 105, 218, 0.22); }
