@@ -161,7 +161,13 @@ const VALUE_THEN_DIVISION: [string, string[]][] = [
   ['x = function () {} / 2', ['div']],
   ['f(function () {} / 2)', ['div']],
   ['x = `a${ {b: 1} }c` / 2', ['div']],
-  ['x = i++ / 2', ['div']]
+  ['x = i++ / 2', ['div']],
+  // A keyword after `.` is a property's name, never a statement's head.
+  ['x = o.for(1) / 2 / 3', ['div', 'div']],
+  ['x = o.if(x) / 2 / 3', ['div', 'div']],
+  ['x = o.while(x) / 2 / 3', ['div', 'div']],
+  ['x = o?.with(x) / 2 / 3', ['div', 'div']],
+  ['x = o.catch(e) / 2 / 3', ['div', 'div']]
 ]
 
 test('a slash after the ) of a statement’s head or the } of a block starts a regex; after a value it divides', () => {
@@ -178,6 +184,10 @@ test('where the tokens before cannot tell, a slash after a } divides, as before'
   assert.deepEqual(slashes('a: {} /re/'), ['div', 'div'])
   assert.deepEqual(slashes('case 1: {} /re/'), ['div', 'div'])
   assert.deepEqual(slashes('x = { m() {} / 2 }'), ['div'])
+  // A keyword named as an object literal's method is a name too: its `(…)` is no head, its body's `}` no block's.
+  assert.deepEqual(slashes('x = { for(a) {} / 2 }'), ['div'])
+  assert.deepEqual(slashes('x = { if(a) { return (b) / 2 } }'), ['div'])
+  assert.deepEqual(slashes('if (o.if(x)) /a{/.test(y)'), ['re(/a{/)'], 'a head still opens after a method so named')
   // An arrow's body cannot be divided (a syntax error, which the parser reads as a regex): a division, as before.
   assert.deepEqual(slashes('x = y => {} / 2'), ['div'])
   // An ISML `${…}` is an expression: a brace at its start opens an object.

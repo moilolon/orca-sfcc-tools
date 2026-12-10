@@ -45,7 +45,7 @@ test('JavaScript: a slash after the ) of a statement’s head or the } of a bloc
   const [, next] = lexAll(javascript, 'if (x)\n  /a{/.test(y);')
   assert.ok(has(next, '/a{/', 'regex'))
   // After a value, a division: no regex coloured.
-  for (const line of ['x = (a + b) / c / d', 'x = {}/1', 'x = { a: 1 } / 2', 'x = a[i] / 2', 'x = f() / g()', 'x = function () {} / 2', 'if (x) y = (a) / b / c']) {
+  for (const line of ['x = (a + b) / c / d', 'x = {}/1', 'x = { a: 1 } / 2', 'x = a[i] / 2', 'x = f() / g()', 'x = function () {} / 2', 'if (x) y = (a) / b / c', 'x = o.for(1) / 2 / 3', 'x = o.if(x) / 2 / 3', 'x = { for(a) {} / 2 }']) {
     const [tokens] = lexAll(javascript, line)
     assert.ok(!tokens.some(([, c]) => c === 'regex'), line)
   }

@@ -592,8 +592,10 @@ export class SlashReader {
             if (this.pendingFunction !== null) {
               kind = 'params'
               fn = this.pendingFunction
-            } else if (previous?.type === 'keyword' && HEAD_KEYWORDS.has(previous.value)) kind = 'head'
-            else if (previous?.type === 'keyword' && previous.value === 'catch') kind = 'catch'
+            } else if (previous?.type === 'keyword' && !this.keywordIsName()) {
+              if (HEAD_KEYWORDS.has(previous.value)) kind = 'head'
+              else if (previous.value === 'catch') kind = 'catch'
+            }
             else if (previous?.type === 'identifier' && previous.value === 'each' && this.beforePrevious?.type === 'keyword' && this.beforePrevious.value === 'for') kind = 'head'
           }
           this.pendingFunction = null
@@ -637,6 +639,19 @@ export class SlashReader {
     this.closed = null
     this.beforePrevious = this.previous
     this.previous = token
+  }
+
+  /**
+   * Whether the previous token, a keyword, is a name: a property's after `.` or `?.`
+   * (`o.for(1) / 2`), or a method's directly inside an object literal (`{ for(a) {} }`), so its
+   * `(` is no statement's head.
+   */
+  private keywordIsName(): boolean {
+    const before = this.beforePrevious
+    if (before?.type === 'punctuator' && (before.value === '.' || before.value === '?.')) return true
+    const top = this.parens[this.parens.length - 1]
+    const insideBrace = !top || top.braces < this.braces.length
+    return insideBrace && this.braces[this.braces.length - 1] === 'object'
   }
 
   /** A `(` or `[` left open inside a brace that closed closes with it. */
