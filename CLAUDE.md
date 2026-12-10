@@ -29,12 +29,18 @@ Changing it needs the owner's yes.
       status with no process, so a b2c removed or another path is told at once) and shared by every
       status meanwhile, one process at a time; a status waits for it at most `VERSION_WAIT_MS`
       (3 s), then answers what is known (`checking` with nothing) and `core.changed` (`b2c`)
-      follows when the read ends with something else. A version read is reused with no process for
-      `VERSION_TTL_MS` (15 minutes), then answered at once and read again behind it, so a b2c
-      upgraded in place is told then, or at once by the setup's refresh (`core.status { recheck }`);
-      a timeout keeps a version known, and with none is `b2c_timeout`, slow to answer, never not
-      found; `b2c_failed` is kept like a version, any other refusal read again; `dispose()` stops
-      the read running), `dw-config.ts` (the only module that
+      follows when the read ends with something else. **No outcome of a read starts another
+      read:** whatever it ends with (a version, `no_version`, `b2c_timeout`, `b2c_failed`, a refusal
+      before its process started) is kept as the answer for that executable, and a read starts only
+      when asked on purpose: nothing kept for the executable found now (the first status, a path
+      changed), the setup's refresh (`core.status { recheck }`), or an answer older than
+      `VERSION_TTL_MS` (15 minutes), still answered at once and read again behind it, so a b2c
+      upgraded in place is told then, or at once by the refresh. A timeout keeps a version known,
+      and with none is `b2c_timeout`, slow to answer, never not found. A read stopped, or whose
+      executable changed while it ran, keeps nothing: the status waiting asks once more for the b2c
+      found now, and one that said `checking` for it is told (`core.changed`). After `dispose()`
+      the read running is stopped and nothing is started, kept or told; a post that throws is
+      dropped), `dw-config.ts` (the only module that
       reads `dw.json`, called only by `b2c.ts`; the sandbox role reads the plain keys or the entry
       of `configs` chosen, see *Rules*), `instances.ts` (the four roles, the role guard
       with `ALLOWED_COMMANDS`, and `ALLOWED_FLAGS`), `settings.ts` (the plugin's own settings,
@@ -142,7 +148,10 @@ Changing it needs the owner's yes.
       `test-support.ts` holds the invented `dw.json` and the fake process the tests use;
       `b2c-commands-fixture.ts` lists every command of the b2c the allow list was checked
       against, for the tests that walk it.
-    - `src/protocol.ts`: the panel–worker contract (`core.status`, whose `sandbox` gives the
+    - `src/protocol.ts`: the panel–worker contract (`core.status { locale?, recheck? }`, whose
+      `b2c` is one of four states: found, with its version; `checking`, a first read of it still
+      running; `b2c_timeout`, slow to answer; or missing, with its `reason` (`b2c_not_found`,
+      `b2c_failed`, `no_version`, …); `recheck` reads b2c's version again; and whose `sandbox` gives the
       names the file lists under `configs`, the one chosen and `file`, the token of that file (a
       salted hash of its folder, never the path); `core.chooseSandbox { name | null, file }` sets
       it, refused with nothing chosen (`sandbox_not_found` for a name the file does not list,
@@ -1036,7 +1045,11 @@ Changing it needs the owner's yes.
       moment. Only an operation followed over several calls names it (a sandbox start or stop,
       a deletion), so a focus change in between does not give it another file. Only the folder
       of a local workspace Orca lists (`knownRoots`), or the main checkout of one, may be named;
-      any other is refused with `config_root_refused` before anything is read. The key suffixes a
+      any other is refused with `config_root_refused` before anything is read. A command that
+      needs no role (`--version`, `docs`) gets no credentials and reads no `dw.json` and no
+      project's settings (a folder it names is still checked against `knownRoots`, and what it
+      prints is masked with every value read before it), so it runs while Orca cannot yet tell the
+      project. The key suffixes a
       read uses are those of the project of the folder read (`settings.suffixes({ configRoot })`),
       never of the one worked on at that moment; a folder whose project cannot be told reads
       nothing (`settings_unavailable`).

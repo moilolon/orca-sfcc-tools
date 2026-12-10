@@ -1151,12 +1151,17 @@ export function createB2c(deps: B2cDeps): CoreB2c {
     // `--version` is a command of its own, not a flag any other command may carry.
     const flagAt = commandOf(args) === '--version' ? -1 : refusedFlag(args)
     if (flagAt !== -1) throw new B2cError('flag_not_allowed', { argument: flagAt })
-    const config = await readConfig(options)
-    const known = valuesOf(config)
+    // A command that needs no role (`--version`, `docs`) gets no credentials, so it needs nothing of
+    // a dw.json: no file is read for it, nor the project's settings (which Orca may not be able to
+    // tell yet, at the worker's start). A folder it names is still refused unless Orca lists it, and
+    // what it prints is masked with every value read so far, as before.
+    if (!verdict.needsRole && typeof options.configRoot === 'string') await checkRoot(options.configRoot)
+    const config = verdict.needsRole ? await readConfig(options) : null
     const mask = masker.mask
     let vars: B2cEnvironment = {}
     let clientAuthMethod: ClientAuthMethod | undefined
-    if (verdict.needsRole && role) {
+    if (config && role) {
+      const known = valuesOf(config)
       if (config.state === 'invalid') throw new B2cError('config_invalid')
       const own = config.roles[role]
       if (own.state === 'absent') throw new B2cError('role_not_configured')
