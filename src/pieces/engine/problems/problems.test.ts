@@ -241,3 +241,19 @@ test('new problems are counted by code and names, not by place: a moved problem 
   assert.equal(newProblems([], [at(1)]), 1)
   assert.equal(newProblems([at(1)], []), 0)
 })
+
+test('the payment tags and <isapplepay> raise no problem in a template, as ISML’s own tags', async () => {
+  const check = await checked()
+  const text = [
+    '<isscript>',
+    "    var SalesforcePaymentRequest = require('dw/extensions/payments/SalesforcePaymentRequest');",
+    "    var request = new SalesforcePaymentRequest('garden-pay', '.garden-pay');",
+    '</isscript>',
+    '<isbuynow payment-request="${request}"></isbuynow>',
+    '<ispayment payment-request="${request}"></ispayment>',
+    '<ispaymentmessages payment-request="${request}"></ispaymentmessages>',
+    '<isapplepay sku="${pdict.product.id}" class="dw-apple-pay-logo-black" id="garden-apple-pay"/>',
+    ''
+  ].join('\n')
+  assert.deepEqual(check.problems.analyseText(`${BASE}/cartridge/templates/default/checks/payment.isml`, text), [])
+})
