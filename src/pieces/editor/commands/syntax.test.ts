@@ -9,6 +9,8 @@ import { MAX_OCCURRENCES, occurrencesIn, wordUnderCaret } from './occurrences'
 import { MAX_SYNTAX_CHARACTERS, SyntaxReader } from './syntax'
 import { Highlighter } from '../highlight/highlighter'
 import { highlightContext, PairAid } from './pairs'
+import { timedRounds } from '../../../core/test-support'
+import { blockTime } from '../../engine/fixtures/timing'
 
 function reader(text: string, language: Language) {
   const model = new EditorModel(text)
@@ -112,14 +114,6 @@ test('go to line reads a line or a line and a column, counted from 1', () => {
   assert.equal(parseGoto('', 100), null)
 })
 
-/** How many rounds the bound may take: the best counts, so one loaded moment of a busy machine fails nothing. */
-const ROUNDS = 3
-/** Versions read in one round; the round's time is the fastest of them, as this test always took. */
-const PER_ROUND = 3
-const BOUND_MS = 60
-/** The pause before another round, so a loaded moment can pass. */
-const PAUSE_MS = 500
-
 test('a 3,000-line template is read once per version, within a pause', async () => {
   const block = ['<isif condition="${pdict.items.length > 0}">', '  <div class="${a(1)}"><span>${b[2]}</span></div>', '  <isscript>', '    var t = [1, (2 + 3)];', '  </isscript>', '</isif>']
   const lines: string[] = []
@@ -127,50 +121,45 @@ test('a 3,000-line template is read once per version, within a pause', async () 
   const model = new EditorModel(lines.join('\n'))
   assert.ok(model.buffer.length <= MAX_SYNTAX_CHARACTERS, 'within the bound')
   const syntax = new SyntaxReader(model, () => 'isml')
-  // The same bound as ever, held by the best of up to `ROUNDS` rounds: the code is measured, not
-  // the machine's load at one moment. A round runs only while the bound is missed, after a pause.
-  let best = Infinity
-  let rounds = 0
-  while (rounds < ROUNDS && best >= BOUND_MS) {
-    if (rounds > 0) await new Promise((resolve) => setTimeout(resolve, PAUSE_MS))
-    rounds++
-    const times: number[] = []
-    for (let i = 0; i < PER_ROUND; i++) {
-      model.buffer.version++
-      const started = performance.now()
-      assert.ok(syntax.matchBracket({ line: 1_501, col: 21 }), 'the bracket found')
-      assert.ok(syntax.matchTag({ line: 1_501, col: 25 }), 'the tag found')
-      assert.equal(syntax.inScript(1_503, 1_503), true)
-      times.push(performance.now() - started)
-    }
-    best = Math.min(best, ...times)
+  // The same bound as ever, held by the best of up to three rounds (`timedRounds`), a further round
+  // only while it is missed, after a pause: the code is measured, not the machine's load at one
+  // moment. A round's time is one read's in the thread's own time, averaged over a block of reads
+  // of new versions (`blockTime`), as one read is below the tick of that time on Windows.
+  let reads = 0
+  const read = () => {
+    model.buffer.version++
+    reads++
+    assert.ok(syntax.matchBracket({ line: 1_501, col: 21 }), 'the bracket found')
+    assert.ok(syntax.matchTag({ line: 1_501, col: 25 }), 'the tag found')
+    assert.equal(syntax.inScript(1_503, 1_503), true)
   }
-  assert.equal(syntax.parses, rounds * PER_ROUND, 'one parse per version, whatever is asked of it')
+  const { best, rounds, over } = await timedRounds({ read: 60 }, () => ({ read: blockTime(read) }))
+  assert.equal(syntax.parses, reads, 'one parse per version, whatever is asked of it')
   syntax.matchBracket({ line: 10, col: 3 })
   syntax.matchTag({ line: 10, col: 3 })
-  assert.equal(syntax.parses, rounds * PER_ROUND, 'the caret moved, the text did not: no parse')
-  console.log(`brackets and tags of a 3,000-line template: ${best.toFixed(1)} ms (best round of ${rounds})`)
-  assert.ok(best < BOUND_MS, `${best.toFixed(1)} ms`)
+  assert.equal(syntax.parses, reads, 'the caret moved, the text did not: no parse')
+  console.log(`brackets and tags of a 3,000-line template: ${best.read.toFixed(1)} ms (best round of ${rounds}, ${reads} reads)`)
+  assert.deepEqual(over, [])
 })
 
-test('a 50,000-line script is never joined or parsed: no bracket, tag or script, the rest goes on', () => {
+test('a 50,000-line script is never joined or parsed: no bracket, tag or script, the rest goes on', async () => {
   // 900 KB: under the bound the reader had before (1,000,000), over the one it has.
   const model = new EditorModel(Array.from({ length: 50_000 }, () => 'var t = [1, (2)];').join('\n'))
   assert.ok(model.buffer.length > MAX_SYNTAX_CHARACTERS)
   for (const language of ['javascript', 'isml'] as const) {
     const syntax = new SyntaxReader(model, () => language)
-    const times: number[] = []
-    for (let round = 0; round < 3; round++) {
+    // One read's time, by the best of up to three rounds (`timedRounds`), in the thread's own time
+    // averaged over a block of reads of new versions (`blockTime`): 5 ms is below the tick of that
+    // time on Windows, and a read that joined or parsed the text would take many times that.
+    const read = () => {
       model.buffer.version++
-      const started = performance.now()
       assert.equal(syntax.matchBracket({ line: 25_000, col: 9 }), null, 'no matching bracket')
       assert.equal(syntax.matchTag({ line: 25_000, col: 9 }), null, 'no matching tag')
       assert.equal(syntax.inScript(25_000, 25_000), false, 'no script')
-      times.push(performance.now() - started)
     }
+    const { best, rounds, over } = await timedRounds({ read: 5 }, () => ({ read: blockTime(read) }))
     assert.equal(syntax.parses, 0, `${language}: nothing parsed`)
-    const best = Math.min(...times)
-    assert.ok(best < 5, `${language}: ${best.toFixed(2)} ms for a text past the bound`)
+    assert.deepEqual(over, [], `${language}: ${best.read.toFixed(2)} ms for a text past the bound (best of ${rounds} round(s))`)
   }
   // The occurrences read the lines drawn only.
   model.setSelection({ line: 25_000, col: 5 })

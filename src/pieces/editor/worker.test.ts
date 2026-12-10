@@ -16,12 +16,21 @@ import { hashText, Locator, MAX_CANDIDATES, OPEN_WINDOW_MS } from './locate'
 import type { EditorLocated } from './protocol'
 import { createEditorPiece, hashOf, OPEN_COMMAND, workspaceOfSave } from './worker'
 import { bridgedOrca } from '../../core/bridge'
-import { storedSettings, throughOrca } from '../../core/test-support'
+import { EVENT_WAIT_MS, storedSettings, throughOrca } from '../../core/test-support'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 const TILE = '<isinclude template="product/components/price"/>\n<div class="tile">${product.name}</div>\n'
 const HOME = '<isdecorate template="common/layout/page">\n    <isslot id="home-main" context="global"/>\n</isdecorate>\n'
 const PROPS = 'cart.title=Your basket\r\ncart.empty=Nothing yet\r\n'
+
+/** Waits until `check` holds: it ends as soon as it does, and fails past `EVENT_WAIT_MS`. */
+async function until(check: () => boolean, what: string): Promise<void> {
+  const end = performance.now() + EVENT_WAIT_MS
+  while (!check()) {
+    if (performance.now() > end) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
 
 /** An invented workspace: two cartridges holding the same tile, a home page, a bundle, things never indexed. */
 function workspace(): string {
@@ -167,7 +176,7 @@ test('a save is posted with its path and the hash of its text, as Orca’s tab n
     const both = ['cartridges/app_one/cartridge/templates/default/product/tile.isml', 'cartridges/app_two/cartridge/templates/default/product/tile.isml']
     const decision = await worker.hooks.fire('editor.save.before', { workspaceId: `repo-1::${root}`, path: both[0], languageId: 'plaintext', text: TILE })
     assert.equal(decision.kind, 'continue')
-    for (let i = 0; i < 20 && worker.posts.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    await until(() => worker.posts.length > 0, 'the save posted')
     assert.deepEqual(worker.posts, [{ event: 'editor.saved', payload: { workspaceId: 'identity:wt2:shop', path: both[0], hash: hashText(TILE) } }])
     // The base copy was saved (in Orca's own editor, say): the override's editor still gets the picker.
     assert.deepEqual(await locate({ text: TILE }), { candidates: both, more: 0 })
@@ -205,7 +214,8 @@ test('the command opens the last saved file of the focused workspace in the plug
     await worker.hooks.fire('editor.save.before', { workspaceId: `repo-1::${root}`, path: 'cartridges/app_one/cartridge/templates/default/home.isml', text: HOME })
     // A file the editor does not take is never the one opened.
     await worker.hooks.fire('editor.save.before', { workspaceId: `repo-1::${root}`, path: 'README.md', text: '# readme' })
-    await new Promise((resolve) => setTimeout(resolve, 30))
+    // Each save is recorded after the hook returns, then posted to the editors.
+    await until(() => worker.posts.length >= 2, 'both saves recorded')
     assert.equal(await worker.command(OPEN_COMMAND), 'Opened home.isml in the SFCC editor.')
     assert.deepEqual(opened, [{ root, path: 'cartridges/app_one/cartridge/templates/default/home.isml', inEditor: true, focus: true }])
     await worker.deactivate()
