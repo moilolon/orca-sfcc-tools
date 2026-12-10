@@ -9,6 +9,7 @@
 import { assert, test } from 'orca/testing'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { threadTime, timedRounds } from '../../core/test-support'
 
 type Captures = Record<string, Rule>
 type Rule = {
@@ -549,9 +550,9 @@ test('an unclosed ${ in an HTML comment stops before -->', () => {
   token(closed, 1, 'p', 'entity.name.tag.html')
 })
 
-test('lines of 1,000 characters built to make a pattern backtrack are read in linear time', () => {
+test('lines of 1,000 characters built to make a pattern backtrack are read in linear time', async () => {
   // Orca tokenizes lines of up to 1,000 characters, with 50 ms each. A pattern that backtracks
-  // would take seconds here; the bound is loose so that a busy machine does not fail it.
+  // would take seconds here; the bound is loose, and read in this thread's own time.
   const fill = (prefix: string, unit: string) => (prefix + unit.repeat(1000)).slice(0, 1000)
   const lines = [
     fill('<a title="', '${'),
@@ -572,10 +573,13 @@ test('lines of 1,000 characters built to make a pattern backtrack are read in li
     fill('<isscript>x', '=/[/')
   ]
   for (const line of lines) {
-    const started = performance.now()
-    tokenize(line)
-    const took = performance.now() - started
-    assert.ok(took < 1000, `${JSON.stringify(line.slice(0, 24))}… took ${took.toFixed(1)} ms`)
+    // This thread's time, the best of up to three rounds: other work on the machine does not count.
+    const { over } = await timedRounds({ took: 1000 }, () => {
+      const started = threadTime()
+      tokenize(line)
+      return { took: threadTime() - started }
+    })
+    assert.deepEqual(over, [], `${JSON.stringify(line.slice(0, 24))}…`)
   }
 })
 

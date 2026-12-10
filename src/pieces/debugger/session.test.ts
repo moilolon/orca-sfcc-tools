@@ -5,6 +5,7 @@ import { assert, test } from 'orca/testing'
 import { B2cError } from '../../core/b2c'
 import { FAKE_HOST, FAKE_ROOT, FAKE_SECRET_VALUE, FakeAdapter, type FakeConfig, type Handler } from './fake-adapter'
 import { createSession, type SessionSnapshot } from './session'
+import { EVENT_WAIT_MS } from '../../core/test-support'
 
 const PAGE = 'cartridges/app_example/cartridge/controllers/Page.js'
 const PAGE_ABSOLUTE = `${FAKE_ROOT}/${PAGE}`
@@ -36,7 +37,7 @@ const CONFIG: FakeConfig = {
 }
 
 /** Waits until `check` holds, letting the fake adapter's microtasks and timers run. */
-async function until(check: () => boolean, what: string, limitMs = 2000): Promise<void> {
+async function until(check: () => boolean, what: string, limitMs = EVENT_WAIT_MS): Promise<void> {
   const start = Date.now()
   while (!check()) {
     if (Date.now() - start > limitMs) throw new Error(`timed out waiting for ${what}`)

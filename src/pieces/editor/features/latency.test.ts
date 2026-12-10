@@ -14,6 +14,7 @@ import { largeScript } from '../../engine/fixtures/generate'
 import type { FeatureName } from './context'
 import type { EngineRequests } from './requests'
 import { harness, located, realEngine, type Harness } from './testing'
+import { ROUND_PAUSE_MS, TIMED_ROUNDS } from '../../../core/test-support'
 
 /** Each way of the bridge between the editor frame and the worker: an assumption, measured live. */
 export const HOP_MS = 4
@@ -228,7 +229,7 @@ function print(title: string, times: Record<string, Stats>): void {
 }
 
 /** How many rounds a bound may take: the best median of each feature counts, so one loaded moment of a busy machine fails nothing. */
-const ROUNDS = 3
+const ROUNDS = TIMED_ROUNDS
 
 /** Each feature's best round: the one with the lowest median. */
 function best(kept: Record<string, Stats> | null, round: Record<string, Stats>): Record<string, Stats> {
@@ -254,9 +255,11 @@ function over(times: Times): string[] {
 
 test('latency: from the key to the drawn answer, on a 3,000-line script and template, with canned answers and with the real engine', async () => {
   // The same bounds as ever, held by each feature's best of up to `ROUNDS` rounds: the code is
-  // measured, not the machine's load at one moment. A round runs only while a bound is missed.
+  // measured, not the machine's load at one moment. A round runs only while a bound is missed,
+  // after a pause, so a loaded moment can pass.
   let times = null as Times | null
   for (let round = 1; round <= ROUNDS; round++) {
+    if (round > 1) await wait(ROUND_PAUSE_MS)
     const fakeScript = await scriptTimes(bridged(canned))
     const fakeTemplate = await templateTimes(bridged(canned))
     const engine = await realEngine()

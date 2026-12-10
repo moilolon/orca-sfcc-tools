@@ -9,7 +9,7 @@
   "scripts": {
     "types": "orca plugin types .",
     "typecheck": "orca plugin types . && tsc -p . --noEmit",
-    "test": "orca plugin test .",
+    "test": "orca plugin types . && orca plugin test .",
     "check": "orca plugin check .",
     "validate": "orca plugin validate .",
     "manifest": "node scripts/build-manifest.ts",

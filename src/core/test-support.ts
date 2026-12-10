@@ -201,3 +201,65 @@ export function memoryStorage(initial: Record<string, JsonValue> = {}): StorageS
     keys: async () => [...data.keys()]
   }
 }
+
+/**
+ * This thread's processor time, in milliseconds; the wall clock where the runtime cannot say
+ * (`process.threadCpuUsage` came with Node 23.9). The wall clock counts the time other processes
+ * run; this counts only what the thread itself did, which a busy machine still slows (shared cores
+ * and caches: about three times under sixteen busy processes on eight cores) but never stops.
+ * Windows counts it in ticks of about 16 ms, so a bound read with it is many ticks wide.
+ */
+export const threadTime: () => number = (() => {
+  const usage = (process as { threadCpuUsage?: () => { user: number; system: number } }).threadCpuUsage
+  if (typeof usage !== 'function') return () => performance.now()
+  return () => {
+    const used = usage.call(process)
+    return (used.user + used.system) / 1000
+  }
+})()
+
+/** How many rounds a time bound may take: the best counts, so one loaded moment of a busy machine fails nothing. */
+export const TIMED_ROUNDS = 3
+/** The pause before another round, so a loaded moment can pass. */
+export const ROUND_PAUSE_MS = 500
+
+/** What `timedRounds` found: each time's best round, how many rounds ran, and every time still over its bound. */
+export type TimedRounds<K extends string> = { best: Record<K, number>; rounds: number; over: string[] }
+
+/**
+ * Holds times to their bounds by the best of up to `TIMED_ROUNDS` rounds, as the editor's latency
+ * test does: `round` measures each time once (and may assert what does not depend on time); a
+ * further round runs only while a time is over its bound, after `ROUND_PAUSE_MS`; each time's
+ * lowest counts. Other work only ever slows a round, so a best still over its bound after them is
+ * the code's. The bounds are the test's own, never raised for a busy machine: assert that `over`
+ * is empty.
+ */
+export async function timedRounds<K extends string>(bounds: Readonly<Record<K, number>>, round: (n: number) => Promise<Record<K, number>> | Record<K, number>): Promise<TimedRounds<K>> {
+  const keys = Object.keys(bounds) as K[]
+  let best: Record<K, number> | null = null
+  const overOf = (times: Record<K, number>) => keys.filter((key) => !(times[key] < bounds[key])).map((key) => `${key}: ${times[key].toFixed(1)} ms, over ${bounds[key]} ms`)
+  let rounds = 0
+  while (rounds < TIMED_ROUNDS && (best === null || overOf(best).length > 0)) {
+    if (rounds > 0) await new Promise((resolve) => setTimeout(resolve, ROUND_PAUSE_MS))
+    rounds++
+    const times = await round(rounds)
+    best = best === null ? { ...times } : (Object.fromEntries(keys.map((key) => [key, Math.min(best![key], times[key])])) as Record<K, number>)
+  }
+  return { best: best!, rounds, over: overOf(best!) }
+}
+
+/**
+ * How long a test waits for something that comes at once on an idle machine (a state, a post, a
+ * process started): the wait ends as soon as it comes, so only something that never comes waits
+ * it out. Room for a loaded machine, where a test process can stand still for seconds; never a
+ * measure of speed (a timed bound is `timedRounds`').
+ */
+export const EVENT_WAIT_MS = 20_000
+
+/**
+ * How long a test lets a real process run (a `.cmd` shim, the installed b2c), passed as its
+ * `timeoutMs`: under a loaded machine one start of b2c through its shim was seen taking some 40 s.
+ * The tests that pass it are about what reaches the process, not how fast it starts; a process
+ * that hangs still fails them.
+ */
+export const PROCESS_WAIT_MS = 300_000
