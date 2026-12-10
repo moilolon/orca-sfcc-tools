@@ -1,13 +1,17 @@
 // How a refusal crosses Orca: what counts as one, what it carries, and the bridged `orca`.
 import { assert, test } from 'orca/testing'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { bridgedOrca } from './bridge'
 import { acrossOrca, answered, bridged, bridgedPlugin, HOST_ERROR_CODES, refusalOf, refusedAnswer, RefusedError, undefinedIn, undefinedRefusal } from './refusal'
 
 test('the host codes are exactly the HostErrorCode of the installed types', () => {
-  const types = readFileSync(join(import.meta.dirname, '..', '..', '.orca', 'types', 'orca-host', 'index.d.ts'), 'utf8')
+  // Written by `orca plugin types .`, which `npm test` and `npm run typecheck` run first: a fresh
+  // clone or worktree has none until then.
+  const file = join(import.meta.dirname, '..', '..', '.orca', 'types', 'orca-host', 'index.d.ts')
+  assert.ok(existsSync(file), 'no typings of the installed Orca: run `npm run types` (npm test runs it first)')
+  const types = readFileSync(file, 'utf8')
   const declared = types.match(/export type HostErrorCode = ([^\n]+)/)?.[1] ?? ''
   assert.deepEqual([...HOST_ERROR_CODES].sort(), [...declared.matchAll(/"([a-z_]+)"/g)].map((match) => match[1]).sort())
 })

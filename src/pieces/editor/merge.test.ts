@@ -2,6 +2,7 @@
 // applies once, an overlap keeps the person's version, line breaks stay as written.
 import { assert, test } from 'orca/testing'
 import { diffLines, linesOf, merge3 } from './merge'
+import { threadTime, timedRounds } from '../../core/test-support'
 
 const BASE = ['a', 'b', 'c', 'd', 'e', 'f', 'g', ''].join('\n')
 const edit = (text: string, from: string, to: string) => text.replace(from, to)
@@ -64,7 +65,7 @@ test('CRLF lines merge as written, and a deleted region next to an insertion', (
   assert.equal(merge3(base, outside, mine).text, 'zero\r\none\r\ntwo\r\nfour\r\n')
 })
 
-test('a large file with scattered edits on both sides merges every one', () => {
+test('a large file with scattered edits on both sides merges every one', async () => {
   const lines = Array.from({ length: 3_000 }, (_, i) => `<div>${i}</div>\n`)
   const base = lines.join('')
   const mineLines = [...lines]
@@ -72,9 +73,14 @@ test('a large file with scattered edits on both sides merges every one', () => {
   for (let i = 10; i < 3_000; i += 300) mineLines[i] = `<p>mine ${i}</p>\n`
   for (let i = 160; i < 3_000; i += 300) outsideLines[i] = `<p>outside ${i}</p>\n`
   const expected = lines.map((line, i) => (mineLines[i] !== line ? mineLines[i] : outsideLines[i]))
-  const started = performance.now()
-  const result = merge3(base, outsideLines.join(''), mineLines.join(''))
-  assert.equal(result.text, expected.join(''))
-  assert.equal(result.conflicts, 0)
-  assert.ok(performance.now() - started < 500, 'fast enough to run while typing')
+  // Fast enough to run while typing: this thread's time, the best of up to three rounds.
+  const { over } = await timedRounds({ merge: 500 }, () => {
+    const started = threadTime()
+    const result = merge3(base, outsideLines.join(''), mineLines.join(''))
+    const merge = threadTime() - started
+    assert.equal(result.text, expected.join(''))
+    assert.equal(result.conflicts, 0)
+    return { merge }
+  })
+  assert.deepEqual(over, [], 'fast enough to run while typing')
 })

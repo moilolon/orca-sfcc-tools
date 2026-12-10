@@ -34,7 +34,7 @@ import { B2C_COMMANDS, B2C_VERSION } from './b2c-commands-fixture'
 import type { FileSystem } from './dw-config'
 import { ALLOWED_FLAGS, type Role } from './instances'
 import { CHOICES_KEY, createSandboxChoices, SALT_KEY } from './sandbox-choice'
-import { assertNoSecrets, fakeSpawner, INVENTED_CONFIGS, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace, memoryStorage, plainSettings, storedSettings } from './test-support'
+import { assertNoSecrets, EVENT_WAIT_MS, fakeSpawner, INVENTED_CONFIGS, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace, memoryStorage, plainSettings, PROCESS_WAIT_MS, storedSettings } from './test-support'
 import { SettingRefusedError } from './settings'
 
 const POSIX = {
@@ -1300,7 +1300,7 @@ test('masking turns the home folder into ~, whatever its slashes or case', () =>
  * Waits until `calls` holds `count` spawns. Fails with a clear message when `pending` settles
  * first (the command ended without starting its process) or when `limitMs` passes.
  */
-async function spawned(calls: readonly unknown[], count: number, pending: Promise<unknown>, limitMs = 5000): Promise<void> {
+async function spawned(calls: readonly unknown[], count: number, pending: Promise<unknown>, limitMs = EVENT_WAIT_MS): Promise<void> {
   let settled = false
   pending.then(
     () => (settled = true),
@@ -2119,17 +2119,17 @@ test('on Windows, a .cmd shim gets arguments with spaces whole, and is never sta
   if (process.platform !== 'win32') return
   await withShim(async (b2c, { cwd, started }) => {
     for (const input of HOSTILE) {
-      assert.equal(await refusalOf(b2c.run(['docs', 'search', input], { cwd, timeoutMs: 30_000 })), 'unsafe_argument@2', JSON.stringify(input))
+      assert.equal(await refusalOf(b2c.run(['docs', 'search', input], { cwd, timeoutMs: PROCESS_WAIT_MS })), 'unsafe_argument@2', JSON.stringify(input))
       assert.equal(await refusalOf(b2c.start(['docs', 'search', 'ok', input], { cwd })), 'unsafe_argument@3', JSON.stringify(input))
     }
     assert.ok(!existsSync(started), 'the shim never ran')
     assert.deepEqual(readdirSync(cwd), [], 'nothing was written')
 
-    const all = await b2c.run(['docs', 'search', ...AWKWARD], { cwd, timeoutMs: 30_000 })
+    const all = await b2c.run(['docs', 'search', ...AWKWARD], { cwd, timeoutMs: PROCESS_WAIT_MS })
     assert.deepEqual(all.json, ['docs', 'search', ...AWKWARD, '--json'])
     assert.ok(existsSync(started))
     for (const arg of AWKWARD) {
-      const one = await b2c.run(['docs', 'read', arg], { cwd, timeoutMs: 30_000 })
+      const one = await b2c.run(['docs', 'read', arg], { cwd, timeoutMs: PROCESS_WAIT_MS })
       assert.deepEqual(one.json, ['docs', 'read', arg, '--json'], JSON.stringify(arg))
     }
     assert.deepEqual(readdirSync(cwd), [])
@@ -2151,7 +2151,9 @@ async function installedShim(): Promise<string | null> {
 test('on Windows, starts the installed b2c for --version', async () => {
   if (!(await installedB2c())) return // b2c is not installed on this machine: the shim test above still covers the path.
   const b2c = createB2c({ settings: plainSettings(), configRoot: async () => null })
-  assert.match(String(await b2c.version()), /^\d+\.\d+\.\d+/)
+  // As `version()` runs it, with the room a loaded machine needs to start b2c (`version()` gives
+  // it 30 s, which a start through the shim has been seen to pass under load).
+  assert.match(String(parseVersion((await b2c.run(['--version'], { timeoutMs: PROCESS_WAIT_MS })).stdout)), /^\d+\.\d+\.\d+/)
 })
 
 test('through the installed b2c shim, each input of the review is refused and writes no file', async () => {
@@ -2161,7 +2163,7 @@ test('through the installed b2c shim, each input of the review is refused and wr
     // The real spawn: were an argument let through, the installed shim would run it.
     const b2c = createB2c({ settings: plainSettings(), configRoot: async () => null })
     for (const input of HOSTILE) {
-      const failure = await failureOf(b2c.run(['docs', 'search', input], { cwd, timeoutMs: 60_000 }))
+      const failure = await failureOf(b2c.run(['docs', 'search', input], { cwd, timeoutMs: PROCESS_WAIT_MS }))
       assert.ok(failure instanceof B2cError, `${JSON.stringify(input)}: ${String(failure)}`)
       assert.equal(failure.code, 'unsafe_argument', JSON.stringify(input))
       assert.equal(failure.argument, 2, 'the position of the argument')
@@ -2180,7 +2182,7 @@ test('through the installed b2c shim, an argument with a space arrives unchanged
     const b2c = createB2c({ settings: plainSettings(), configRoot: async () => null })
     // `docs search` reads the documentation b2c ships and echoes the query it was given.
     for (const query of ['two words', 'C:\\path with spaces\\file.isml', "(paren) semi;colon,comma it's a=b *?", 'áéíóú ñ ü']) {
-      const answer = await b2c.run(['docs', 'search', query, '--limit', '1'], { cwd, timeoutMs: 60_000 })
+      const answer = await b2c.run(['docs', 'search', query, '--limit', '1'], { cwd, timeoutMs: PROCESS_WAIT_MS })
       assert.equal((answer.json as { query?: unknown }).query, query)
     }
     assert.deepEqual(readdirSync(cwd), [])

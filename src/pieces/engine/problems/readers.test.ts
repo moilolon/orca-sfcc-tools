@@ -9,6 +9,7 @@ import { MAX_JSON_NESTING, member, readJson } from './json'
 import { readXml, type XmlFault } from './xml'
 import { formUses } from './forms'
 import { stepTypesUses } from './steptypes'
+import { threadTime, timedRounds } from '../../../core/test-support'
 
 test('well-formed XML is read into its elements, attributes decoded, with the ranges of their names and values', () => {
   const text = '<?xml version="1.0"?>\n<!-- a form -->\n<form a="1 &amp; 2" b=\'x\'>\n  <field formid="f"/>\n  <group formid="g"><![CDATA[ <raw> ]]><field formid="h"></field></group>\n</form>\n'
@@ -62,11 +63,15 @@ test('each fault of XML is told at its place, the first one only', () => {
   }
 })
 
-test('the XML reader is linear and never throws: deep nesting, long attributes, broken input', () => {
+test('the XML reader is linear and never throws: deep nesting, long attributes, broken input', async () => {
   const deep = '<a>'.repeat(50_000) + '</a>'.repeat(50_000)
-  const started = performance.now()
-  assert.equal(readXml(deep).fault, null)
-  assert.ok(performance.now() - started < 2_000)
+  // This thread's time, the best of up to three rounds: other work on the machine does not count.
+  const { over } = await timedRounds({ deep: 2_000 }, () => {
+    const started = threadTime()
+    assert.equal(readXml(deep).fault, null)
+    return { deep: threadTime() - started }
+  })
+  assert.deepEqual(over, [])
   for (const text of ['<', '<a', '<a b', '<a b=', '<a b="', '</', '<!', '<!--', '<![CDATA[', '<?', '&', '<a>&#xZZ;</a>', '<a b="1" />junk']) assert.ok(readXml(text).fault, text)
 })
 

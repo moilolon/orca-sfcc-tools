@@ -9,7 +9,7 @@ import type { RoleState } from '../../core/instances'
 import { createOpenFile, type OpenFileChild } from '../../core/open-file'
 import type { Disposable, PieceContext, Workspace, Workspaces } from '../../core/piece'
 import { createStore } from '../../core/store'
-import { plainSettings, throughOrca } from '../../core/test-support'
+import { EVENT_WAIT_MS, plainSettings, throughOrca } from '../../core/test-support'
 import { FAKE_HOST, FAKE_ROOT, FakeAdapter } from './fake-adapter'
 import type { ReadDir } from './files'
 import type { SourceFileSystem } from './source'
@@ -23,7 +23,7 @@ const COMMANDS = ['debugger.start', 'debugger.stop', 'debugger.continue', 'debug
 const PAGE = 'cartridges/app_example/cartridge/controllers/Page.js'
 const LOCAL: Workspace = { id: 'w1', name: 'shop', path: FAKE_ROOT, branch: 'main', kind: 'worktree', hostId: 'local' }
 
-async function until(check: () => boolean, what: string, limitMs = 3000): Promise<void> {
+async function until(check: () => boolean, what: string, limitMs = EVENT_WAIT_MS): Promise<void> {
   const start = Date.now()
   while (!check()) {
     if (Date.now() - start > limitMs) throw new Error(`timed out waiting for ${what}`)
@@ -102,7 +102,15 @@ async function mount({
   throughCore = false,
   orca = 'runs' as 'runs' | 'fails' | 'missing',
   /** What `configRoot()` answers when it is not the debugged workspace's folder (the focus moved since). */
-  configRootNow = undefined as string | undefined
+  configRootNow = undefined as string | undefined,
+  /** The window posts are coalesced in. */
+  coalesceMs = 20,
+  /**
+   * How long a save waits for the disk to hold its text. Room for a loaded machine where the disk
+   * does get it, so a stall never ends the wait before the test writes it; a short one only where
+   * the wait ending is the subject.
+   */
+  saveWaitMs = 5_000
 } = {}) {
   const opening = fakeOrca(orca)
   const adapter = new FakeAdapter({
@@ -139,7 +147,7 @@ async function mount({
     choice.id = id
     for (const listener of [...choice.listeners]) listener()
   }
-  const options = { coalesceMs: 20, platform: 'linux', readDir, sourceFs, openFile: opening.openFile, readText: async (file: string) => DISK[file] ?? null, saveWaitMs: 300, savePollMs: 5, timeouts: { requestMs: 500, launchMs: 500, disconnectMs: 300, exitMs: 50 } }
+  const options = { coalesceMs, platform: 'linux', readDir, sourceFs, openFile: opening.openFile, readText: async (file: string) => DISK[file] ?? null, saveWaitMs, savePollMs: 5, timeouts: { requestMs: 500, launchMs: 500, disconnectMs: 300, exitMs: 50 } }
   const module = throughCore
     ? {
         default: createActivate({
@@ -264,7 +272,9 @@ test('a session’s b2c calls name the folder debugged: a focus moved since neve
 })
 
 test('a whole session: start answers at once, posts are coalesced, a halt shows its stack, values come on demand, stop disconnects', async () => {
-  const { worker, adapter, states, logs, opened } = await mount()
+  // A window a loaded machine's stall cannot split the start's burst across: one post per change
+  // (no coalescing) still posts three or more.
+  const { worker, adapter, states, logs, opened } = await mount({ coalesceMs: 250 })
   await worker.request('debugger.setBreakpoints', { path: PAGE, lines: [11] })
   const started = await worker.request('debugger.start', {})
   assert.equal(started.status, 'connecting')
@@ -594,7 +604,7 @@ test('findings 2 to 5: a save from any editor tab moves the file’s breakpoints
 })
 
 test('round 2, finding 4: a save that never reaches the disk (it failed, or another hook refused it) moves nothing', async () => {
-  const { worker } = await mount()
+  const { worker } = await mount({ saveWaitMs: 300 })
   const before = ['a', 'b', 'c'].map((name) => `var ${name} = 1;`).join('\n')
   DISK[`${FAKE_ROOT}/${PAGE}`] = before
   await worker.request('debugger.setBreakpoints', { path: PAGE, lines: [2] })
