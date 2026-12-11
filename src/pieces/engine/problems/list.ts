@@ -1,7 +1,7 @@
 // What the Problems view lists of the checkout's problems: the files that match a severity and a
 // search, in path order, each with its first problems, until a number of problems is listed. Pure:
 // no Node, no Orca; the worker masks what it hands out.
-import { countProblems, isUnconfirmed, type Problem, type ProblemSeverity, type Severity } from './problem'
+import { countProblems, countUnconfirmed, isUnconfirmed, type Problem, type ProblemSeverity, type Severity } from './problem'
 
 /** How many problems the list draws per file; the rest are in the file's detail. */
 export const FILE_PROBLEMS_SHOWN = 5
@@ -15,7 +15,8 @@ export type SeverityFilter = 'all' | ProblemSeverity
 
 export type ListQuery = { severity: SeverityFilter; search: string; limit: number }
 
-export type ListedFile = { path: string; counts: Record<Severity, number>; problems: Problem[]; more: number }
+/** A file listed: `counts` of its counted problems, and apart how many of its names cannot be confirmed (`unconfirmed`). */
+export type ListedFile = { path: string; counts: Record<Severity, number>; unconfirmed: number; problems: Problem[]; more: number }
 
 export type ListPage = { matching: { problems: number; files: number; listable: number }; page: ListedFile[] }
 
@@ -53,7 +54,7 @@ export function listPage(entries: Iterable<readonly [string, readonly Problem[]]
     if (listed >= query.limit) continue
     const drawn = found.slice(0, Math.min(FILE_PROBLEMS_SHOWN, query.limit - listed))
     listed += drawn.length
-    page.push({ path, counts: countProblems([problems]), problems: drawn, more: found.length - drawn.length })
+    page.push({ path, counts: countProblems([problems]), unconfirmed: countUnconfirmed([problems]), problems: drawn, more: found.length - drawn.length })
   }
   return { matching, page }
 }

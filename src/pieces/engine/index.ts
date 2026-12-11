@@ -180,14 +180,16 @@ export { GUESSED_NAMES, guessedClass, metadataTypeOf, Types, type QType, type Ty
 // checks it against the checkout (`Lookup`); `CheckoutProblems` keeps them per file for a whole
 // checkout, read through `CheckoutFiles`. A problem is `AnalysisProblem` here, apart from the syntax
 // layer's `Problem`. The editor of phase 7 words them from `i18n.ts`.
-export { checkUses, MAX_FILE_PROBLEMS, problemFileKind, readUses, type FileUses, type ProblemFileKind } from './problems/analyse'
+export { checkUses, MAX_FILE_PROBLEMS, MAX_UNCONFIRMED_PROBLEMS, problemFileKind, readUses, type FileUses, type ProblemFileKind } from './problems/analyse'
 export { CheckoutProblems, SLICE_MS, type ProblemsOptions } from './problems/checkout'
 export { DEFAULT_LISTED_PROBLEMS, FILE_PROBLEMS_SHOWN, listPage, listQuery, matchProblems, MAX_LISTED_PROBLEMS, type ListedFile, type ListPage, type ListQuery, type SeverityFilter } from './problems/list'
 export { Lookup, uncheckedPaths, type Presence, type UncheckedPaths } from './problems/lookup'
 export { bundleBase, isBundleOf, isLocaleSuffix, LANGUAGE_CODES } from './checkout/locales'
 export {
   countProblems,
+  countUnconfirmed,
   emptyCounts,
+  isUnconfirmed,
   Lines,
   newProblems,
   PROBLEM_CODES as ANALYSIS_PROBLEM_CODES,
@@ -199,6 +201,7 @@ export {
   type ProblemArgs as AnalysisProblemArgs,
   type ProblemCode as AnalysisProblemCode,
   type ProblemCounts,
+  type ProblemSeverity,
   type Severity,
   type Spot
 } from './problems/problem'

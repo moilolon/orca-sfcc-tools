@@ -4,7 +4,7 @@
 // problems of an invented checkout (two storefronts, a garden shop and its outlet), listed by the
 // same code as the worker's (`problems/list.ts`), so no checkout is read.
 import type { PieceScenarios } from '../../panel/scenarios'
-import { countProblems, PROBLEM_SEVERITY, type Problem, type ProblemArgs, type ProblemCode } from './problems/problem'
+import { countProblems, countUnconfirmed, isUnconfirmed, PROBLEM_SEVERITY, type Problem, type ProblemArgs, type ProblemCode } from './problems/problem'
 import { listPage, listQuery, matchProblems } from './problems/list'
 import type { ProblemsList, ProblemsOfFile, ProblemsState } from './protocol'
 
@@ -39,6 +39,25 @@ function invented(): [string, Problem[]][] {
   ]
 }
 
+/**
+ * Names the invented checkout cannot confirm (phase 14): the outlet's path names a cartridge it does
+ * not hold. One file of the list has them beside its others; two have nothing else.
+ */
+function unconfirmed(): [string, Problem[]][] {
+  const added: Record<string, Problem[]> = {
+    [`${BASE}/scripts/helpers/priceHelper.js`]: [made('resource_unconfirmed', 44, { key: 'label.outlet.price', bundle: 'product', cartridges: '1' }, 30)],
+    [`${OUTLET}/cartridge/controllers/Cart.js`]: [
+      made('template_unconfirmed', 11, { name: 'cart/miniCart', cartridges: '1' }, 17),
+      made('resource_unconfirmed', 18, { key: 'label.payment.wallet', bundle: 'checkout', cartridges: '1' }, 30),
+      made('bundle_unconfirmed', 21, { bundle: 'payments', cartridges: '1' }, 30)
+    ],
+    [`${OUTLET}/cartridge/forms/default/billing.xml`]: [made('form_include_unconfirmed', 7, { name: 'walletCard', cartridges: '2' }, 39)]
+  }
+  const entries = new Map(invented())
+  for (const [path, problems] of Object.entries(added)) entries.set(path, [...(entries.get(path) ?? []), ...problems].sort((a, b) => a.start - b.start))
+  return [...entries].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+}
+
 /** 1,000 invented problems over 200 files: what the view draws a page of. */
 function many(): [string, Problem[]][] {
   return Array.from({ length: 200 }, (_, file) => [
@@ -57,7 +76,11 @@ function listAnswer(entries: [string, Problem[]][], state: ProblemsState, input:
     error: state === 'failed' ? 'analysis_failed' : null,
     busy: false,
     counts: state === 'ready' ? countProblems(entries.map(([, problems]) => problems)) : { error: 0, warning: 0, info: 0 },
-    files: state === 'ready' ? entries.length : 0,
+    files: state === 'ready' ? entries.filter(([, problems]) => problems.some((each) => !isUnconfirmed(each))).length : 0,
+    unconfirmed:
+      state === 'ready'
+        ? { problems: countUnconfirmed(entries.map(([, problems]) => problems)), files: entries.filter(([, problems]) => problems.some(isUnconfirmed)).length }
+        : { problems: 0, files: 0 },
     matching,
     page,
     unchecked: { affected: 0, storefronts: state === 'ready' ? 2 : 0 },
@@ -116,6 +139,22 @@ export const scenarios: PieceScenarios = {
    * that nothing else was found.
    */
   engineUnchecked: { requests: requests([], 'ready', { unchecked: { affected: 2, storefronts: 2 } }) },
+  /**
+   * The outlet's path names a cartridge the checkout does not hold, and the filter of the names it
+   * cannot confirm is chosen: the notice, and the files with such names, two with nothing else.
+   */
+  engineUnconfirmed: {
+    persisted: { plugin: { engineSeverity: 'unconfirmed' } },
+    requests: requests(unconfirmed(), 'ready', { unchecked: { affected: 1, storefronts: 2 } })
+  },
+  /** Every path names a cartridge the checkout lacks and only names not confirmed are found: under *All*, nothing else. */
+  engineUnconfirmedOnly: {
+    requests: requests(
+      unconfirmed().map(([path, problems]) => [path, problems.filter(isUnconfirmed)] as [string, Problem[]]).filter(([, problems]) => problems.length > 0),
+      'ready',
+      { unchecked: { affected: 2, storefronts: 2 } }
+    )
+  },
   /** 1,000 problems in 200 files: a page drawn, *Show more* under it. */
   engineMany: { requests: requests(many(), 'ready') }
 }

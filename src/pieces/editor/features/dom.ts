@@ -155,9 +155,10 @@ ${popupWidths}
 .ed-doc-item::before { content: ''; position: absolute; left: 3px; top: 0.62em; width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: 0.7; }
 .ed-doc-code { font-family: var(--ed-font); white-space: pre-wrap; padding: 3px 6px; border-radius: 3px; background: var(--orca-muted, #f6f8fa); }
 .ed-doc-run { font-family: var(--ed-font); font-size: 0.95em; padding: 0 3px; border-radius: 3px; background: var(--orca-muted, #f6f8fa); }
-.ed-tone-error, .ed-tone-warning, .ed-tone-info { padding-left: 14px; position: relative; }
-.ed-tone-error::before, .ed-tone-warning::before, .ed-tone-info::before { content: ''; position: absolute; left: 0; top: 0.45em; width: 8px; height: 8px; border-radius: 50%; }
+.ed-tone-error, .ed-tone-warning, .ed-tone-info, .ed-tone-unconfirmed { padding-left: 14px; position: relative; }
+.ed-tone-error::before, .ed-tone-warning::before, .ed-tone-info::before, .ed-tone-unconfirmed::before { content: ''; position: absolute; left: 0; top: 0.45em; width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; }
 .ed-tone-error::before { background: var(--ed-error); } .ed-tone-warning::before { background: var(--ed-warning); } .ed-tone-info::before { background: var(--ed-info); }
+.ed-tone-unconfirmed::before { border: 1.5px dotted var(--ed-unconfirmed); }
 .ed-pop button { font: inherit; color: var(--orca-primary, #0969da); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
 .ed-pop button:focus-visible { outline: 2px solid var(--orca-ring, #0969da); outline-offset: 1px; }
 .ed-signature { padding: 4px 8px; }

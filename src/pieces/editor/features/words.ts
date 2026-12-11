@@ -2,7 +2,7 @@
 // entries, a problem's code and names), worded here from the engine's own texts
 // (src/pieces/engine/i18n.ts) and the editor's (../i18n.ts). Pure: no DOM, no Orca.
 import { t } from '../../../core/i18n'
-import { messages as engineMessages, ismlTagDescription, problemMessage, type EngineMessageKey } from '../../engine/i18n'
+import { messages as engineMessages, ismlTagDescription, problemMessage, unconfirmedWhere, type EngineMessageKey } from '../../engine/i18n'
 import type { CompletionKind, EngineHoverResult, Problem, Target } from '../../engine/protocol'
 import { messages } from '../i18n'
 import { blocksText, cutAtBlock, firstBlock, readMarkdown } from './markdown'
@@ -205,9 +205,16 @@ export function hoverLink(hover: EngineHoverResult): string | null {
   return null
 }
 
-/** The problems at a place, worded, by severity. */
+/**
+ * The problems at a place, worded, by severity. A name that cannot be confirmed says, under its
+ * message, how many cartridges not in the checkout it may be in, as the Problems view does.
+ */
 export function problemSections(locale: string, problems: readonly Pick<Problem, 'code' | 'args' | 'severity'>[]): Section[] {
-  return problems.map((each) => ({ tone: each.severity, text: problemMessage(locale, each) }))
+  return problems.flatMap((each): Section[] => {
+    const message: Section = { tone: each.severity, text: problemMessage(locale, each) }
+    const where = unconfirmedWhere(locale, each)
+    return where === null ? [message] : [message, { tone: 'muted', text: where }]
+  })
 }
 
 /** A place a definition or a reference leads to: its file, folder, line and storefronts. */

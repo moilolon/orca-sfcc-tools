@@ -44,9 +44,12 @@ export const messages = defineMessages(
     'problem.unknown_preference': 'No site preference {name}',
     'problem.template_missing': 'No template {name} on any storefront',
     'problem.template_partial': 'Template {name} missing on some storefronts',
+    'problem.template_unconfirmed': 'Template {name} not found in this checkout',
     'problem.resource_missing': 'No key {key} in bundle {bundle}',
     'problem.resource_partial': 'Key {key} of {bundle} missing on some storefronts',
+    'problem.resource_unconfirmed': 'Key {key} of {bundle} not found in this checkout',
     'problem.bundle_missing': 'No resource bundle {bundle}',
+    'problem.bundle_unconfirmed': 'Bundle {bundle} not found in this checkout',
     'problem.route_redefined': 'Route {route} declared twice: SFRA refuses it',
     'problem.route_missing': 'Route {route} is not declared: SFRA refuses this',
     'problem.base_missing': 'Extends a controller no later cartridge has',
@@ -57,6 +60,10 @@ export const messages = defineMessages(
     'problem.form_duplicate_id': 'Form id {id} used twice in one group',
     'problem.form_include_missing': 'No form definition {name} to include',
     'problem.form_include_partial': 'Form {name} missing on some storefronts',
+    'problem.form_include_unconfirmed': 'Form {name} not found in this checkout',
+    // Where a name that cannot be confirmed may be: how many cartridges, never their names.
+    unconfirmedWhere: 'May be in one of {count} cartridges not in this checkout',
+    unconfirmedWhereOne: 'May be in a cartridge not in this checkout',
     'problem.steptypes_invalid': 'Not valid JSON: {reason}',
     'problem.steptypes_missing_key': 'Required key {key} is missing',
     'problem.steptypes_module_missing': 'No script at {module}',
@@ -85,17 +92,21 @@ export const messages = defineMessages(
     severityError: 'Error',
     severityWarning: 'Warning',
     severityInfo: 'Note',
+    severityUnconfirmed: 'Not confirmed',
     countError: '{count} errors',
     countErrorOne: '1 error',
     countWarning: '{count} warnings',
     countWarningOne: '1 warning',
     countInfo: '{count} notes',
     countInfoOne: '1 note',
+    countUnconfirmed: '{count} not confirmed',
+    countUnconfirmedOne: '1 not confirmed',
     filterLabel: 'Severity',
     filterAll: 'All ({count})',
     filterError: 'Errors ({count})',
     filterWarning: 'Warnings ({count})',
     filterInfo: 'Notes ({count})',
+    filterUnconfirmed: 'Not confirmed ({count})',
     searchLabel: 'Search the problems',
     searchPlaceholder: 'File or name',
     analysedAt: 'Analysed',
@@ -107,8 +118,9 @@ export const messages = defineMessages(
     cleanTitle: 'No problems',
     cleanGuidance: 'Files are analysed again as they change.',
     nothingElseTitle: 'Nothing else found',
+    unconfirmedGuidance: 'Names not confirmed are under their own filter.',
     files: 'Files',
-    uncheckedTitle: 'Missing names not reported',
+    uncheckedTitle: 'Missing names listed as not confirmed',
     uncheckedDetail: '{count} of {total} storefronts use cartridges not in this checkout',
     noMatchTitle: 'Nothing matches',
     noMatchGuidance: 'Change the severity or the search.',
@@ -117,6 +129,8 @@ export const messages = defineMessages(
     retry: 'Try again',
     line: 'Line {line}',
     lineOn: 'Line {line} · {storefronts}',
+    lineUnconfirmed: 'Line {line} · may be in {count} cartridges not here',
+    lineUnconfirmedOne: 'Line {line} · may be in a cartridge not here',
     moreInFile: '{count} more in this file',
     showMore: 'Show {count} more',
     notShown: '{count} more not shown: narrow the search',
@@ -174,9 +188,12 @@ export const messages = defineMessages(
     'problem.unknown_preference': 'No hay preferencia de sitio {name}',
     'problem.template_missing': 'No hay plantilla {name} en ninguna tienda',
     'problem.template_partial': 'Falta la plantilla {name} en algunas tiendas',
+    'problem.template_unconfirmed': 'La plantilla {name} no está en este checkout',
     'problem.resource_missing': 'No hay clave {key} en el bundle {bundle}',
     'problem.resource_partial': 'Falta la clave {key} de {bundle} en algunas tiendas',
+    'problem.resource_unconfirmed': 'La clave {key} de {bundle} no está en este checkout',
     'problem.bundle_missing': 'No hay bundle de recursos {bundle}',
+    'problem.bundle_unconfirmed': 'El bundle {bundle} no está en este checkout',
     'problem.route_redefined': 'Ruta {route} declarada dos veces: SFRA la rechaza',
     'problem.route_missing': 'La ruta {route} no está declarada: SFRA lo rechaza',
     'problem.base_missing': 'Extiende un controlador que ningún cartucho posterior tiene',
@@ -187,6 +204,9 @@ export const messages = defineMessages(
     'problem.form_duplicate_id': 'Id de formulario {id} repetido en un grupo',
     'problem.form_include_missing': 'No hay definición de formulario {name} que incluir',
     'problem.form_include_partial': 'Falta el formulario {name} en algunas tiendas',
+    'problem.form_include_unconfirmed': 'El formulario {name} no está en este checkout',
+    unconfirmedWhere: 'Puede estar en uno de los {count} cartuchos que no están en este checkout',
+    unconfirmedWhereOne: 'Puede estar en un cartucho que no está en este checkout',
     'problem.steptypes_invalid': 'JSON no válido: {reason}',
     'problem.steptypes_missing_key': 'Falta la clave obligatoria {key}',
     'problem.steptypes_module_missing': 'No hay script en {module}',
@@ -214,17 +234,21 @@ export const messages = defineMessages(
     severityError: 'Error',
     severityWarning: 'Aviso',
     severityInfo: 'Nota',
+    severityUnconfirmed: 'Sin confirmar',
     countError: '{count} errores',
     countErrorOne: '1 error',
     countWarning: '{count} avisos',
     countWarningOne: '1 aviso',
     countInfo: '{count} notas',
     countInfoOne: '1 nota',
+    countUnconfirmed: '{count} sin confirmar',
+    countUnconfirmedOne: '1 sin confirmar',
     filterLabel: 'Gravedad',
     filterAll: 'Todos ({count})',
     filterError: 'Errores ({count})',
     filterWarning: 'Avisos ({count})',
     filterInfo: 'Notas ({count})',
+    filterUnconfirmed: 'Sin confirmar ({count})',
     searchLabel: 'Buscar en los problemas',
     searchPlaceholder: 'Fichero o nombre',
     analysedAt: 'Analizado',
@@ -236,8 +260,9 @@ export const messages = defineMessages(
     cleanTitle: 'Sin problemas',
     cleanGuidance: 'Los ficheros se analizan de nuevo al cambiar.',
     nothingElseTitle: 'No se ha encontrado nada más',
+    unconfirmedGuidance: 'Los nombres sin confirmar tienen su propio filtro.',
     files: 'Ficheros',
-    uncheckedTitle: 'No se avisa de los nombres que faltan',
+    uncheckedTitle: 'Los nombres que faltan se listan sin confirmar',
     uncheckedDetail: '{count} de {total} tiendas usan cartridges que no están en este checkout',
     noMatchTitle: 'Nada coincide',
     noMatchGuidance: 'Cambia la gravedad o la búsqueda.',
@@ -246,6 +271,8 @@ export const messages = defineMessages(
     retry: 'Reintentar',
     line: 'Línea {line}',
     lineOn: 'Línea {line} · {storefronts}',
+    lineUnconfirmed: 'Línea {line} · puede estar en {count} cartuchos que no están aquí',
+    lineUnconfirmedOne: 'Línea {line} · puede estar en un cartucho que no está aquí',
     moreInFile: '{count} más en este fichero',
     showMore: 'Mostrar {count} más',
     notShown: '{count} más sin mostrar: afina la búsqueda',
@@ -279,6 +306,22 @@ export function problemMessage(locale: string, each: Pick<Problem, 'code' | 'arg
     if (key in messages.en) vars.reason = t(messages, locale, key as EngineMessageKey)
   }
   return t(messages, locale, `problem.${each.code}` as EngineMessageKey, vars)
+}
+
+/** Whether a problem is of a name that cannot be confirmed (phase 14): its code says so. */
+export function isUnconfirmedCode(code: string): boolean {
+  return code.endsWith('_unconfirmed')
+}
+
+/**
+ * Where a name that cannot be confirmed may be, in a locale: in how many cartridges the file's paths
+ * name that the checkout does not hold, never their names, and never that the name does not exist.
+ * Null for any other problem.
+ */
+export function unconfirmedWhere(locale: string, each: Pick<Problem, 'code' | 'args'>): string | null {
+  if (!isUnconfirmedCode(each.code)) return null
+  const count = Number(each.args.cartridges ?? '1')
+  return count === 1 ? t(messages, locale, 'unconfirmedWhereOne') : t(messages, locale, 'unconfirmedWhere', { count })
 }
 
 /** Why a file did not open, worded. */

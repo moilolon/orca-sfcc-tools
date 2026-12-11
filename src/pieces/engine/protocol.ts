@@ -79,7 +79,7 @@ export type EngineSignature = EngineAnswerState & { signature: SignatureHelp | n
 // ---------------------------------------------------------------------------------------------
 // Problems (phase 6.5)
 
-export type { Problem, ProblemArgs, ProblemCode, ProblemCounts, Severity } from './problems/problem'
+export type { Problem, ProblemArgs, ProblemCode, ProblemCounts, ProblemSeverity, Severity } from './problems/problem'
 export type { SeverityFilter } from './problems/list'
 export type { UncheckedPaths } from './problems/lookup'
 
@@ -94,6 +94,8 @@ export type ProblemsState = 'none' | 'indexing' | 'analysing' | 'ready' | 'faile
 export type ProblemFile = {
   path: string
   counts: ProblemCounts
+  /** How many of its names cannot be confirmed: in no count of `counts`. */
+  unconfirmed: number
   /** The problems drawn, in the order of the file, at most `FILE_PROBLEMS_SHOWN` in the list. */
   problems: Problem[]
   /** How many of its problems that match are not in `problems`. */
@@ -107,9 +109,15 @@ export type ProblemsList = {
   error: string | null
   /** A later pass is running: what is listed may change. */
   busy: boolean
-  /** Every problem, whatever the filter. */
+  /** Every problem, whatever the filter, but the names that cannot be confirmed. */
   counts: ProblemCounts
+  /** The files with a problem `counts` counts. */
   files: number
+  /**
+   * The names that cannot be confirmed (phase 14), counted apart: how many, and in how many files.
+   * Never in `counts`, `files` or the filter `all`; listed under the filter `unconfirmed` alone.
+   */
+  unconfirmed: { problems: number; files: number }
   /**
    * What matches the filter and the search, and how many of those the list can draw (at most
    * `FILE_PROBLEMS_SHOWN` per file: the rest are in each file's detail).
@@ -140,7 +148,7 @@ export type EngineProblems = EngineAnswerState & { problems: Problem[] }
 export type OpenProblemResult = { opened: boolean; reason?: string }
 
 /** What the worker posts after a pass that changed the counts. */
-export type ProblemsChanged = { workspaceId: string | null; counts: ProblemCounts; files: number; version: number }
+export type ProblemsChanged = { workspaceId: string | null; counts: ProblemCounts; files: number; unconfirmed: { problems: number; files: number }; version: number }
 
 declare module 'orca' {
   interface PluginRequests {

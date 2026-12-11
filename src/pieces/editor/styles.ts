@@ -69,13 +69,13 @@ export const STYLES = `
 :root {
   ${colourVariables('light')}
   --ed-mark-breakpoint: #d1242f; --ed-stopped: #bf8700;
-  --ed-error: #d1242f; --ed-warning: #bf8700; --ed-info: #0969da;
+  --ed-error: #d1242f; --ed-warning: #bf8700; --ed-info: #0969da; --ed-unconfirmed: #6e7781;
   --ed-stopped-fill: 4%; --ed-caller-fill: 2%; --ed-selection-fill: 12%; --ed-selection-fill-focused: 16%;
 }
 html.dark {
   ${colourVariables('dark')}
   --ed-mark-breakpoint: #f85149; --ed-stopped: #d29922;
-  --ed-error: #f85149; --ed-warning: #d29922; --ed-info: #58a6ff;
+  --ed-error: #f85149; --ed-warning: #d29922; --ed-info: #58a6ff; --ed-unconfirmed: #8b949e;
   --ed-stopped-fill: 5%; --ed-caller-fill: 3%; --ed-selection-fill: 20%; --ed-selection-fill-focused: 26%;
 }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--orca-background, #fff); color: var(--orca-foreground, #1f2328); }
@@ -137,6 +137,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--orca-b
 .ed-underline.ed-error { background-image: linear-gradient(135deg, transparent 33%, var(--ed-error) 33% 66%, transparent 66%); }
 .ed-underline.ed-warning { background-image: linear-gradient(135deg, transparent 33%, var(--ed-warning) 33% 66%, transparent 66%); }
 .ed-underline.ed-info { background-image: linear-gradient(135deg, transparent 33%, var(--ed-info) 33% 66%, transparent 66%); }
+/* A name that cannot be confirmed (phase 14): a row of dots in a muted colour, told from the others' waves by its shape too. */
+.ed-underline.ed-unconfirmed { background-image: radial-gradient(circle, var(--ed-unconfirmed) 0.9px, transparent 1.1px); background-size: 4px 2px; }
 .ed-composition > div { position: absolute; left: 0; top: 0; height: var(--ed-line); border-bottom: 1px solid currentColor; box-sizing: border-box; pointer-events: none; }
 .ed-caret { position: absolute; left: 0; top: 0; width: 2px; height: var(--ed-line); background: var(--orca-foreground, #1f2328); opacity: 0; pointer-events: none; }
 .ed-focused .ed-caret { opacity: 1; }
