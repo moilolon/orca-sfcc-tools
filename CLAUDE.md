@@ -791,7 +791,12 @@ Changing it needs the owner's yes.
       `{ candidates, more }` or null, from (a) a file the plugin opened in its editor within
       `OPEN_WINDOW_MS` that holds this text now, with its line, given to the first editor that
       asks and then forgotten, (b) the SHA-256 of every `.isml`, `.js`, `.xml` and `.properties`
-      of the workspace (`locate.ts`, built in the background, refreshed by file time on a miss).
+      of the workspace (`locate.ts`, built in the background, refreshed by file time on a miss),
+      which answers only once a walk of the whole workspace has ended (`whole`): a file read on
+      its own before that (a save's `refreshFile`, or a walk still running) never makes one of
+      several identical copies the answer. Reads of one file that overlap (a save's and the
+      walk's) keep the one started last, and a walk drops only the files it could have listed, so
+      a file saved in a folder it had already passed stays.
       A save names a file only for the editor that saved it: the worker posts every
       `editor.save.before` (observed only, never refused) as `editor.saved { path, hash }`, and an
       editor takes the path only when Orca flushed it (`editor.flush`) within `OWN_SAVE_MS` with
