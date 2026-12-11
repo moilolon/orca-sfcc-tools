@@ -16,7 +16,7 @@ import type { PanelSection, PieceId } from '../core/piece'
 import { ERRORS_INTERVALS, LOG_FILES, MAX_B2C_PATH, MAX_REF, MAX_SUFFIX, type ProjectValues } from '../core/settings'
 import type { CoreStatus } from '../protocol'
 import { plugin } from './bridge'
-import { lastView, openView } from './navigation'
+import { lastView, openView, readSetupWith } from './navigation'
 import { SECTIONS } from './sections'
 import { Control, ErrorState, labelColumnWidth, Notice, NoticeLine, NOTICE_MAX_CHARS, RichRow, Section, StateBadge, TextField, TONES, ViewHeader, VIEW_GAP, type IconAction, type StateTone } from './ui'
 import { BAR_KEY, FAILED_VIEW_KEY, SETUP_FOLDED_KEY, SETUP_VIEW, SUFFIXES_OPEN_KEY, viewBoxKey } from './views'
@@ -215,7 +215,8 @@ function StatusChip({ name, tooltip, icon, tone, onPress }: { name: string; tool
  * The line under the bar: each environment as a `StatusChip`; b2c only when it is missing or slow
  * to answer (its version is in the setup view); and, when something needs attention, what in a
  * few words and a button to the setup view (Orca's buttons take no warning tone, so the words go in
- * a badge); then the refresh, while a piece's view is open (the setup view's header has its own).
+ * a badge); then the refresh, while a piece's view is open, unless its header has one of its own
+ * (`refreshes`), which reads the setup too, as the setup view's header has.
  */
 function StatusLine({
   current,
@@ -933,6 +934,8 @@ export function createPanel(sections: readonly PanelSection[], options: { now?: 
   return {
     setup(ctx) {
       ctx.subscriptions.push(plugin.on('core.changed', () => void load()))
+      // A view whose header has a refresh reads the setup again with it (`refreshSetup()`).
+      ctx.subscriptions.push({ dispose: readSetupWith(() => void load({ recheck: true })) })
       const failed: PieceId[] = []
       for (const section of sections) {
         // A section that fails to start must not take the panel, or the other sections, with it.
@@ -975,7 +978,7 @@ export function createPanel(sections: readonly PanelSection[], options: { now?: 
         <Stack gap="sm">
           <Bar key={BAR_KEY} views={views} active={active} locale={locale} />
           <Separator />
-          <StatusLine current={current} failure={failure} busy={busy} attention={attention} onAttention={open ? () => set(lastView, SETUP_VIEW) : undefined} refresh={open !== undefined} />
+          <StatusLine current={current} failure={failure} busy={busy} attention={attention} onAttention={open ? () => set(lastView, SETUP_VIEW) : undefined} refresh={open !== undefined && !open.refreshes} />
           <Box key={viewBoxKey(active)} paddingY="xs">
             {open ? (
               <PieceView section={open} failed={failed.includes(open.id)} locale={locale} now={now} />

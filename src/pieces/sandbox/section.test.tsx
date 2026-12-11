@@ -11,6 +11,7 @@ import type { SandboxStatus } from './protocol'
 import { DEPLOYING, FAILED, IDLE, UPLOADING, WATCHING } from './scenarios'
 import { section } from './section'
 import { orcaHost } from '../../core/test-support'
+import { row as rowOf } from '../../panel/testing'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 
@@ -67,7 +68,7 @@ test('nothing uploads: one line says so, then the workspaces of the project with
   // A project with no dw.json is not listed at all, folded or not.
   assert.equal(panel.find({ type: 'Collapsible', label: /Other projects/ }), null)
   assert.ok(panel.find({ type: 'Collapsible', label: 'Workspaces (4)' }))
-  assert.equal(panel.find({ type: 'Link', text: 'storefront' }), null)
+  assert.equal(panel.find(rowOf('storefront'))?.props.onPress, undefined)
   assert.equal(button(panel, 'Deploy and upload'), null, 'nothing is uploaded on one press')
 })
 
@@ -270,11 +271,11 @@ test('a version left behind is deleted only after a press on its row and then th
   })
   assert.ok(panel.find({ type: 'Collapsible', label: 'Left behind (1)' }))
   assert.equal(button(panel, 'Delete version'), null)
-  await panel.press({ type: 'ListItem', label: 'ws-old-promo' })
+  await panel.press(rowOf('ws-old-promo'))
   assert.deepEqual(forgets, [])
   await panel.press({ type: 'Button', text: 'Cancel' })
   assert.equal(button(panel, 'Delete version'), null)
-  await panel.press({ type: 'ListItem', label: 'ws-old-promo' })
+  await panel.press(rowOf('ws-old-promo'))
   await panel.press({ type: 'Button', text: 'Delete version' })
   assert.deepEqual(forgets, [{ workspaceId: 'w-old' }])
 })
@@ -288,10 +289,10 @@ test('a version whose dw.json is gone, or names another sandbox, is listed as no
     }
   })
   assert.ok(panel.find({ type: 'Collapsible', label: 'Cannot delete (1)' }))
-  assert.ok(panel.find({ type: 'ListItem', label: 'ws-old-checkout' }))
+  assert.ok(panel.find(rowOf('ws-old-checkout')))
   assert.ok(panel.find({ type: 'Badge', text: 'Not deletable' }))
   assert.equal(button(panel, 'Forget version'), null, 'nothing on one press')
-  await panel.press({ type: 'ListItem', label: 'ws-old-checkout' })
+  await panel.press(rowOf('ws-old-checkout'))
   assert.deepEqual(drops, [])
   await panel.press({ type: 'Button', text: 'Forget version' })
   assert.deepEqual(drops, [{ codeVersion: 'ws-old-checkout' }])
@@ -301,7 +302,7 @@ test('a version whose dw.json is gone, or names another sandbox, is listed as no
 
 test('a version left behind in a hidden project is shown, and cannot be chosen', async () => {
   const { panel } = await show({ ...WATCHING, leftovers: [{ workspaceId: 'w-hidden', codeVersion: 'ws-archived-site', checkable: false }] })
-  const row = panel.find({ type: 'ListItem', label: 'ws-archived-site' })
+  const row = panel.find(rowOf('ws-archived-site'))
   assert.equal(row?.disabled, true)
   assert.ok(panel.find({ type: 'Badge', text: 'Hidden project' }))
   assert.equal(button(panel, 'Delete version'), null)

@@ -47,7 +47,8 @@ test('500 errors: a page of each list drawn, few nodes, one draw per change and 
   )
   const firstMs = performance.now() - started
   assert.deepEqual(panel.errors, [])
-  assert.equal(panel.findAll({ type: 'Link' }).length, PAGE_SIZE)
+  // A page of the new errors, each a rich row in a list item; the seen ones are folded away.
+  assert.equal(panel.findAll({ type: 'ListItem' }).length, PAGE_SIZE)
   assert.ok(panel.find({ type: 'Button', text: `Show ${300 - PAGE_SIZE} more` }))
   const nodes = JSON.stringify(panel.tree()).split('"type"').length - 1
 
@@ -93,8 +94,8 @@ test('the fullest view: 500 errors with both lists shown to their cap, a failed 
     if (!more) break
     await panel.press(more)
   }
-  assert.equal(panel.findAll({ type: 'Link' }).length, MAX_ROWS)
-  assert.equal(panel.findAll({ type: 'ListItem' }).length, MAX_ROWS)
+  // Both lists to their cap: the new errors and the seen ones, each row a list item.
+  assert.equal(panel.findAll({ type: 'ListItem' }).length, 2 * MAX_ROWS)
   const cost = treeCost(panel.tree())
   console.log(`errors at the cap: ${2 * MAX_ROWS} rows, ${Math.round(cost.bytes / 1024)} KiB and ${cost.nodes} nodes by Orca's measure`)
   assert.ok(cost.bytes < VIEW_BUDGET.bytes && cost.nodes < VIEW_BUDGET.nodes)

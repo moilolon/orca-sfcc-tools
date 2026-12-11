@@ -204,12 +204,16 @@ function NewErrorRow({ row, role, locale, busy }: { row: ErrorRow; role: Role; l
   )
 }
 
-/** A seen error: read more than acted on, the whole row opens its detail. */
+/** A seen error: read more than acted on, the whole row opens its detail; when it was last seen as a new one's is. */
 function SeenErrorRow({ row, locale }: { row: ErrorRow; locale: string }) {
   return (
     <PlainRow
       title={row.message}
-      description={`${text(locale, 'lastSeen')} ${formatTime(row.lastSeen, locale)}`}
+      description={
+        <Text size="sm" muted truncate>
+          <RelativeTime at={row.lastSeen} format="short" />
+        </Text>
+      }
       pills={[{ label: text(locale, 'times', { count: row.count }), tone: 'off' }]}
       onPress={() => showError(row.signature)}
     />
@@ -263,8 +267,9 @@ function ErrorsList({ answer, role, locale, busy }: { answer: RoleErrors; role: 
 
 /**
  * One frame of the trace: its function, then its file and line as code. A frame of a script of the
- * workspace is marked as one, with actions to open the file at its line and *Add breakpoint here*;
- * a frame of the platform, or of a script elsewhere, has a hollow mark and neither.
+ * workspace has actions to open the file at its line and *Add breakpoint here*, which tell it at a
+ * glance; a frame of the platform, or of a script elsewhere, has neither. No mark leads it: a tone
+ * with no word would say the same as the actions, by colour alone.
  */
 function FrameRow({ frame, index, row, role, locale }: { frame: ErrorFrame; index: number; row: ErrorRow; role: Role; locale: string }) {
   const where = frame.line === null ? `${frame.file} · ${text(locale, 'frameNoLine')}` : `${frame.file}:${frame.line}`
@@ -278,7 +283,6 @@ function FrameRow({ frame, index, row, role, locale }: { frame: ErrorFrame; inde
     : []
   return (
     <RichRow
-      lead={{ tone: local ? 'ok' : 'off', label: name }}
       title={name}
       subtitle={
         <Text size="sm" muted>

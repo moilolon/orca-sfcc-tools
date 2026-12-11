@@ -13,6 +13,7 @@ import { ORCA_LIMITS, treeCost } from '../../panel/panel'
 import { PAGE_SIZE } from '../../panel/ui'
 import { refusedAnswer } from '../../core/refusal'
 import { orcaHost } from '../../core/test-support'
+import { row as rowOf } from '../../panel/testing'
 
 let panel: TestPanel | undefined
 afterEach(() => panel?.unmount())
@@ -65,9 +66,9 @@ test('attached: each breakpoint a row with whether the sandbox set it, told apar
   assert.ok(target.find({ type: 'Text', text: 'Waiting for a request to reach a breakpoint.' }))
   assert.ok(target.find({ type: 'Button', text: 'Stop' }))
   assert.ok(target.find({ type: 'Collapsible', label: 'Breakpoints (4)' }))
-  for (const row of ['app_example/…/Page.js:11', 'app_example/…/Page.js:24', 'app_example_base/…/Page.js:30', 'pageHelpers.js:7']) assert.ok(target.find({ type: 'ListItem', label: row }), row)
+  for (const row of ['app_example/…/Page.js:11', 'app_example/…/Page.js:24', 'app_example_base/…/Page.js:30', 'pageHelpers.js:7']) assert.ok(target.find(rowOf(row)), row)
   // The path under the name, whole: the list cuts it.
-  assert.equal(target.find({ type: 'ListItem', label: 'pageHelpers.js:7' })?.props.description, 'cartridges/app_example/cartridge/scripts/helpers/pageHelpers.js')
+  assert.equal(target.find(rowOf('pageHelpers.js:7'))?.text.endsWith('cartridges/app_example/cartridge/scripts/helpers/pageHelpers.js'), true)
   assert.ok(target.find({ type: 'Badge', text: 'Not set' }), 'a refused line says so, in words')
   assert.equal(target.findAll({ type: 'Badge', text: 'Set' }).length, 3)
   await target.press({ type: 'IconButton', label: 'Remove all breakpoints' })
@@ -77,17 +78,17 @@ test('attached: each breakpoint a row with whether the sandbox set it, told apar
 test('a breakpoint pressed shows its actions under the list: open it in the editor at its line, or remove it', async () => {
   const target = await open({ ...scenarios.debuggerAttached.requests, 'debugger.open': () => ({ opened: true }) })
   assert.equal(target.find({ type: 'Button', text: 'Open in editor' }), null, 'nothing pressed, no actions')
-  await target.press({ type: 'ListItem', label: 'app_example/…/Page.js:24' })
+  await target.press(rowOf('app_example/…/Page.js:24'))
   assert.equal(target.persisted.plugin.debuggerBreakpoint, PAGE + ':24')
-  assert.equal(target.find({ type: 'ListItem', label: 'app_example/…/Page.js:24' })?.props.current, true)
+  assert.equal(target.find(rowOf('app_example/…/Page.js:24'))?.props.current, true)
   await target.press({ type: 'Button', text: 'Open in editor' })
   assert.deepEqual(requested(target, 'debugger.open').at(-1), { path: PAGE, line: 24 })
   await target.press({ type: 'Button', text: 'Remove' })
   assert.deepEqual(requested(target, 'debugger.setBreakpoints').at(-1), { path: PAGE, lines: [11] })
   assert.equal(target.persisted.plugin.debuggerBreakpoint, null)
   // Pressed again, a row lets its actions go.
-  await target.press({ type: 'ListItem', label: 'pageHelpers.js:7' })
-  await target.press({ type: 'ListItem', label: 'pageHelpers.js:7' })
+  await target.press(rowOf('pageHelpers.js:7'))
+  await target.press(rowOf('pageHelpers.js:7'))
   assert.equal(target.find({ type: 'Button', text: 'Open in editor' }), null)
   assert.deepEqual(target.errors, [])
 })
@@ -136,11 +137,11 @@ test('halted: continue and the steps, the threads, the call stack with Add break
   assert.ok(target.find({ type: 'Badge', text: 'Halted' }))
   assert.ok(target.find({ type: 'Button', text: 'Continue' }))
   for (const label of ['Step over', 'Step in', 'Step out']) assert.ok(target.find({ role: 'button', label }), label)
-  for (const thread of ['Thread 7', 'Thread 9']) assert.ok(target.find({ type: 'ListItem', label: thread }), thread)
-  assert.equal(target.find({ type: 'ListItem', label: 'Thread 9' })?.props.disabled, true, 'a running thread has no stack to show')
+  for (const thread of ['Thread 7', 'Thread 9']) assert.ok(target.find(rowOf(thread)), thread)
+  assert.equal(target.find(rowOf('Thread 9'))?.props.disabled, true, 'a running thread has no stack to show')
   // Each frame: its function, then its file and line.
-  assert.equal(target.find({ type: 'ListItem', label: 'show()' })?.props.description, 'Page.js:11')
-  assert.equal(target.find({ type: 'ListItem', label: 'next()' })?.props.description, 'route.js:83')
+  assert.equal(target.find(rowOf('show()'))?.text.endsWith('Page.js:11'), true)
+  assert.equal(target.find(rowOf('next()'))?.text.endsWith('route.js:83'), true)
   assert.ok(target.find({ type: 'Collapsible', label: 'Call stack (3)' }))
   // The frame shown (the top one) holds a breakpoint already.
   assert.equal(target.find({ type: 'Button', text: 'Breakpoint here' })?.props.disabled, true)
@@ -150,10 +151,10 @@ test('halted: continue and the steps, the threads, the call stack with Add break
   assert.deepEqual(requested(target, 'debugger.variables').at(-1), { reference: 1 })
   assert.ok(JSON.stringify(target.tree()).includes('[object Object]'))
   // Pressing a frame picks it and opens its file; its line takes a breakpoint.
-  await target.press({ type: 'ListItem', label: 'next()' })
+  await target.press(rowOf('next()'))
   assert.deepEqual(requested(target, 'debugger.open').at(-1), { frameId: 70001 })
   assert.deepEqual(requested(target, 'debugger.variables').at(-1), { frameId: 70001 })
-  assert.equal(target.find({ type: 'ListItem', label: 'next()' })?.props.current, true)
+  assert.equal(target.find(rowOf('next()'))?.props.current, true)
   await target.press({ type: 'Button', text: 'Add breakpoint here' })
   assert.deepEqual(requested(target, 'debugger.breakpoint').at(-1), { path: 'cartridges/modules/server/route.js', line: 83, on: true })
   await target.type({ type: 'Input', label: 'Expression' }, 'req.httpMethod', { submit: true })

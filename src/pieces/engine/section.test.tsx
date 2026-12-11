@@ -15,6 +15,7 @@ import { JSON_FAULTS } from './problems/json'
 import type { ProblemsList } from './protocol'
 import { scenarios } from './scenarios'
 import { orcaHost } from '../../core/test-support'
+import { row as rowOf } from '../../panel/testing'
 
 let panel: TestPanel | undefined
 afterEach(() => panel?.unmount())
@@ -51,41 +52,41 @@ test('the list: counts per severity, when it was analysed, the filter and the se
   assert.ok(panel.find({ type: 'Collapsible', label: 'Files (6)' }))
   // The files, by name, each a link to its detail with its path under it and its counts; their
   // problems worded, each with its line and its severity.
-  assert.ok(panel.find({ type: 'Link', text: 'priceHelper.js' }))
+  assert.ok(panel.find(rowOf('priceHelper.js')))
   assert.ok(panel.find({ type: 'Text', text: PRICE_HELPER }), 'the path under the name')
-  assert.equal(panel.find({ type: 'ListItem', label: 'No custom attribute gardenSize on Product' })?.props.description, 'Line 12')
-  assert.equal(panel.find({ type: 'ListItem', label: 'Template product/quickView missing on some storefronts' })?.props.description, 'Line 34 · GardenShop')
+  assert.equal(panel.find(rowOf('No custom attribute gardenSize on Product'))?.text.endsWith('Line 12'), true)
+  assert.equal(panel.find(rowOf('Template product/quickView missing on some storefronts'))?.text.endsWith('Line 34 · GardenShop'), true)
   assert.ok(panel.find({ type: 'Badge', text: 'Note' }))
   // A file with more than five problems says how many more, in its detail.
   assert.ok(panel.find({ type: 'Button', text: '1 more in this file' }))
 
-  await panel.press({ type: 'ListItem', label: 'No custom attribute gardenSize on Product' })
+  await panel.press(rowOf('No custom attribute gardenSize on Product'))
   assert.deepEqual(sent.at(-1), { name: 'engine.problems.open', input: { path: PRICE_HELPER, line: 12, column: 28 } })
 
   await panel.select({ type: 'Select', label: 'Severity' }, 'error')
   assert.equal(panel.persisted.plugin.engineSeverity, 'error')
   assert.deepEqual((sent.filter((each) => each.name === 'engine.problems.list').at(-1)?.input as { severity: string }).severity, 'error')
-  assert.equal(panel.find({ type: 'ListItem', label: 'No custom attribute gardenSize on Product' }), null)
-  assert.ok(panel.find({ type: 'ListItem', label: 'Route QuickView is not declared: SFRA refuses this' }))
+  assert.equal(panel.find(rowOf('No custom attribute gardenSize on Product')), null)
+  assert.ok(panel.find(rowOf('Route QuickView is not declared: SFRA refuses this')))
 
   await panel.select({ type: 'Select', label: 'Severity' }, 'all')
   await panel.type({ type: 'Input', label: 'Search the problems' }, 'steptypes')
-  assert.ok(panel.find({ type: 'Link', text: 'steptypes.json' }))
-  assert.equal(panel.find({ type: 'Link', text: 'priceHelper.js' }), null)
+  assert.ok(panel.find(rowOf('steptypes.json')))
+  assert.equal(panel.find(rowOf('priceHelper.js')), null)
 })
 
 test('a file’s detail opens in place of the list, every problem of it, with a way back', async () => {
   const { panel } = await open('engine')
-  await panel.press({ type: 'Link', text: 'priceHelper.js' })
+  await panel.press(rowOf('priceHelper.js'))
   assert.equal(panel.persisted.plugin.engineFile, PRICE_HELPER)
-  assert.ok(panel.find({ type: 'ListItem', label: 'Key label.sale of product missing on some storefronts' }))
-  assert.equal(panel.find({ type: 'Link', text: 'steptypes.json' }), null)
+  assert.ok(panel.find(rowOf('Key label.sale of product missing on some storefronts')))
+  assert.equal(panel.find(rowOf('steptypes.json')), null)
   assert.equal(panel.findAll({ type: 'ListItem' }).length, 6)
   assert.ok(panel.find({ type: 'Collapsible', label: 'Problems (6)' }))
   assert.ok(panel.find({ type: 'Button', text: 'Setup' }))
   await panel.press({ role: 'button', label: 'Back to the list' })
   assert.equal(panel.persisted.plugin.engineFile, null)
-  assert.ok(panel.find({ type: 'Link', text: 'steptypes.json' }))
+  assert.ok(panel.find(rowOf('steptypes.json')))
 })
 
 test('each state of the view: no workspace, indexing, analysing, failed with a retry, clean, nothing matching, analysing again', async () => {
@@ -146,7 +147,7 @@ test('Spanish: the counts, the filter and the messages in Spanish', async () => 
   const { panel } = await open('engine', { locale: 'es' })
   assert.deepEqual(panel.errors, [])
   for (const text of ['5 errores', '8 avisos', '2 notas']) assert.ok(panel.find({ type: 'Badge', text }), text)
-  assert.equal(panel.find({ type: 'ListItem', label: 'Product no tiene el atributo personalizado gardenSize' })?.props.description, 'Línea 12')
+  assert.equal(panel.find(rowOf('Product no tiene el atributo personalizado gardenSize'))?.text.endsWith('Línea 12'), true)
   assert.ok(panel.find({ type: 'Collapsible', label: 'Ficheros (6)' }))
 })
 
@@ -167,16 +168,21 @@ test('every text the view and its notice draw fits the limit in both languages, 
   }
 })
 
+/** The problems' rows drawn: a list item whose words end with its line (a file's row ends with its path). */
+function problemRows(shown: TestPanel) {
+  return shown.findAll({ type: 'ListItem' }).filter((item) => /\b(Line|Línea) \d+( · .*)?$/.test(item.text))
+}
+
 test('1,000 problems: a page drawn, then pages up to the cap, under the size budget by Orca’s measure', async () => {
   const { panel, sent } = await open('engineMany')
   assert.deepEqual(panel.errors, [])
-  assert.equal(panel.findAll({ type: 'ListItem' }).length, PAGE_SIZE)
+  assert.equal(problemRows(panel).length, PAGE_SIZE)
   for (;;) {
     const more = panel.findAll({ type: 'Button' }).find((button) => /^Show \d+ more$/.test(button.text))
     if (!more) break
     await panel.press(more)
   }
-  assert.equal(panel.findAll({ type: 'ListItem' }).length, MAX_ROWS)
+  assert.equal(problemRows(panel).length, MAX_ROWS)
   assert.ok(panel.find({ text: '900 more not shown: narrow the search' }))
   assert.equal((sent.filter((each) => each.name === 'engine.problems.list').at(-1)?.input as { limit: number }).limit, MAX_ROWS)
   const cost = treeCost(panel.tree())

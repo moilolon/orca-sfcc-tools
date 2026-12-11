@@ -19,6 +19,8 @@ import { SECTIONS } from './sections'
 import { Actions, LABEL_COLUMN_MAX_PX, LABEL_GAP_PX, labelColumnWidth, labelTextWidth, longestWord, NOTICE_MAX_CHARS, RichRow, Section, ViewHeader } from './ui'
 import { BAR_KEY, SETUP_VIEW, viewBoxKey } from './views'
 import { orcaHost } from '../core/test-support'
+import { row as listRow } from './testing'
+import { refreshSetup } from './navigation'
 
 let panel: TestPanel | undefined
 afterEach(() => panel?.unmount())
@@ -110,12 +112,17 @@ function parentPath(path: string): string {
   return path.slice(0, path.lastIndexOf('/'))
 }
 
+/** The line of a row's title, from the title's path: the title stands in its box on that line. */
+function titleLine(path: string): string {
+  return parentPath(parentPath(path))
+}
+
 /** What a row of the setup view says under its name (why it is not ready), or null with no row. */
 function reasonOf(target: TestPanel, name: string): unknown {
   const title = rowOf(target, name)
   if (!title) return null
-  // The row's body holds the line of its title and pills, then its subtitle.
-  const body = parentPath(parentPath(title.path))
+  // The row's list item holds the line of its title (in its box) and pills, then its subtitle.
+  const body = parentPath(titleLine(title.path))
   const under = target.findAll({ type: 'Text' }).find((item) => parentPath(item.path) === body)
   return under?.text
 }
@@ -124,7 +131,7 @@ function reasonOf(target: TestPanel, name: string): unknown {
 function pillsBeside(target: TestPanel, name: string): string[] {
   const title = rowOf(target, name)
   assert.ok(title, `a row for ${name}`)
-  const line = parentPath(title.path)
+  const line = titleLine(title.path)
   return target
     .findAll({ type: 'Badge' })
     .filter((badge) => badge.path.startsWith(`${line}/`))
@@ -506,8 +513,8 @@ test('a view built from the blocks draws and answers presses through the guard',
   panel = await mount(panelOver([built]), { host: hostAnswering(ALL_READY), locale: 'en' })
   assert.deepEqual(panel.errors, [])
   assert.deepEqual(panel.warnings, [])
-  assert.deepEqual(panel.findAll({ type: 'Link' }).map((link) => link.text), rows)
-  await panel.press({ type: 'Link', text: 'second' })
+  assert.deepEqual(panel.findAll({ type: 'ListItem' }).map((item) => item.text), rows.map((row) => `${row} 1×`))
+  await panel.press(listRow('second'))
   await panel.press({ type: 'IconButton', label: 'Mark all seen' })
   await panel.press({ role: 'button', text: 'Read now' })
   assert.deepEqual(pressed, ['second', 'seen', 'read'])
@@ -1530,10 +1537,10 @@ test('a row’s name and state, and a field’s label, wrap when narrow and are 
       const title = rowOf(panel, name)
       assert.ok(title, `${locale}: ${name}`)
       assert.notEqual(title.props.truncate, true, `${locale}: ${name} is never cut`)
-      const linePath = parentPath(title.path)
+      const linePath = titleLine(title.path)
       const drawnRows = panel.findAll({ type: 'Row' })
-      const titleLine = drawnRows.find((row) => row.path === linePath)
-      assert.equal(titleLine?.props.wrap, true, `${locale}: ${name}'s line wraps, its state going under it`)
+      const lineDrawn = drawnRows.find((row) => row.path === linePath)
+      assert.equal(lineDrawn?.props.wrap, true, `${locale}: ${name}'s line wraps, its state going under it`)
       assert.equal(pillsBeside(panel, name).length, 1, `${locale}: ${name} has its state on its line`)
     }
     for (const badge of panel.findAll({ type: 'Badge' })) assert.notEqual(badge.props.truncate, true)
@@ -1749,4 +1756,38 @@ test('review round 2: settings that cannot be changed now say why in one line, w
     panel.unmount()
   }
   panel = undefined
+})
+
+test('a view whose header has a refresh of its own: the status line leaves its refresh out, and the view’s one reads the setup again too', async () => {
+  let pieceReads = 0
+  const own: PanelSection = {
+    ...viewOf('sandbox', 'Sandbox and upload', 'Sandbox y subida'),
+    refreshes: true,
+    render: () => (
+      <ViewHeader
+        title="Sandbox"
+        actions={[
+          {
+            icon: 'refresh',
+            label: 'Read again',
+            onPress: () => {
+              refreshSetup()
+              pieceReads++
+            }
+          }
+        ]}
+      />
+    )
+  }
+  panel = await mount(panelOver([own, viewOf('errors', 'Errors', 'Errores')]), { host: hostAnswering(ALL_READY), locale: 'en', persisted: { plugin: { view: 'sandbox' } } })
+  assert.deepEqual(panel.errors, [])
+  assert.equal(panel.find({ role: 'button', label: 'Refresh' }), null, 'one refresh: the view’s')
+  const reads = () => panel.host.calls.filter((call) => call.method === 'plugin.request' && (call.params as { name?: string }).name === 'core.status').map((call) => (call.params as { input?: { recheck?: boolean } }).input?.recheck === true)
+  const before = reads().length
+  await panel.press({ role: 'button', label: 'Read again' })
+  assert.equal(pieceReads, 1)
+  assert.deepEqual(reads().slice(before), [true], 'the setup read again, b2c’s version with it, as the status line’s refresh does')
+  // A view with none keeps the status line's.
+  await panel.press({ role: 'tab', label: 'Errors' }).catch(() => panel.press({ type: 'Button', text: 'Errors' }))
+  assert.ok(panel.find({ role: 'button', label: 'Refresh' }))
 })

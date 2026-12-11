@@ -1,4 +1,5 @@
-// The sandbox piece's view, listed in src/panel/sections.ts: a header with the refresh; the
+// The sandbox piece's view, listed in src/panel/sections.ts: a header with the refresh (the view's
+// one: it reads the sandbox's state and the setup, and the status line leaves its own out); the
 // sandbox's state with start and stop beside it; then the workspaces of the projects with a
 // configuration file: the one that uploads first, with its code version, its upload state and its
 // actions, then the others, each with an action to make it the one that uploads; then the versions
@@ -9,7 +10,7 @@ import { atom, Button, Code, read, RelativeTime, set, Stack, Text, type OrcaNode
 import { t } from '../../core/i18n'
 import type { PanelSection } from '../../core/piece'
 import { plugin } from '../../panel/bridge'
-import { openSetup } from '../../panel/navigation'
+import { openSetup, refreshSetup } from '../../panel/navigation'
 import {
   Actions,
   Control,
@@ -95,6 +96,15 @@ async function load(): Promise<void> {
   } catch (error) {
     set(loadError, codeOf(error))
   }
+}
+
+/**
+ * The header's refresh, the view's one: the sandbox's state read again (`sandbox list`), and the
+ * setup with it (the environments, b2c's version), as the status line's refresh would.
+ */
+function refreshBoth(): void {
+  refreshSetup()
+  void act('sandbox.refresh')
 }
 
 /** `workspaceId` names the workspace of a pick or a forget, and the code version of a dropDelete. */
@@ -425,7 +435,7 @@ export function renderSandbox(locale: string): OrcaNode {
   const problem = current.problem
   return (
     <Stack gap={VIEW_GAP}>
-      <ViewHeader title={w('title')} actions={[{ icon: 'refresh', label: w('refresh'), disabled: busy, onPress: () => void act('sandbox.refresh') }]} />
+      <ViewHeader title={w('title')} actions={[{ icon: 'refresh', label: w('refresh'), disabled: busy, onPress: refreshBoth }]} />
       {refusal ? <Refusal refusal={refusal} locale={locale} /> : null}
       {!ready ? <NoticeLine tone="attention" text={w('notReady')} action={{ label: w('openSetup'), icon: 'settings', onPress: openSetup }} /> : null}
       {ready && problem && problem.action !== 'status' ? (
@@ -445,6 +455,7 @@ export const section: PanelSection = {
   title: (locale) => t(messages, locale, 'title'),
   delivered: true,
   hasView: true,
+  refreshes: true,
   setup(ctx: PanelContext) {
     lastJson = ''
     ctx.subscriptions.push(plugin.on('sandbox.changed', (next) => keepStatus(next)))

@@ -8,6 +8,7 @@ import type { SandboxStatus } from './protocol'
 import { WATCHING } from './scenarios'
 import { section } from './section'
 import { orcaHost } from '../../core/test-support'
+import { row as rowOf } from '../../panel/testing'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 
@@ -97,10 +98,11 @@ test('the fullest view: every list drawn to its cap, the longest names, a failed
     await panel.press(more)
   }
   assert.equal(panel.findAll({ type: 'IconButton', label: /^Upload from / }).length + panel.findAll({ type: 'Badge', text: 'Other machine' }).length, MAX_ROWS)
-  assert.equal(panel.findAll({ type: 'ListItem' }).length, 2 * MAX_ROWS)
+  // The owner's row, the other workspaces' and the two lists of versions, each row a list item.
+  assert.equal(panel.findAll({ type: 'ListItem' }).length, 1 + 3 * MAX_ROWS)
   // A choice waiting to be confirmed in each list.
   await panel.press({ type: 'IconButton', label: `Upload from ${long(1)}` })
-  await panel.press({ type: 'ListItem', label: status.leftovers[1].codeVersion })
+  await panel.press(rowOf(status.leftovers[1].codeVersion))
   assert.deepEqual(panel.errors, [])
   assert.ok(panel.find({ type: 'Button', text: 'Deploy and upload' }) && panel.find({ type: 'Button', text: 'Delete version' }))
   const cost = treeCost(panel.tree())
