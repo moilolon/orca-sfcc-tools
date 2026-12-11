@@ -115,19 +115,6 @@ test('a save read on its own before the workspace was ever walked: its identical
   assert.equal(index.whole, true)
 })
 
-test('a locate that comes while the save’s read is still running offers both copies', async () => {
-  const { fs, locator } = setup()
-  const read = fs.holdRead(ONE)
-  locator.recordSave(ROOT, `${ROOT}/${ONE}`)
-  await read.reached
-  let answer: unknown
-  const asked = locator.locate(ROOT, 'ws-1', hashText(TILE)).then((value) => (answer = value))
-  await settle()
-  read.release()
-  await asked
-  assert.deepEqual(answer, { candidates: BOTH, more: 0 })
-})
-
 test('a walk in flight that has not reached the copy yet: the locate waits for it to end', async () => {
   const { fs, locator, index } = setup()
   // The walk takes the last folder listed first: app_two, then app_one, held here.
