@@ -1,0 +1,408 @@
+{
+  "LOGS_GET[0]": {
+    "signature": "1132170736ffbd673404",
+    "sample": {
+      "message": "ISH-CORE-2368 Error executing script 'app_example/cartridge/controllers/Cart.js': TypeError: Cannot read property \"price\" of undefined (app_example/cartridge/scripts/helpers/cartHelper.js) at /on/demandware.store/<site>/<locale>/Cart-AddProduct for <email> request <uuid> on <time>",
+      "logger": "system.core",
+      "pipeline": "Cart-AddProduct",
+      "level": "ERROR",
+      "frames": [
+        {
+          "file": "app_example/cartridge/scripts/helpers/cartHelper.js",
+          "function": "calculateLineTotal",
+          "line": 118
+        },
+        {
+          "file": "app_example/cartridge/scripts/helpers/cartHelper.js",
+          "function": "addProductToCart",
+          "line": 64
+        },
+        {
+          "file": "app_example/cartridge/controllers/Cart.js",
+          "function": "addProduct",
+          "line": 42
+        }
+      ]
+    }
+  },
+  "LOGS_GET[1]": {
+    "signature": "bcb00f77d1cd132ef4eb",
+    "sample": {
+      "message": "Job step failed: java.lang.IllegalStateException: Export file <secret>.xml is locked",
+      "logger": "system.job",
+      "pipeline": "ExportOrders",
+      "level": "ERROR",
+      "frames": [
+        {
+          "file": "ExportStep.java",
+          "function": "example.jobs.ExportStep.run",
+          "line": 88
+        },
+        {
+          "file": "JobExecutor.java",
+          "function": "example.jobs.JobExecutor.execute",
+          "line": 120
+        },
+        {
+          "file": "Scheduler.java",
+          "function": "example.jobs.Scheduler.fire",
+          "line": 31
+        }
+      ]
+    }
+  },
+  "LOGS_GET[2]": {
+    "signature": "bc1f02c8f590d8b2d07d",
+    "sample": {
+      "message": "Payment authorization failed for order #, customer <email>, amount #.# EUR, reference <hex>",
+      "logger": "custom.PaymentService",
+      "pipeline": "COPlaceOrder-Submit",
+      "level": "ERROR",
+      "frames": []
+    }
+  },
+  "LOGS_GET[3]": {
+    "signature": "1132170736ffbd673404",
+    "sample": {
+      "message": "ISH-CORE-2368 Error executing script 'app_example/cartridge/controllers/Cart.js': TypeError: Cannot read property \"price\" of undefined (app_example/cartridge/scripts/helpers/cartHelper.js) at /on/demandware.store/<site>/<locale>/Cart-AddProduct for <email> request <uuid> on <time>",
+      "logger": "system.core",
+      "pipeline": "Cart-AddProduct",
+      "level": "ERROR",
+      "frames": [
+        {
+          "file": "app_example/cartridge/scripts/helpers/cartHelper.js",
+          "function": "calculateLineTotal",
+          "line": 121
+        },
+        {
+          "file": "app_example/cartridge/scripts/helpers/cartHelper.js",
+          "function": "addProductToCart",
+          "line": 66
+        },
+        {
+          "file": "app_example/cartridge/controllers/Cart.js",
+          "function": "addProduct",
+          "line": 45
+        }
+      ]
+    }
+  },
+  "LOGS_GET[4]": {
+    "signature": "bc1f02c8f590d8b2d07d",
+    "sample": {
+      "message": "Payment authorization failed for order #, customer <email>, amount #.# EUR, reference <hex>",
+      "logger": "custom.PaymentService",
+      "pipeline": "COPlaceOrder-Submit",
+      "level": "ERROR",
+      "frames": []
+    }
+  },
+  "LOGS_GET[5]": {
+    "signature": "3b7d50f50662fb62c397",
+    "sample": {
+      "message": "ISH-CORE-2368 Error executing script 'app_example/cartridge/controllers/Cart.js': TypeError: Cannot read property \"price\" of undefined (app_example/cartridge/scripts/helpers/cartHelper.js) at /on/demandware.store/<site>/<locale>/Cart-AddProduct for <email> request <uuid> on <time>",
+      "logger": "system.core",
+      "pipeline": "Cart-AddProduct",
+      "level": "ERROR",
+      "frames": [
+        {
+          "file": "app_example/cartridge/scripts/helpers/checkoutHelper.js",
+          "function": "calculateLineTotal",
+          "line": 118
+        },
+        {
+          "file": "app_example/cartridge/scripts/helpers/checkoutHelper.js",
+          "function": "addProductToCart",
+          "line": 64
+        },
+        {
+          "file": "app_example/cartridge/controllers/Cart.js",
+          "function": "addProduct",
+          "line": 42
+        }
+      ]
+    }
+  },
+  "LOGS_GET[6]": {
+    "signature": "ff6397ef82629fcd1d4d",
+    "sample": {
+      "message": "ISH-CORE-2368 Error executing script 'app_example/cartridge/controllers/Cart.js': ReferenceError: Cannot read property \"price\" of undefined (app_example/cartridge/scripts/helpers/cartHelper.js) at /on/demandware.store/<site>/<locale>/Cart-AddProduct for <email> request <uuid> on <time>",
+      "logger": "system.core",
+      "pipeline": "Cart-AddProduct",
+      "level": "ERROR",
+      "frames": [
+        {
+          "file": "app_example/cartridge/scripts/helpers/cartHelper.js",
+          "function": "calculateLineTotal",
+          "line": 118
+        },
+        {
+          "file": "app_example/cartridge/scripts/helpers/cartHelper.js",
+          "function": "addProductToCart",
+          "line": 64
+        },
+        {
+          "file": "app_example/cartridge/controllers/Cart.js",
+          "function": "addProduct",
+          "line": 42
+        }
+      ]
+    }
+  },
+  "cartError": {
+    "signature": "1132170736ffbd673404",
+    "sample": {
+      "message": "ISH-CORE-2368 Error executing script 'app_example/cartridge/controllers/Cart.js': TypeError: Cannot read property \"price\" of undefined (app_example/cartridge/scripts/helpers/cartHelper.js) at /on/demandware.store/<site>/<locale>/Cart-AddProduct for <email> request <uuid> on <time>",
+      "logger": "system.core",
+      "pipeline": "Cart-AddProduct",
+      "level": "ERROR",
+      "frames": [
+        {
+          "file": "app_example/cartridge/scripts/helpers/cartHelper.js",
+          "function": "calculateLineTotal",
+          "line": 118
+        },
+        {
+          "file": "app_example/cartridge/scripts/helpers/cartHelper.js",
+          "function": "addProductToCart",
+          "line": 64
+        },
+        {
+          "file": "app_example/cartridge/controllers/Cart.js",
+          "function": "addProduct",
+          "line": 42
+        }
+      ]
+    }
+  },
+  "cartError other host and locale": {
+    "signature": "1132170736ffbd673404",
+    "sample": {
+      "message": "ISH-CORE-2368 Error executing script 'app_example/cartridge/controllers/Cart.js': TypeError: Cannot read property \"price\" of undefined (app_example/cartridge/scripts/helpers/cartHelper.js) at /on/demandware.store/<site>/<locale>/Cart-AddProduct for <email> request <uuid> on <time>",
+      "logger": "system.core",
+      "pipeline": "Cart-AddProduct",
+      "level": "ERROR",
+      "frames": [
+        {
+          "file": "app_example/cartridge/scripts/helpers/cartHelper.js",
+          "function": "calculateLineTotal",
+          "line": 118
+        },
+        {
+          "file": "app_example/cartridge/scripts/helpers/cartHelper.js",
+          "function": "addProductToCart",
+          "line": 64
+        },
+        {
+          "file": "app_example/cartridge/controllers/Cart.js",
+          "function": "addProduct",
+          "line": 42
+        }
+      ]
+    }
+  },
+  "jobError": {
+    "signature": "bcb00f77d1cd132ef4eb",
+    "sample": {
+      "message": "Job step failed: java.lang.IllegalStateException: Export file <secret>.xml is locked",
+      "logger": "system.job",
+      "pipeline": "ExportOrders",
+      "level": "ERROR",
+      "frames": [
+        {
+          "file": "ExportStep.java",
+          "function": "example.jobs.ExportStep.run",
+          "line": 88
+        },
+        {
+          "file": "JobExecutor.java",
+          "function": "example.jobs.JobExecutor.execute",
+          "line": 120
+        },
+        {
+          "file": "Scheduler.java",
+          "function": "example.jobs.Scheduler.fire",
+          "line": 31
+        }
+      ]
+    }
+  },
+  "jobError other file": {
+    "signature": "bcb00f77d1cd132ef4eb",
+    "sample": {
+      "message": "Job step failed: java.lang.IllegalStateException: Export file <secret>.xml is locked",
+      "logger": "system.job",
+      "pipeline": "ExportOrders",
+      "level": "ERROR",
+      "frames": [
+        {
+          "file": "ExportStep.java",
+          "function": "example.jobs.ExportStep.run",
+          "line": 88
+        },
+        {
+          "file": "JobExecutor.java",
+          "function": "example.jobs.JobExecutor.execute",
+          "line": 120
+        },
+        {
+          "file": "Scheduler.java",
+          "function": "example.jobs.Scheduler.fire",
+          "line": 31
+        }
+      ]
+    }
+  },
+  "paymentError": {
+    "signature": "bc1f02c8f590d8b2d07d",
+    "sample": {
+      "message": "Payment authorization failed for order #, customer <email>, amount #.# EUR, reference <hex>",
+      "logger": "custom.PaymentService",
+      "pipeline": "COPlaceOrder-Submit",
+      "level": "ERROR",
+      "frames": []
+    }
+  },
+  "templateError": {
+    "signature": "56d15c70d892a927607f",
+    "sample": {
+      "message": "Error in template script.",
+      "logger": "org.apache.jsp.isml2jsp.cartridges.app_example.default_.search.searchResults_jsp",
+      "pipeline": "Search-Show",
+      "level": "ERROR",
+      "frames": []
+    }
+  },
+  "templateError other compilation": {
+    "signature": "56d15c70d892a927607f",
+    "sample": {
+      "message": "Error in template script.",
+      "logger": "org.apache.jsp.isml2jsp.cartridges.app_example.default_.search.searchResults_jsp",
+      "pipeline": "Search-Show",
+      "level": "ERROR",
+      "frames": []
+    }
+  },
+  "nullError": {
+    "signature": "bef1c4a4e4096da374ad",
+    "sample": {
+      "message": "Cannot read property \"price\" from null",
+      "logger": "custom",
+      "pipeline": "Cart-Show",
+      "level": "ERROR",
+      "frames": []
+    }
+  },
+  "nullError total": {
+    "signature": "1f0de5afa3e613cdd56f",
+    "sample": {
+      "message": "Cannot read property \"total\" from null",
+      "logger": "custom",
+      "pipeline": "Cart-Show",
+      "level": "ERROR",
+      "frames": []
+    }
+  },
+  "nullError Checkout-Begin": {
+    "signature": "84c83c887806ef22f4ad",
+    "sample": {
+      "message": "Cannot read property \"price\" from null",
+      "logger": "custom",
+      "pipeline": "Checkout-Begin",
+      "level": "ERROR",
+      "frames": []
+    }
+  },
+  "importError": {
+    "signature": "b76495324b9bdef1642d",
+    "sample": {
+      "message": "[MsgID-<hex>] Internal runtime exception: example.orm.LockingException: Locking failure.",
+      "logger": "system.core",
+      "pipeline": "Import Example - Daily / ImportExample-Merge(*_main_*)",
+      "level": "ERROR",
+      "frames": [
+        {
+          "file": "StateWriter.java",
+          "function": "example.orm.StateWriter.verify",
+          "line": 310
+        },
+        {
+          "file": "Transaction.java",
+          "function": "example.orm.Transaction.commit",
+          "line": 88
+        }
+      ]
+    }
+  },
+  "importError other step": {
+    "signature": "b76495324b9bdef1642d",
+    "sample": {
+      "message": "[MsgID-<hex>] Internal runtime exception: example.orm.LockingException: Locking failure.",
+      "logger": "system.core",
+      "pipeline": "Import Example - Daily / ImportExample-Merge(*_other_*)",
+      "level": "ERROR",
+      "frames": [
+        {
+          "file": "StateWriter.java",
+          "function": "example.orm.StateWriter.verify",
+          "line": 310
+        },
+        {
+          "file": "Transaction.java",
+          "function": "example.orm.Transaction.commit",
+          "line": 88
+        }
+      ]
+    }
+  },
+  "custom.Service status 404": {
+    "signature": "bfc8a63df9a2eb33d2f4",
+    "sample": {
+      "message": "call failed with status 404",
+      "logger": "custom.Service",
+      "pipeline": "Cart-Show",
+      "level": "ERROR",
+      "frames": []
+    }
+  },
+  "custom.Service HTTP 502": {
+    "signature": "5350cef8b319c818f2f2",
+    "sample": {
+      "message": "HTTP/#.# 502 from upstream",
+      "logger": "custom.Service",
+      "pipeline": "Cart-Show",
+      "level": "ERROR",
+      "frames": []
+    }
+  },
+  "custom.Service statusCode": {
+    "signature": "04e30c89a40116150448",
+    "sample": {
+      "message": "rejected with statusCode=429",
+      "logger": "custom.Service",
+      "pipeline": "Cart-Show",
+      "level": "ERROR",
+      "frames": []
+    }
+  },
+  "custom.services errorCode": {
+    "signature": "7442262e5e6bda512be3",
+    "sample": {
+      "message": "status=ERROR errorCode=500 errorMessage=upstream down",
+      "logger": "custom.services.Tax",
+      "pipeline": "Cart-Show",
+      "level": "ERROR",
+      "frames": []
+    }
+  },
+  "custom.Db errorCode": {
+    "signature": "8998c820231fdce024c9",
+    "sample": {
+      "message": "insert failed, errorCode=1400",
+      "logger": "custom.Db",
+      "pipeline": "Cart-Show",
+      "level": "ERROR",
+      "frames": []
+    }
+  }
+}
