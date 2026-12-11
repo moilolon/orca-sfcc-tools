@@ -2,8 +2,10 @@
 // with thousands of matches, find's matches and the occurrences of the word at the caret are asked
 // only for the columns in view, cut to them, and each box's place costs at most a checkpoint's
 // characters, at the line's start as at its end. Held by the work the geometry counts and the
-// boxes laid out, and by the best of several timed rounds against a line ten times shorter.
+// boxes laid out, and by the best of several timed runs against a line ten times shorter, in up to
+// three rounds.
 import { assert, test } from 'orca/testing'
+import { ROUND_PAUSE_MS, TIMED_ROUNDS } from '../../../core/test-support'
 import { LineGeometry, STEP } from '../surface/geometry'
 import { EditorModel } from '../surface/model'
 import { MAX_RANGE_BOXES, rangeBoxes, type ColumnWindow, type RangeSource } from '../surface/ranges'
@@ -57,20 +59,32 @@ test('ranges on a 600 KB line: only those in view are laid out, each at a bounde
   }
 })
 
-test('a draw costs the same on a line ten times longer (best of several rounds)', () => {
-  const time = (length: number) => {
-    const { draw, line } = setup(length)
+test('a draw costs the same on a line ten times longer (best of several runs, up to three rounds)', async () => {
+  const time = ({ draw, line }: ReturnType<typeof setup>) => {
     let best = Infinity
-    for (let round = 0; round < 7; round++) {
+    for (let run = 0; run < 7; run++) {
       const started = performance.now()
       for (let k = 0; k < 200; k++) draw(line.length - VIEW - (k % 7) * 10)
       best = Math.min(best, performance.now() - started)
     }
     return best
   }
-  const short = time(60_000)
-  const long = time(600_000)
-  assert.ok(long < Math.max(short * 3, 30) && long < 150, `200 draws: ${long.toFixed(1)} ms at 600 KB, ${short.toFixed(1)} ms at 60 KB`)
+  const shorter = setup(60_000)
+  const longer = setup(600_000)
+  // The two lines compared within one round, as `timedRounds` holds a bound: a further round, after
+  // a pause, only while the round before missed it, so one loaded moment of a busy machine fails
+  // nothing. By the wall clock: the bound of 30 ms is two ticks of the thread's time on Windows.
+  const holds = (short: number, long: number) => long < Math.max(short * 3, 30) && long < 150
+  const report: string[] = []
+  let held = false
+  for (let round = 0; round < TIMED_ROUNDS && !held; round++) {
+    if (round > 0) await new Promise((resolve) => setTimeout(resolve, ROUND_PAUSE_MS))
+    const short = time(shorter)
+    const long = time(longer)
+    held = holds(short, long)
+    report.push(`${long.toFixed(1)} ms at 600 KB, ${short.toFixed(1)} ms at 60 KB`)
+  }
+  assert.ok(held, `200 draws, each round: ${report.join('; ')}`)
 })
 
 test('the boxes laid out per draw are capped', () => {

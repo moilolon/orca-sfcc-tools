@@ -6,6 +6,7 @@ import { IdentityStore, type Identity } from './identity'
 import { LocateClient, OWN_SAVE_MS, sha256Hex, type LocateRequests } from './locate-client'
 import { hashText } from './locate'
 import type { EditorLocated } from './protocol'
+import { EVENT_WAIT_MS } from '../../core/test-support'
 
 function requests(answers: EditorLocated[], chooseOk = true) {
   const sent: unknown[] = []
@@ -82,11 +83,21 @@ function twoEditors() {
     }
     return { identity, asked, client: new LocateClient(api, 'w', identity, options) }
   }
-  /** Runs the gathering timers, once the hashes they wait for are computed (asynchronously). */
+  /**
+   * Runs the gathering timers, once the hashes they wait for are computed (asynchronously, on Node's
+   * thread pool, which a loaded machine can keep busy for a while): it waits for the first timer up
+   * to `EVENT_WAIT_MS`, ending as soon as one is set, then runs whatever is set over a few turns.
+   * Every call expects one.
+   */
   const settle = async () => {
-    for (let round = 0; round < 5; round++) {
+    const end = performance.now() + EVENT_WAIT_MS
+    while (timers.length === 0) {
+      if (performance.now() > end) throw new Error(`no gathering timer was set in ${EVENT_WAIT_MS} ms`)
       await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    for (let round = 0; round < 5; round++) {
       for (const run of timers.splice(0)) run()
+      await new Promise((resolve) => setTimeout(resolve, 5))
     }
   }
   return { a: make(), b: make(), both, tick: (ms: number) => (now += ms), settle }
