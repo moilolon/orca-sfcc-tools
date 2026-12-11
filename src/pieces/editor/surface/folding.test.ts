@@ -1,14 +1,15 @@
 // The ranges a text can fold, read with the engine's parsers: a script's brackets and comments, a
 // template's elements, comments and scripts, an XML file's elements, none in a `.properties`; what
 // a broken file still folds; a text past the bound, not read; a template the matching tag parsed,
-// not parsed again; and the bounds on a 3,000-line file and on a text at the bound, each held by the
-// best of up to three rounds (a round runs only while the bound is missed), so a loaded machine
-// fails nothing.
+// not parsed again; and the bounds on a 3,000-line file and on a text at the bound, each read in
+// this thread's time and held by the best of up to three rounds (a round runs only while the bound
+// is missed, after a pause), so a loaded machine fails nothing.
 import { assert, test } from 'orca/testing'
 import type { Language } from '../highlight/language'
 import { foldRanges as read, MAX_FOLDING_CHARACTERS, type FoldRange } from './folding'
 import { lexedScript, MAX_READ_CHARACTERS, parsedTemplate, templateParses } from './parsed'
 import { MAX_SYNTAX_CHARACTERS } from '../commands/syntax'
+import { threadTime, timedRounds } from '../../../core/test-support'
 
 const lines = (text: string) => text.split('\n')
 
@@ -194,23 +195,23 @@ function large(count: number): { script: string[]; template: string[] } {
 
 /** The bound on reading a 3,000-line file, well inside the pause it is read after. */
 const BOUND_MS = 60
-const ROUNDS = 3
 
-test('a 3,000-line script and template are read within the bound (best of up to three rounds)', () => {
+test('a 3,000-line script and template are read within the bound (best of up to three rounds)', async () => {
   const { script, template } = large(3_000)
-  let best = Infinity
   let ranges = 0
-  for (let round = 0; round < ROUNDS && best >= BOUND_MS; round++) {
+  // In this thread's time, so the time other processes take does not count; a further round only
+  // while the bound is missed, after a pause (`timedRounds`).
+  const { best, over } = await timedRounds({ perFile: BOUND_MS }, () => {
     // The template parsed afresh each round, not taken from the round before.
     parsedTemplate('')
     lexedScript('')
-    const started = performance.now()
+    const started = threadTime()
     ranges = foldRanges(script, 'javascript').length + foldRanges(template, 'isml').length
-    best = Math.min(best, (performance.now() - started) / 2)
-  }
+    return { perFile: (threadTime() - started) / 2 }
+  })
   assert.ok(ranges > 1_000, `${ranges} ranges`)
-  assert.ok(best < BOUND_MS, `${best.toFixed(1)} ms per file`)
-  console.log(`folding ranges of a 3,000-line file: ${best.toFixed(1)} ms`)
+  assert.deepEqual(over, [])
+  console.log(`folding ranges of a 3,000-line file: ${best.perFile.toFixed(1)} ms`)
 })
 
 /** The bound on reading a text at `MAX_FOLDING_CHARACTERS`, a dense script or a template: read only when the frame is idle. */
@@ -229,27 +230,29 @@ function upTo(characters: number, make: (i: number) => string[]): string[] {
   }
 }
 
-test('a dense script and a template at the bound are read within the bound (best of up to three rounds)', () => {
+test('a dense script and a template at the bound are read within the bound (best of up to three rounds)', async () => {
   // Short lines with a bracket on nearly each: the most a parse of that size costs.
   const script = upTo(MAX_READ_CHARACTERS, (i) => [`function f${i}(a) {`, `  var o = { k: [a, ${i}], j: { m: a } };`, '  if (a) {', '    o.k.push(a);', '  }', '  return o;', '}'])
   const { template } = large(Math.ceil(MAX_READ_CHARACTERS / 20))
   const markup = upTo(MAX_READ_CHARACTERS, (i) => [template[i % template.length]])
-  for (const [name, text, language] of [
-    ['script', script, 'javascript'],
-    ['template', markup, 'isml']
-  ] as const) {
-    let best = Infinity
-    let ranges = 0
-    for (let round = 0; round < ROUNDS && best >= BOUND_READ_MS; round++) {
+  const texts = { script: { text: script, language: 'javascript' }, template: { text: markup, language: 'isml' } } as const
+  const ranges = { script: 0, template: 0 }
+  // Each read in this thread's time, its best of up to three rounds (`timedRounds`).
+  const { best, over } = await timedRounds({ script: BOUND_READ_MS, template: BOUND_READ_MS }, () => {
+    const times = { script: 0, template: 0 }
+    for (const name of ['script', 'template'] as const) {
       parsedTemplate('')
-    lexedScript('')
-      const started = performance.now()
-      ranges = foldRanges(text, language).length
-      best = Math.min(best, performance.now() - started)
+      lexedScript('')
+      const started = threadTime()
+      ranges[name] = foldRanges(texts[name].text, texts[name].language).length
+      times[name] = threadTime() - started
     }
-    assert.ok(text.join('\n').length <= MAX_READ_CHARACTERS)
-    assert.ok(ranges > 1_000, `${ranges} ranges`)
-    assert.ok(best < BOUND_READ_MS, `${name}: ${best.toFixed(1)} ms`)
-    console.log(`folding ranges of a ${name} at the bound (${text.length} lines): ${best.toFixed(1)} ms`)
+    return times
+  })
+  for (const name of ['script', 'template'] as const) {
+    assert.ok(texts[name].text.join('\n').length <= MAX_READ_CHARACTERS)
+    assert.ok(ranges[name] > 1_000, `${name}: ${ranges[name]} ranges`)
+    console.log(`folding ranges of a ${name} at the bound (${texts[name].text.length} lines): ${best[name].toFixed(1)} ms`)
   }
+  assert.deepEqual(over, [])
 })

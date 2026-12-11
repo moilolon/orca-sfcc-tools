@@ -1047,7 +1047,8 @@ Changing it needs the owner's yes.
       (`MAX_READ_CHARACTERS` of `surface/parsed.ts`, 200,000): past it nothing is read, the ranges
       read before stay and follow the text, with nothing said (a file opened past it folds
       nothing). A read at the bound, of a dense script or a template, is held to `BOUND_READ_MS`
-      (150 ms) by its best of up to three rounds (`folding.test.ts`); the least of nine reads, on a
+      (150 ms) in the test's own thread time by its best of up to three rounds (`folding.test.ts`);
+      the least of nine reads, on a
       machine loaded to the full, was 18 to 32 ms for the script and 13 to 20 ms for the template. `surface/parsed.ts` keeps the template parsed last and the script lexed
       last, so the matching bracket and tag and folding read a text once per version between them.
       Ranges read again as they were draw nothing. The language is the guessed one until the file
@@ -1074,7 +1075,8 @@ Changing it needs the owner's yes.
       and unfolds; the sign after a folded line (`ed-fold-sign`, three dots drawn with a gradient,
       its tooltip how many lines it hides, one in the singular) unfolds; no key is bound. `view-folds.test.ts` drives
       the real surface in the stand-in document of `surface/testing.ts`; scrolling a 3,000-line
-      template with 700 ranges folded is held to half a frame at the median
+      template with 700 ranges folded is held to half a frame at the median, and to a frame at the
+      95th percentile of each place's fastest draw of up to three rounds
       (`folding-performance.test.ts`). With it, the tints behind the text are held where they are
       drawn together (`commands/styles.test.ts`): the text lies over at most two, the halted line's
       faint one (the line is framed) and either the selection's or one range's, since a range the
