@@ -91,7 +91,7 @@ Changing it needs the owner's yes.
       whether a value is one its setting takes, and the code of a refusal: `suffix_invalid` (up to
       16 letters, digits, `.`, `-` or `_`; empty turns the environment off as before),
       `ref_invalid` (`validRef` of `src/core/git-ref.ts`, the one rule, which the engine's
-      `git.ts` takes too, never a copy; the empty one too, the switch being what turns the ref off), `interval_invalid`,
+      `git.ts` takes too, never a copy; the empty one too, *Read metadata* being what turns the ref off), `interval_invalid`,
       `log_files_invalid` (none, or one not offered), `b2c_path_invalid` (a control character, or
       past 1,024 characters), `setting_invalid`, `setting_unknown`. A write carries the token of the
       scope the view showed (`core.status`, a salted hash of the scope, never the scope) and is
@@ -218,10 +218,10 @@ Changing it needs the owner's yes.
       status line then leaves out) and a `Section` per part, each folding, which are folded kept in
       a persisted atom (`SETUP_FOLDED_KEY`): *Workspace* (why it is the one, the state of its
       dw.json, a notice to fix it, the line on settings that cannot be kept or set now); the
-      environments (`Environments (4)`, rich rows of one line: the state's mark, the name and the
-      state as a pill beside it, why it is not ready under them; then the key suffixes as three
-      text fields in a `Section` of their own, folded away, its state a persisted atom,
-      `SUFFIXES_OPEN_KEY`); *Sandbox* when the
+      environments (`Environments (4)`, rich rows of one line led by nothing: the name and the
+      state as a pill beside it, said once, why it is not ready under them; then the key suffixes
+      as three text fields sharing one label column in a `Section` nested in it, folded away, its
+      state a persisted atom, `SUFFIXES_OPEN_KEY`); *Sandbox* when the
       file lists other sandboxes under `configs`, a `Select` of *dw.json keys* or one name (its
       label hidden: the section's title names it), and a
       notice back to the plain keys for a name no longer listed, its option cut to
@@ -232,12 +232,14 @@ Changing it needs the owner's yes.
       answer is not missing: a notice with *Check again*) or a path is set, a text field for its
       path: empty with no example path until one is saved, then the path saved (the home folder
       as `~`), still editable, and emptied and saved, `b2c` on PATH again; the one place the
-      panel shows a path, the one the person typed); *Errors* (*Check every*, the interval, a
-      `Select`, and *Log files*, `Checkbox`es); *Analysis* (*Read metadata*, a `Switch`, and
-      *Metadata location*, a text field that keeps the ref while the switch is off); the pieces
-      (`Pieces (n)`, rich rows of one line, the state beside the name). A control has one label
-      (`Control`). A text field (`TextField` of `ui.tsx`), its label, the field and *Save* on one
-      line, keeps a draft while typing and sends it only on Enter or its
+      panel shows a path, the one the person typed); *Errors* (*Read errors*, the interval, a
+      `Select`, and *Log files*, `Checkbox`es, the system's `error` file named *System errors*);
+      *Analysis* (*Read metadata*, a `Select` of *Read* or *Do not read* under its label, and
+      *Metadata location*, a text field that keeps the ref while it is not read); the pieces (`Pieces (n)`, rich rows of one line, each led by the piece's icon as its
+      bar button, which opens its view the same way (named *Open <piece>*; disabled for a piece
+      with no view), the state beside the name). A control has one label (`Control`). A text field
+      (`TextField` of `ui.tsx`), its label, the field and *Save* on one line, keeps a draft while
+      typing and sends it only on Enter or its
       *Save* button, with the token of the scope shown; drafts and refusals belong to that token
       and go when another comes; a value refused leaves the control on the value kept and says why
       under it (`settings_scope_changed`: the setup is read again); with nowhere to keep them, or
@@ -577,7 +579,7 @@ Changing it needs the owner's yes.
       per storefront; to get paths, it commits a site archive or points `metadataRef` at a ref
       that holds one. There is no setting for the path. `metadataRef` defaults to
       `origin/data/metadata` (`DEFAULT_METADATA_REF` of `checkout.ts`, the settings' default
-      too, a test keeps them equal; the worker reads the ref of the settings while their switch,
+      too, a test keeps them equal; the worker reads the ref of the settings while their choice,
       `readMetadataRef`, is on, and none while it is off, the ref kept for when it is on again).
       Each index is built and configured with its own workspace's project's settings
       (`Entry.applied`): a change heard because the plugin moved to another project leaves the
@@ -593,7 +595,7 @@ Changing it needs the owner's yes.
       dropped, quietly, where a typed ref that no longer exists keeps its last good data and says
       `ref_not_found`. It is told from a typed ref by its value alone, since a project with
       nothing kept reads the default; any other ref that does not exist says `ref_not_found` as
-      before. Only the setup view's switch turns the ref off: its field always holds a ref. Metadata (custom attributes per object type, site
+      before. Only the setup view's *Read metadata* turns the ref off: its field always holds a ref. Metadata (custom attributes per object type, site
       preferences as `SitePreferences`', custom object types) is merged from `meta/*.xml` of the
       checkout and of the ref, per type and attribute: the checkout's definition wins where both
       have one, and each attribute says its `source`. Resolution: `*/` the first cartridge of
@@ -1248,16 +1250,22 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   folding (`Collapsible`), its count written in its title (`Workspaces (3)`, `sectionTitle`),
   never actions of its own (a folded section has no room for them: they go in the header), which
   are folded kept in an atom; `RichRow` for the items that matter most in a view and for any row
-  whose state belongs on its own line (a state mark, a link title with its pills on the same line
-  at its right, a muted subtitle under them, its actions as named icons: one line for a row with
-  no subtitle; the title is never cut, the line wraps and the pills go under the title together);
+  whose state belongs on its own line (a lead, `RowLead`: a state mark, an icon of its own as a
+  named icon button, disabled with nothing to open since a button that does nothing is never
+  drawn (Orca has no icon outside a button, a list item, a callout or a tree item), or nothing
+  when its pills say the state, so a state is never said twice; a link title with its pills on
+  the same line at its right, a muted subtitle under them, its actions as named icons: one line
+  for a row with no subtitle; the title is never cut, the line wraps and the pills go under the
+  title together);
   `PlainRow` for every other list (Orca's `ListItem`: an icon, a title, a muted description, its
   pills under them, as Orca draws a list item's children under its title with no place beside
   it), always inside a `PlainList` (Orca refuses a `ListItem` outside a `List`); `Control` for
   one setting or fact with its one label, small and muted, lighter than the section's title:
   beside it for a state or a value (label left, a text or a `StateBadge` right), above it for any
-  other control (a `Select`, `Checkbox`es; the control's own label hidden), a refusal under it; a
-  `Switch` alone, Orca draws its label beside it; and a control the section's title already names
+  other control (a `Select`, `Checkbox`es; the control's own label hidden), a refusal under it;
+  no `Switch` in the setup view: Orca's switch always draws its own label, heavy and bright, and
+  has no `labelHidden` (one is dropped with a warning), so a toggle there is a `Select` of its two
+  choices (*Read metadata*: *Read*, *Do not read*); and a control the section's title already names
   (the sandbox choice under *Sandbox*) shows no label of its own, its label hidden. Never a label
   stacked on a section's title of the same weight. A path in a row is its subtitle, cut by
   `truncate`, with the file's name as the title, so a name is never cut in two. Shared by both
@@ -1267,7 +1275,16 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   `TextField` for a value typed and kept only on Enter or its *Save* button (Orca's `Input`
   reports every key and has no blur): its label, the field and *Save* on one line, which wraps so
   the field and *Save* go under the label together, never apart (`FIELD_MIN_WIDTH`), its refusal
-  under them.
+  under them. The label stands in a column of its own (`labelColumn`): the fields of a group (the
+  key suffixes) share one, `labelColumnWidth` of their labels in the language drawn, so their
+  inputs start at one place and end at one *Save*; a field alone takes its own label's. Orca
+  measures no text for a panel, and a `Box` takes a width only in pixels or a percent, so the
+  width is estimated from the characters (`LABEL_CHAR_PX`, on the wide side; at most
+  `LABEL_TEXT_MAX_PX`, past which the label wraps in it, never cut). A `Row` has one gap for both
+  directions and a `Box` pads only all sides or both of an axis, so the room beside the input is
+  the column's own (`LABEL_GAP_PX` after the label's text, which is held in an inner box that
+  much narrower), and the line's gap, `CONTROL_GAP`, is what parts the label from the input and
+  *Save* gone under it.
 - **The old blocks, until 12.2:** the pieces' views are still drawn with `Group` (a titled part,
   an optional action beside its title), `LabelledRow` (one fact, label left, value right) and
   `ListRow` (a mark, a name, a second line, a short note, small buttons). They stay in
@@ -1294,8 +1311,9 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   highlighted, and a check column marks them too; a plain click selects only the row clicked,
   which `toggledLine` turns into setting or removing that one); `Collapsible` for what is
   folded away (workspaces of other projects, seen errors, an adapter's own words), through
-  `Section` in a view on the new blocks; `Switch`, `Select` and `Checkbox` for a setting that is a
-  toggle, a choice among a few or some of a few, each with its one label (`Control`).
+  `Section` in a view on the new blocks; `Select` and `Checkbox` for a setting that is a toggle or
+  a choice among a few, or some of a few, each with its one label (`Control`); `Switch` only where
+  its own label, drawn heavy, may stand as the control's one label.
 - **Row costs** (S11): a `RichRow` costs up to 17 nodes today (`RICH_ROW_NODES`: S11 measured 16
   with the pills under the title, the line holding the title and its pills is one more) and may
   never cost more than 30 (`RICH_ROW_MAX_NODES`, the ceiling a change of the block is held to); a
@@ -1353,7 +1371,9 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   warning tone, so a state goes in a badge or an icon, not in a button's colour.
 - **Spacing:** one rhythm, from the widest to the narrowest (the constants of `ui.tsx`): a view
   is a `Stack` of `VIEW_GAP` (`md`), its header, then its sections, which stand that far apart;
-  what a section holds stands `SECTION_PADDING` (`sm`) under its title and above the next one;
+  a section nested in another (`sections` of `Section`) stands `VIEW_GAP` from the rows before it
+  too, and adds nothing after it, so every section is as far from what comes before it, nested or
+  not; what a section holds stands `SECTION_PADDING` (`sm`) under its title and above the next one;
   its rows and controls `SECTION_GAP` (`sm`) apart; a control's label `CONTROL_GAP` (`xs`) from
   its control, so it reads as belonging to it rather than to the control before. No `Card`
   in a view and nothing nested in a card: the panel is already the frame. No `Heading` in a view

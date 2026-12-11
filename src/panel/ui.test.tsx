@@ -392,7 +392,7 @@ test('RichRow: a mark, a link title with its pills on its line, a muted subtitle
   const pressed: string[] = []
   let shown = await draw(() => (
     <RichRow
-      tone="failed"
+      lead={{ tone: 'failed' }}
       title="CartHelpers.js"
       subtitle="app_custom/cartridge/scripts/helpers"
       pills={[
@@ -434,7 +434,7 @@ test('RichRow: a mark, a link title with its pills on its line, a muted subtitle
   // Without a press, the title is plain text; a subtitle may be any node, drawn as given.
   shown = await draw(() => (
     <RichRow
-      tone="ok"
+      lead={{ tone: 'ok' }}
       title="main"
       current
       subtitle={
@@ -448,13 +448,33 @@ test('RichRow: a mark, a link title with its pills on its line, a muted subtitle
   assert.equal(shown.find({ type: 'Text', text: 'main' })?.props.weight, 'semibold')
   assert.ok(shown.find({ type: 'RelativeTime' }))
   shown.unmount()
-  // One pill stands on the title's line as it is, at its right.
-  shown = await draw(() => <RichRow tone="ok" title="Sandbox" pills={[{ label: 'Ready', tone: 'ok' }]} />)
+  // One pill stands on the title's line as it is, at its right; with no lead, the row starts with
+  // its body, the state said once, by the pill.
+  shown = await draw(() => <RichRow title="Sandbox" pills={[{ label: 'Ready', tone: 'ok' }]} />)
   const one = shown.tree()
-  const oneBody = one && typeof one === 'object' ? one.children?.[1] : undefined
+  assert.ok(one && typeof one === 'object')
+  assert.deepEqual(one.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Box'])
+  assert.equal(shown.find({ type: 'Spinner' }), null)
+  const oneBody = one.children?.[0]
   const oneLine = oneBody && typeof oneBody === 'object' ? oneBody.children?.[0] : undefined
   assert.ok(oneLine && typeof oneLine === 'object', 'a line for the title and its pill')
   assert.deepEqual(oneLine.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Text', 'Badge'])
+})
+
+test('RichRow led by an icon of its own: a named icon button that opens the item, disabled with nothing to open', async () => {
+  let opened = 0
+  let shown = await draw(() => <RichRow lead={{ icon: 'search', label: 'Open Errors', onPress: () => opened++ }} title="Errors" pills={[{ label: 'Available', tone: 'ok' }]} />)
+  const row = shown.tree()
+  assert.ok(row && typeof row === 'object')
+  assert.deepEqual(row.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['IconButton', 'Box'])
+  const icon = shown.find({ type: 'IconButton' })
+  assert.deepEqual([icon?.label, icon?.props.icon, icon?.disabled], ['Open Errors', 'search', false])
+  await shown.press({ role: 'button', label: 'Open Errors' })
+  assert.equal(opened, 1)
+  shown.unmount()
+  // Nothing to open: the icon is still drawn, disabled, never a button that does nothing.
+  shown = await draw(() => <RichRow lead={{ icon: 'code', label: 'ISML' }} title="ISML" pills={[{ label: 'Available', tone: 'ok' }]} />)
+  assert.deepEqual([shown.find({ type: 'IconButton' })?.label, shown.find({ type: 'IconButton' })?.disabled], ['ISML', true])
 })
 
 test('PlainRow is Orca’s own list item, in its list: an icon, a title, a description and its pills', async () => {
@@ -506,6 +526,50 @@ test('Section folds what it holds under its title, with its count written in it'
   assert.equal(shown.find({ text: 'Sandbox' }), null, 'folded away')
   // Its actions are not drawn in it: they go in the view's header.
   assert.equal(shown.find({ role: 'button' }), null)
+})
+
+test('Section: a nested section stands as far from the rows before it as the view puts two sections', async () => {
+  const shown = await draw(() => (
+    <Stack gap={VIEW_GAP}>
+      <Section
+        title="Environments"
+        open
+        onOpenChange={noop}
+        sections={
+          <Section title="Key suffixes" open onOpenChange={noop}>
+            <Text>Development</Text>
+          </Section>
+        }
+      >
+        <Text>Sandbox</Text>
+      </Section>
+      <Section title="Sandbox" open onOpenChange={noop}>
+        <Text>dw.json keys</Text>
+      </Section>
+    </Stack>
+  ))
+  const view = shown.tree()
+  assert.ok(view && typeof view === 'object')
+  const outer = view.children?.[0]
+  assert.ok(outer && typeof outer === 'object' && outer.type === 'Collapsible')
+  // Under the outer title: its rows (apart from the title as any section's), then the nested
+  // section VIEW_GAP from them, as the view's next section is VIEW_GAP from the outer one's rows.
+  const holder = outer.children?.[0]
+  assert.ok(holder && typeof holder === 'object' && holder.type === 'Box')
+  assert.deepEqual([holder.props?.direction, holder.props?.gap, holder.props?.paddingY], ['column', VIEW_GAP, undefined])
+  assert.deepEqual(holder.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Box', 'Collapsible'])
+  const rows = holder.children?.[0]
+  const nested = holder.children?.[1]
+  assert.ok(rows && typeof rows === 'object' && nested && typeof nested === 'object')
+  assert.deepEqual([rows.props?.paddingY, rows.props?.gap], [SECTION_PADDING, SECTION_GAP])
+  // Each section's rows end with the same padding, nested or not, and nothing is added after a
+  // nested one: what follows it is no farther than what follows any other.
+  const nestedRows = nested.children?.[0]
+  const next = view.children?.[1]
+  const nextRows = next && typeof next === 'object' ? next.children?.[0] : undefined
+  assert.ok(nestedRows && typeof nestedRows === 'object' && nextRows && typeof nextRows === 'object')
+  assert.deepEqual([nestedRows.props?.paddingY, nextRows.props?.paddingY], [SECTION_PADDING, SECTION_PADDING])
+  assert.equal(view.props?.gap, VIEW_GAP)
 })
 
 test('Control: a state or a value beside its label; any other control under its label; a refusal under it', async () => {
@@ -642,10 +706,9 @@ function fullRichRow(key: string) {
   return (
     <RichRow
       key={key}
-      tone="busy"
+      lead={{ tone: 'busy', label: LONGEST }}
       title={LONGEST}
       subtitle={LONGEST}
-      markLabel={LONGEST}
       current
       pills={[
         { label: LONGEST_LABEL, tone: 'failed' },

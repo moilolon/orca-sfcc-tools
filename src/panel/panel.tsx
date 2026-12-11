@@ -9,14 +9,14 @@
 //
 // What the panel knows of a piece is its section (src/panel/sections.ts): the name, whether it is
 // delivered and has a view, what it listens to and what it draws. Nothing here names a piece.
-import { atom, Box, Button, Checkbox, env, IconButton, read, Row, Select, set, Skeleton, Separator, Stack, Switch, type IconName, type OrcaNode, type PanelContext } from 'orca'
+import { atom, Box, Button, Checkbox, env, IconButton, read, Row, Select, set, Skeleton, Separator, Stack, type IconName, type OrcaNode, type PanelContext } from 'orca'
 import { CORE_MESSAGES, t, wordError, type CoreMessageKey } from '../core/i18n'
 import { ROLES, type ConfigState, type Role, type RoleState } from '../core/instances'
 import type { PanelSection, PieceId } from '../core/piece'
 import { ERRORS_INTERVALS, LOG_FILES, MAX_B2C_PATH, MAX_REF, MAX_SUFFIX, type ProjectValues } from '../core/settings'
 import type { CoreStatus } from '../protocol'
 import { plugin } from './bridge'
-import { lastView } from './navigation'
+import { lastView, openView } from './navigation'
 import { SECTIONS } from './sections'
 import { Control, ErrorState, labelColumnWidth, Notice, NoticeLine, NOTICE_MAX_CHARS, RichRow, Section, StateBadge, TextField, TONES, ViewHeader, VIEW_GAP, type IconAction, type StateTone } from './ui'
 import { BAR_KEY, FAILED_VIEW_KEY, SETUP_FOLDED_KEY, SETUP_VIEW, SUFFIXES_OPEN_KEY, viewBoxKey } from './views'
@@ -299,31 +299,30 @@ type SetupSection = 'workspace' | 'environments' | 'sandbox' | 'b2c' | 'errors' 
 const setupFolded = atom<Readonly<Partial<Record<SetupSection, boolean>>>>(SETUP_FOLDED_KEY, {}, { persist: 'plugin' })
 
 /** A section of the setup view, open unless the person folded it. */
-function SetupPart({ name, title, count, children }: { name: SetupSection; title: string; count?: number; children?: OrcaNode }) {
+function SetupPart({ name, title, count, sections, children }: { name: SetupSection; title: string; count?: number; sections?: OrcaNode; children?: OrcaNode }) {
   const folded = read(setupFolded)
   return (
-    <Section title={title} count={count} open={folded[name] !== true} onOpenChange={(open) => set(setupFolded, { ...read(setupFolded), [name]: !open })}>
+    <Section title={title} count={count} open={folded[name] !== true} onOpenChange={(open) => set(setupFolded, { ...read(setupFolded), [name]: !open })} sections={sections}>
       {children}
     </Section>
   )
 }
 
 /**
- * Each environment on one line, its state mark, its name and its state, and, when it is not ready,
- * why in a few words under it; then the suffix of its keys, folded away. Checking again is the
- * header's refresh.
+ * Each environment on one line, its name and its state beside it (said once, in the pill), and,
+ * when it is not ready, why in a few words under it; then the suffix of its keys, a section of its
+ * own, folded away. Checking again is the header's refresh.
  */
 function Environments({ current, busy }: { current: CoreStatus; busy: boolean }) {
   return (
-    <SetupPart name="environments" title={text('instances')} count={ROLES.length}>
+    <SetupPart name="environments" title={text('instances')} count={ROLES.length} sections={<Suffixes current={current} busy={busy} />}>
       {ROLES.map((role) => {
         const state = ROLE_STATES[current.instances[role]]
         // Without a file, every environment is absent for the same reason, said once above.
         const missing = role === 'sandbox' && sandboxMissing(current)
         const reason = state.reason && current.config === 'ok' ? text(missing ? 'sandboxNotFoundReason' : state.reason) : undefined
-        return <RichRow key={role} tone={state.tone} markLabel={text(state.key)} title={text(ROLE_KEYS[role])} subtitle={reason} pills={[{ label: text(state.key), tone: state.tone }]} />
+        return <RichRow key={role} title={text(ROLE_KEYS[role])} subtitle={reason} pills={[{ label: text(state.key), tone: state.tone }]} />
       })}
-      <Suffixes current={current} busy={busy} />
     </SetupPart>
   )
 }
@@ -370,12 +369,6 @@ function SettingText({
       onSave={save}
     />
   )
-}
-
-/** A refusal of a switch, said in one line under it (a choice's is said by its `Control`). */
-function SettingError({ name }: { name: string }) {
-  const error = refusalOf(name)
-  return error ? <NoticeLine tone="failed" text={error} /> : null
 }
 
 /** The refusal of a setting, worded, until it is set again; or nothing. */
@@ -448,15 +441,31 @@ function ErrorReads({ current, busy }: { current: CoreStatus; busy: boolean }) {
   )
 }
 
-/** Whether the engine reads the metadata ref, and where: the field keeps it while it is off. */
+/**
+ * Whether the engine reads the metadata ref, a choice under its label as the others (Orca's switch
+ * always draws its own label, heavy and bright), and where: the field keeps it while it is not read.
+ */
 function Metadata({ current, busy }: { current: CoreStatus; busy: boolean }) {
   const own = current.settings
   if (!own) return null
   const disabled = settingsDisabled(current, busy)
   return (
     <SetupPart name="analysis" title={text('metadataGroup')}>
-      <Switch label={text('readMetadataRef')} checked={own.values.readMetadataRef} disabled={disabled} onChange={(checked) => void setSetting('readMetadataRef', checked)} />
-      <SettingError name="readMetadataRef" />
+      <Control label={text('readMetadataRef')} error={refusalOf('readMetadataRef')}>
+        <Select
+          label={text('readMetadataRef')}
+          labelHidden
+          value={own.values.readMetadataRef ? 'read' : 'skip'}
+          options={[
+            { value: 'read', label: text('metadataRead') },
+            { value: 'skip', label: text('metadataSkip') }
+          ]}
+          disabled={disabled}
+          onChange={(value) => {
+            if ((value === 'read') !== own.values.readMetadataRef) void setSetting('readMetadataRef', value === 'read')
+          }}
+        />
+      </Control>
       <SettingText name="metadataRef" label={text('metadataRef')} kept={own.values.metadataRef} maxLength={MAX_REF} disabled={disabled} />
     </SetupPart>
   )
@@ -624,7 +633,11 @@ function Pieces({ sections, failed, locale }: { sections: readonly PanelSection[
     <SetupPart name="pieces" title={text('pieces')} count={listed.length}>
       {listed.map((section) => {
         const pill: { label: string; tone: StateTone } = failed.includes(section.id) ? { label: text('pieceFailed'), tone: 'failed' } : { label: text('pieceDelivered'), tone: 'ok' }
-        return <RichRow key={section.id} tone={pill.tone} markLabel={pill.label} title={section.title(locale)} pills={[pill]} />
+        // Led by the piece's own icon, as its button in the bar, which opens its view the same way.
+        const name = section.title(locale)
+        const opens = section.delivered && section.hasView
+        const lead = { icon: section.icon, label: opens ? text('openPiece', { name }) : name, onPress: opens ? () => openView(section.id) : undefined }
+        return <RichRow key={section.id} lead={lead} title={name} pills={[pill]} />
       })}
     </SetupPart>
   )

@@ -458,8 +458,16 @@ function pillsOf(pills: readonly Pill[]): OrcaNode {
 }
 
 /**
+ * What leads a `RichRow`: a state mark (its tone, and the words it stands for), or an icon of its
+ * own (a piece's, as its button in the bar has it) as an icon button named `label`, which runs
+ * `onPress` and is drawn disabled without it, so no button that does nothing is ever drawn.
+ */
+export type RowLead = { tone: StateTone; label?: string } | { icon: IconName; label: string; onPress?: () => unknown }
+
+/**
  * An item of a list with its state on its own line (a workspace, a new error, an environment): a
- * state mark, its title (a link when `onPress` opens the item), its pills on the same line at its
+ * lead (`lead`: a state mark, an icon of its own, or nothing when its pills say the state), its title
+ * (a link when `onPress` opens the item), its pills on the same line at its
  * right, a muted subtitle under them (a path, a branch, why it is not ready; a text is cut,
  * anything else drawn as given, such as a `Text` holding a `RelativeTime`), and its own actions as
  * icons on the right. The title is never cut: a long one wraps, and when the title and its pills do
@@ -470,23 +478,21 @@ function pillsOf(pills: readonly Pill[]): OrcaNode {
  * may be rich rows too.
  */
 export function RichRow({
-  tone,
+  lead,
   title,
   subtitle,
   pills = [],
   actions = [],
   current = false,
-  onPress,
-  markLabel
+  onPress
 }: {
-  tone: StateTone
+  lead?: RowLead
   title: string
   subtitle?: OrcaNode
   pills?: readonly Pill[]
   actions?: readonly IconAction[]
   current?: boolean
   onPress?: () => unknown
-  markLabel?: string
 }) {
   const sub = subtitle === undefined || subtitle === null || subtitle === '' ? null : typeof subtitle === 'string' ? (
     <Text size="sm" muted truncate>
@@ -503,7 +509,11 @@ export function RichRow({
   )
   return (
     <Row align="center" gap="sm">
-      <StateMark tone={tone} label={markLabel ?? title} />
+      {lead === undefined ? null : 'tone' in lead ? (
+        <StateMark tone={lead.tone} label={lead.label ?? title} />
+      ) : (
+        <IconButton icon={lead.icon} size="xs" variant="ghost" label={lead.label} disabled={!lead.onPress} onPress={lead.onPress} />
+      )}
       <Box grow minWidth={0}>
         <Row justify="between" align="center" gap="xs" wrap>
           <Text weight={current ? 'semibold' : 'regular'}>{onPress ? <Link onPress={onPress}>{title}</Link> : title}</Text>
@@ -594,30 +604,47 @@ export function sectionTitle(title: string, count?: number): string {
  * heavier than a control's label. Its actions are not drawn here, as a folded section has no room
  * for them (S11): they go in the view's header above it. Whether it is open is the caller's, kept
  * in an atom (persisted when a scenario must open it).
+ *
+ * `sections` are sections nested in it (the setup view's key suffixes under its environments),
+ * drawn after what it holds and `VIEW_GAP` from it, as the view puts its own sections: so every
+ * section stands as far from what comes before it, nested or not, and one after a nested section
+ * no farther.
  */
 export function Section({
   title,
   count,
   open,
   onOpenChange,
+  sections,
   children
 }: {
   title: string
   count?: number
   open: boolean
   onOpenChange: (open: boolean) => void
+  sections?: OrcaNode
   children?: OrcaNode
 }) {
+  const content = (
+    <Box direction="column" gap={SECTION_GAP} paddingY={SECTION_PADDING}>
+      {children}
+    </Box>
+  )
   return (
     <Collapsible title={sectionTitle(title, count)} open={open} onChange={onOpenChange}>
-      <Box direction="column" gap={SECTION_GAP} paddingY={SECTION_PADDING}>
-        {children}
-      </Box>
+      {sections === undefined || sections === null ? (
+        content
+      ) : (
+        <Box direction="column" gap={VIEW_GAP}>
+          {content}
+          {sections}
+        </Box>
+      )}
     </Collapsible>
   )
 }
 
-/** The room between two sections of a view, the widest of the rhythm. */
+/** The room between two sections of a view, nested or not, the widest of the rhythm. */
 export const VIEW_GAP: Gap = 'md'
 /** The room above and below what a section holds, apart from its title. */
 export const SECTION_PADDING: Gap = 'sm'
