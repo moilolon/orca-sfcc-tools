@@ -1293,7 +1293,8 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   column (*Metadata location*, *Ubicación de metadatos*), no label's longest word comes near the
   cap, and a test holds every label of both languages, its longest word first, to the column it
   gets. Both languages reach the cap, so a line needs 160 + 4 + `FIELD_MIN_WIDTH` (152) = 316 px
-  of the panel's width, which Orca's default right sidebar (350 px) holds; narrower, every
+  of the panel's own width (Orca 1.4's right sidebar is 350 px by default and 220 at its
+  narrowest, less the panel's padding, so a line may not fit even at the default); narrower, every
   control goes under its label alike, and nothing overflows sideways. A `Row` has one gap for both directions and a `Box` pads only all
   sides or both of an axis, so the room beside the control is the column's own (`LABEL_GAP_PX`
   past the label's estimate), and the line's gap, `CONTROL_GAP`, is what parts the label from the

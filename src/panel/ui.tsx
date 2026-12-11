@@ -648,8 +648,9 @@ export const CONTROL_GAP: Gap = 'xs'
 /**
  * The narrowest a control on one line takes beside its label (a text field and its *Save*, a
  * `Select`); narrower, it goes under the label. With the column at its cap a line needs
- * `LABEL_COLUMN_MAX_PX` + 4 + this, 316 px, which Orca's default right sidebar (350 px) holds; a
- * suffix shows whole in what is left to its field, and the ref scrolls in it.
+ * `LABEL_COLUMN_MAX_PX` + 4 + this, 316 px of the panel's own width. Orca 1.4's right sidebar is
+ * 350 px by default and 220 at its narrowest, less the panel's padding, so a line may not fit
+ * even at the default; a short suffix shows in what is left to its field, a longer value scrolls.
  */
 export const FIELD_MIN_WIDTH = 152
 
