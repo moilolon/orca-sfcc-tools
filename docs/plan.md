@@ -833,8 +833,9 @@ which Orca gives a panel none of.
   never broken in two.
 - The rich row (an icon, a link title, a subtitle, pills, actions) costs 17 nodes as 12.1 built
   it (S11 measured 16; one more puts the pills on the title's line) and the plain one
-  (`ListItem` with pills) 6. A view draws at most one list of rich rows at once, and every other
-  list in it uses the plain one, so a rich row has room to grow: it may cost up to 30 nodes
+  (`ListItem` with pills) 6. A view draws at most one list of rich rows that can grow (one paged to
+  `MAX_ROWS`), and every other such list in it uses the plain one; a short list of a fixed
+  size (the setup view's environments and pieces) may be rich rows too. So a rich row has room to grow: it may cost up to 30 nodes
   (`RICH_ROW_MAX_NODES`), with which a full list of them and a full plain one make 3,600 of
   `VIEW_BUDGET`'s 4,500. A test holds the row under that ceiling and the two lists within the
   budget. Each view's part says which row each of its lists uses.
