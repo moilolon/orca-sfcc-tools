@@ -170,14 +170,13 @@ thrown away; an answered spike moves to the second table with what follows from 
 
 ### Open
 
-| Id | Question | Before | If no |
-| --- | --- | --- | --- |
-| S14 | What does an entry of a `service-` log look like through `b2c logs get`, does it carry a call's payload, and how often does a read of one hit the 64 KB limit? Read on the sandbox, nothing copied: the fixture is invented in the shape found. | Phase 13 | "No" is any of: an entry carries a call's payload that a masked, bounded sample cannot leave out; its errors cannot be told from its other lines; or most reads hit the 64 KB limit. Then the service logs are not offered, and the phase is dropped. |
+None.
 
 ### Answered
 
 | Id | Question | Answer | What follows |
 | --- | --- | --- | --- |
+| S14 | What does an entry of a `service-` log look like through `b2c logs get`, does it carry a call's payload, and how often does a read of one hit the 64 KB limit? | Yes, with a condition (b2c 2.11, two sandboxes, eight reads with the piece's arguments, read only, nothing copied). The files are `service-<prefix>-…-<date>.log`, one per prefix per day, all matched by `--filter service-`. Every entry is a custom logger `custom.service.<service id>.<CATEGORY>`, which `reader.ts` parses as it is (every entry of both sandboxes). A call's payload (bodies, a URL with its query) is in the INFO entries of category `COMM`, which `--level ERROR --level FATAL` leaves out. An error is one line of category `HEAD`, told by its level: `service=… status=ERROR errorCode=… errorMessage=…`, and after `errorMessage=` comes the failed call's whole response body, which today's sample would keep in part when it is not JSON. The 39 errors of one failing service, read from four controllers, became four signatures, and the body is in the signature too. A second check found none of them in the `customerror` files of the same days (466 entries read whole, none of a `custom.service.` logger or holding `errorMessage=`): today's default read does not take them. One read of eight hit a limit, a first read; the eight were made over half an hour, at night, one sandbox just started. A file grew by at most a few KB between reads five minutes apart, and by more than 64 KB only in a burst or over a long gap (the busiest writes over 100 KB a day). Not seen: a FATAL or a WARN, an ERROR of several lines, a status other than ERROR and OK (`SERVICE_UNAVAILABLE`), an entry of a job, the notice of a repeated message at ERROR, another project's services. | Phase 13 goes on: of a service entry it keeps only tokens (its service, category, level and the `status`, `errorCode` and `unavailableReason` pairs), no free text and nothing from `errorMessage=` on, and leaves the `COMM` entries out of a read (its Contract). Whether a service error also lands in the `error` files was not checked: its live read does. The missed-entries line shows on a first read, after a long gap and in a burst. |
 | S13 | Do `Ctrl+F`, `Ctrl+H`, `Ctrl+G`, `Ctrl+/`, `Alt+Up`, `Alt+Down` and `Shift+Alt+Down` reach an isolated editor frame, and is any of them one of Orca's shortcuts or AltGr text on a Spanish layout? | Yes for the seven (Orca 1.4.300, a probe frame, the owner typing on a Spanish layout): each reaches the frame, which keeps the focus, and Orca does nothing with it there. Orca binds only `Ctrl+F` and `Ctrl+H`, for its own editor. `Ctrl+/` arrives as the key `/` on `Digit7` with Ctrl and Shift. None is AltGr text. `Ctrl+P` and `Ctrl+K` are Orca's and never reach a frame. | 11.2 binds the usual keys, matching `Ctrl+/` by its key with Shift allowed and by the keypad's `/`. |
 | S11 | Which of Orca's own panel components can a plugin's components panel use (segmented tabs, a header with a subtitle and icon actions, sections with a count that fold, pills), and how close can it come to Orca's own tabs (sessions, files, source control)? | Partly (Orca 1.4.287). Pills yes: `Badge`. Tabs only as an underline strip (`Tabs`), not the segmented control of Orca's own tabs. No header component: a title, a subtitle and icon actions are built from `Row`, `Stack`, `Text` and `IconButton`. `Collapsible` folds a section, its title a string (the count is written in it) and with no place for actions. `ListItem` is the nearest to Orca's rows, with its pills under the title and no actions of its own. 55 icons, with no chevron down or right, no git-status letters and no file-type icons. Nodes are what runs out first: a rich row (an icon, a link title, a subtitle, two pills, two actions) costs 16, a `ListItem` with two pills 6. | Phase 12 draws modes with the underline `Tabs`, builds the header and the rich row once in `src/panel/ui.tsx`, writes a section's count in its title and puts its actions in the header above it, and holds a view to two lists of rich rows drawn at once. What cannot be matched (the segmented control, actions in a folded section's title, the missing icons) is listed in the phase's report. |
 | S12 | Can an editor frame read the colours Orca's own editor gives each kind of token, for the light and the dark theme? | No (Orca 1.4.287, host API 1.10). A frame gets the chrome's variables and the colour scheme; `appearance.*` is the worker's and needs `appearance:write`, which the access list does not hold. Orca's editor is Monaco with its default themes (`vs`, `vs-dark`), or colours taken from the terminal's when the person turns that on, which a frame cannot tell. | Phase 11 writes the palette here, the owner's choice: Monaco's default colours per token, `vs` for the light scheme and `vs-dark` for the dark one; plain text in `var(--orca-foreground)`; a new `type` class for a capitalised identifier; `true`, `false`, `null`, `this` and `undefined` coloured as keywords; comments not italic. A person whose Orca takes the editor's colours from the terminal sees the default ones here: said in the phase's report, not matched. |
@@ -901,26 +900,96 @@ width and with the sidebar at its narrowest, in both languages.
 ### Phase 13. The service logs
 
 **Scope.** The service framework's logs (`service-`, the calls to outside services) join the
-log files a read can take (`LOG_FILES`), offered in the setup view with the others.
+log files a read can take (`LOG_FILES`), offered in the setup view with the others as *Service calls* (*Llamadas a servicios*).
 
-**Out.** Reading any level but ERROR and FATAL; showing a call's payload.
+**Out.** Reading any level but ERROR and FATAL; showing a call's payload or any free text of a
+service entry; saying which file the missed-entries line is about (with `service-` chosen it
+may show for the service files while the error files were read whole).
 
-**Files.** `src/core/settings.ts` (`LOG_FILES`), `src/core/i18n.ts` (the file's name in the setup
-view) and core's scenarios,
-`src/pieces/errors/reader.ts` and its fixtures where a `service-` entry's first line differs,
-tests beside each, `CLAUDE.md`.
+**Files.** `src/core/settings.ts` (`LOG_FILES`) and `settings.test.ts`, `src/core/i18n.ts` (the
+file's name in the setup view) and core's scenarios; `src/pieces/errors/reader.ts` (which
+entries are a service's, the cut, and the shapes listed at its top), `signature.ts` (what a
+service entry is signed by) and `digest.ts` (the sample of a service entry, and the entries left
+out of a read), `section.tsx` and the piece's `i18n.ts` (the title of a row whose sample has no
+text), their fixtures, tests beside each and the read-level tests in the piece's
+`worker.test.ts`; `README.md` (the log files of its *Configuration*), `CLAUDE.md`.
 
-**Contract.** A sample stays what a sample is today: masked, bounded, never a raw entry, so
-nothing of a call's payload is kept.
+**Contract.** Of a service entry nothing is kept but tokens: no free text, so nothing of a
+call's payload, in a signature, a sample or `seen.json`. S14 found where a payload would be.
 
-**Accepted when.** The reader's tests on invented entries of the shapes S14 found; a capture of
-the setup view's scenario with the file offered, opened and looked at; a read of
-the sandbox with the file chosen, with the plugin loaded, shows its errors and no payload.
+- **A service entry** is an entry whose logger is `custom.service.<rest>`, whatever file it came
+  from, or any entry of a `service-` file, whatever logger the reader found for it or none (an
+  entry on a thread shape the reader does not know, a notice written under another logger): the
+  reader knows each entry's file (`LogEntry.file`). The names `custom.service.`, `HEAD` and
+  `COMM` are matched as written, upper and lower case told apart.
+- **Its service id and category** come from the logger: the category is what follows the last
+  dot of `<rest>` when that is upper-case ASCII letters, the service id what stands before it;
+  with no such last part the whole `<rest>` is the id and there is no category. An entry of a
+  `service-` file with no service logger has neither, and a logger the reader found for it is
+  neither signed nor kept: it is signed by its level and pairs alone.
+- **Its pairs** are the values of `status`, `errorCode` and `unavailableReason` found in the
+  first line of its text before the first `errorMessage=`, each kept only when it is a token: 1
+  to 64 ASCII letters, digits, `.`, `_` or `-`. Nothing from the first `errorMessage=` on is
+  read, and nothing of the entry's later lines: no trace and no frames, since a body of several
+  lines would be read as one. This happens in the reader, before anything is normalised, signed
+  or sampled.
+- **Its signature** is the service id as the logger gives it (whatever its characters: it is
+  hashed, and the logger is kept as a custom logger's is today), the category, the entry's
+  level (which `digest.ts` hands over; the identity does not see it today) and the pairs; never
+  through `normalize`, whose rules are for free text (a service id holding `token` would
+  swallow the pair after it, one ending in a country code would read as a host), and not the
+  pipeline or controller that made the call: one failing service read from four controllers is
+  one error. An entry with no pairs (a `LOG` line at ERROR, a `HEAD` line that lost them) is
+  signed by its service, category and level alone, so every such message of one service is one
+  row.
+- **Its sample** has as its text the pairs found, written `key=value` in the order above (none:
+  an empty text, and the row's title is then the logger, or a fixed label of the piece's words
+  when it has none), masked but not normalised; its logger when it is a service's (so the
+  service id is kept, in `seen.json` too), its level, no pipeline and no frames.
+- **An entry of category `COMM`** (a request, a response, a call's URL) is left out of a read
+  whatever its level: not counted, not signed, not sampled.
+- **Every other error keeps its signature.** What is not a service entry is read, signed and
+  sampled as today, to the byte: no seen error reads as new because of this phase.
 
-**Spikes.** S14. **Depends on** phase 12 (it runs after 12.2; phase 14 may run beside it).
+**Accepted when.** Before any change of the rules, the signatures today's code gives every
+entry of the piece's fixtures are committed as an expected list, and a test holds every entry
+that is not a service's to it. Tests at the level of a read (the piece's worker over a stand-in
+`logs get` answer, then the text of `seen.json` and the view's state), on invented entries of
+the shapes S14 found (the `HEAD` error and its OK line, the `COMM` lines, the two `LOG` lines,
+each with the request thread and with a plain thread; a `HEAD` error on a job's thread, which
+S14 did not see; all under `example.com`): two entries that differ only after `errorMessage=`
+have one signature, and a marker written there, or in the free text of a `LOG` line at ERROR,
+appears in no sample and nowhere in `seen.json`, for a JSON, an HTML, an XML and a plain-text
+body, one of several lines with a line shaped like a frame, one with spaces and `=` in it, the
+repeated-message notice quoting a `HEAD` error under the service's logger and under a system
+logger, and an entry of a `service-` file whose logger the reader cannot find; the same service
+error from several controllers is one signature, and two error codes of one service are two; a
+service id holding `token`, one ending in a country code, one with dots and one that is no token
+keep their pairs whole and their own signatures; a logger with no category is read; a row whose sample has no
+text draws its logger, or the label, as its title; a `COMM` entry at ERROR is in no count. A capture of the setup view's scenario with the file offered,
+opened and looked at. With the plugin loaded, a read of a sandbox whose service log holds errors
+(chosen in the setup view's sandbox choice), with the file chosen: its rows show only pairs, and
+`seen.json` holds no `errorMessage=` and, for a service logger, no text but pairs; the same
+window read with `error` and `customerror` alone says whether a service error also lands in the
+`error` files (S14 checked only `customerror`). When no sandbox holds a service error then, the
+read-level tests stand in and the report says it was not seen live.
+
+**Spikes.** S14, answered. **Depends on** phase 12 (it runs after 12.2; phase 14 may run beside it).
 
 **Risks.** These files hold every level and are large: a read sees only their last 64 KB, so
-"some entries may have been missed" could show on nearly every read (S14 says how often).
+"some entries may have been missed" shows on a first read, after a long gap and in a burst
+(S14: one read of eight). How `b2c` applies `--count` with `--level` is not known (a read with
+no level returned more entries than it asked for): a count per file could say a read was cut
+when it was not, and a count taken before the levels are filtered could leave out errors of a
+file full of INFO lines with nothing said; the live read above, made with and without a level,
+tells which: a count taken before the levels stops the phase before it is merged, for the
+owner to decide (errors would be missed with nothing said). A service error that also lands in an `error` file has the same signature there
+(the rule goes by logger), so it is one row counted twice; service text found there under a logger that is no service's
+is outside this rule, and is reported, not handled here. What is lost by keeping no text:
+a new kind of failure behind the same error code, on a service already marked as seen, no
+longer reads as new, and every message a project's code logs at ERROR through one service's
+logger is one row. The weekly report's own server reads the logs outside this repository: this
+cut does not reach it.
 
 ### Phase 14. Names that cannot be confirmed
 
@@ -1042,10 +1111,8 @@ approves, live check, merge, report.
 
 | Wave | In parallel (at most four workers) | Waits for the owner |
 | --- | --- | --- |
-| Done | 0, 1, 2, 3, 4, 5, 6.1 to 6.5, 7.1 to 7.3, 8, 9, the live run of phase 7, 10, S11, S12, S13 | |
-| Next | 11.1, 11.2 | looking at 11.1's colours and a hover; then typing 11.2's keys. Live checks take turns (section 4) |
-| Then | 11.3 | the owner folding |
-| Then | 12.1, S14 | the owner checking the setup view |
+| Done | 0, 1, 2, 3, 4, 5, 6.1 to 6.5, 7.1 to 7.3, 8, 9, the live run of phase 7, 10, 11.1 to 11.3, S11, S12, S13, S14 | |
+| Next | 12.1 | the owner checking the setup view |
 | Then | 12.2 | the owner checking each view |
 | Last | 13, 14 | the owner reading the sandbox's service log; the owner's yes to 14's numbers, then looking at the unconfirmed names in the view and the editor. The second to finish brings `main` in (`CLAUDE.md`) |
 
