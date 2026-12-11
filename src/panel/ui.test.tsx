@@ -403,6 +403,42 @@ test('RichRow led by an icon of its own: a named icon button that opens the item
   assert.deepEqual([shown.find({ type: 'IconButton' })?.label, shown.find({ type: 'IconButton' })?.disabled], ['ISML', true])
 })
 
+test('a row’s time sits on its title’s line, before its pills and held with them, in place of the line under the title', async () => {
+  const shown = await draw(() => (
+    <Stack gap="sm">
+      <RichRow title="TypeError: alpha is undefined" at={0} pills={[{ label: '4×', tone: 'attention' }]} actions={[{ icon: 'check', label: 'Mark seen', onPress: noop }]} onPress={noop} />
+      <PlainList label="Seen">
+        <PlainRow title="TypeError: gamma is undefined" at={0} pills={[{ label: '2×', tone: 'off' }]} onPress={noop} />
+      </PlainList>
+    </Stack>
+  ))
+  for (const title of ['TypeError: alpha is undefined', 'TypeError: gamma is undefined']) {
+    const item = shown.find(rowOf(title))
+    assert.ok(item, title)
+    // The title's line is the item's first child: the title's box, then the time and the pill held
+    // together (the kit lists the rows that hold no wrapping line).
+    const titleText = shown.find({ type: 'Text', text: title })
+    assert.ok(titleText)
+    const line = parentOf(parentOf(titleText.path))
+    assert.equal(parentOf(line), item.path, `${title}: the title's line is in the list item`)
+    const held = shown.findAll({ type: 'Row' }).find((row) => parentOf(row.path) === line)
+    assert.ok(held, `${title}: the time and the pill held together on the title's line`)
+    const time = shown.findAll({ type: 'RelativeTime' }).find((each) => each.path.startsWith(`${item.path}/`))
+    assert.ok(time && parentOf(time.path) === held.path, `${title}: the time on the title's line`)
+    assert.deepEqual([time.props.muted, time.props.format], [true, 'short'])
+    const badge = shown.findAll({ type: 'Badge' }).find((each) => each.path.startsWith(`${item.path}/`))
+    assert.ok(badge && parentOf(badge.path) === held.path, `${title}: the pill beside it`)
+    // Nothing under the title's line: the time is in its place.
+    assert.equal(shown.findAll({ type: 'Text' }).filter((each) => parentOf(each.path) === item.path).length, 0, `${title}: no line under the title`)
+  }
+  shown.unmount()
+})
+
+/** The path of the element that holds `path`'s element. */
+function parentOf(path: string): string {
+  return path.slice(0, path.lastIndexOf('/'))
+}
+
 test('PlainRow is Orca’s own list item, in its list: an icon, its title with its pills on one line, its description under them', async () => {
   let opened = 0
   const shown = await draw(() => (

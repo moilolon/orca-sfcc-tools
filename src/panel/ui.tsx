@@ -2,7 +2,7 @@
 // look like one panel. Each block is built only from Orca's own components and holds no text of
 // its own: the caller words everything in Orca's language. CLAUDE.md, "Panel look", says which
 // block goes where.
-import { Badge, Box, Button, Callout, Code, Collapsible, EmptyState, IconButton, Input, List, ListItem, read, Row, Spinner, Stack, Text, update, type Atom, type Gap, type IconName, type OrcaNode, type Tone } from 'orca'
+import { Badge, Box, Button, Callout, Code, Collapsible, EmptyState, IconButton, Input, List, ListItem, read, RelativeTime, Row, Spinner, Stack, Text, update, type Atom, type Gap, type IconName, type OrcaNode, type Tone } from 'orca'
 
 /**
  * The plugin's tones, by what they mean rather than by colour: `ok` done or ready, `busy` working
@@ -352,7 +352,8 @@ export type RowLead = { tone: StateTone; label?: string } | { icon: IconName; la
  * Orca's list item (`ListItem`), which the whole of opens the item when `onPress` is given and is
  * tinted when `current`: in it the title's line (`titleLine`: the title, never cut, its pills at
  * the right) and a muted subtitle under it (a path, a branch, why it is not ready; a text is cut,
- * anything else drawn as given, such as a `Text` holding a `RelativeTime`); then its own actions as
+ * anything else drawn as given), or in its place a time (`at`: when it last happened) on the
+ * title's line, before the pills; then its own actions as
  * icons on the right, outside the list item, which may hold no other control. The title is no
  * `Link`: Orca draws a link as a button, whose wrapped lines the browser centres. A path is the
  * subtitle with the file's name as the title, so a name is never cut in two. It costs up to
@@ -364,6 +365,7 @@ export function RichRow({
   lead,
   title,
   subtitle,
+  at,
   pills = [],
   actions = [],
   current = false,
@@ -371,12 +373,11 @@ export function RichRow({
 }: {
   lead?: RowLead
   title: string
-  subtitle?: OrcaNode
   pills?: readonly Pill[]
   actions?: readonly IconAction[]
   current?: boolean
   onPress?: () => unknown
-}) {
+} & RowTime<'subtitle'>) {
   const sub = subtitle === undefined || subtitle === null || subtitle === '' ? null : typeof subtitle === 'string' ? (
     <Text size="sm" muted truncate>
       {subtitle}
@@ -394,7 +395,7 @@ export function RichRow({
       <Box grow minWidth={0}>
         <List label={title}>
           <ListItem current={current} onPress={onPress}>
-            {titleLine(title, pills, current)}
+            {titleLine(title, pills, current, at)}
             {sub}
           </ListItem>
         </List>
@@ -411,15 +412,26 @@ export function RichRow({
 export const TITLE_MIN_PX = 120
 
 /**
- * The title's line of a row: the title, which wraps and is never cut, left-aligned, and its pills
- * at the right of its first line, held together. The title stands in a box of `TITLE_MIN_PX` that
- * grows to the rest of the line, so a long title wraps beside its pills rather than push them
- * under it, and they go under it only when the line cannot hold that much beside them.
+ * A row's time (`at`, milliseconds since the epoch) or the line under its title (`K`: a rich row's
+ * subtitle, a plain row's description), never both: the time is drawn on the title's line in that
+ * line's place, so a row with it costs no more than one with the line.
  */
-function titleLine(title: string, pills: readonly Pill[], current: boolean): OrcaNode {
-  // One pill sits on the title's line as it is; two are held together, so they wrap as one.
-  const trailing = pills.length === 0 ? null : pills.length === 1 ? pillsOf(pills) : (
+export type RowTime<K extends string> = ({ at?: undefined } & { [key in K]?: OrcaNode }) | ({ at: number } & { [key in K]?: undefined })
+
+/**
+ * The title's line of a row: the title, which wraps and is never cut, left-aligned, then its time
+ * (`at`, muted and relative) and its pills at the right of its first line, held together. The title
+ * stands in a box of `TITLE_MIN_PX` that grows to the rest of the line, so a long title wraps beside
+ * them rather than push them under it, and they go under it only when the line cannot hold that
+ * much beside them.
+ */
+function titleLine(title: string, pills: readonly Pill[], current: boolean, at?: number): OrcaNode {
+  // One thing sits on the title's line as it is; more are held together, so they wrap as one.
+  const time = at === undefined ? [] : [<RelativeTime key="at" at={at} format="short" muted />]
+  const count = time.length + pills.length
+  const trailing = count === 0 ? null : count === 1 ? [...time, pillsOf(pills)] : (
     <Row align="center" gap="xs">
+      {time}
       {pillsOf(pills)}
     </Row>
   )
@@ -451,8 +463,8 @@ export const RICH_ROW_MAX_NODES = 28
 /**
  * An item of a list that is read more than acted on (a seen error, a breakpoint, a problem): Orca's
  * list item, an icon, the title's line (`titleLine`: the title, its pills at the right) and a muted
- * description under it (a text is cut, anything else drawn as given, such as a `Text` holding a
- * `RelativeTime`). The title is drawn here, not as the list item's `title`, which Orca
+ * description under it (a text is cut, anything else drawn as given), or in its place a time
+ * (`at`) on the title's line, before the pills. The title is drawn here, not as the list item's `title`, which Orca
  * cuts and puts its children under, so its pills would take a line of their own. With `onPress`
  * the whole row opens the item, so it holds no other control; `current` tints it and sets its title
  * in bold. It costs up to `PLAIN_ROW_NODES` nodes with two pills and a description.
@@ -460,6 +472,7 @@ export const RICH_ROW_MAX_NODES = 28
 export function PlainRow({
   title,
   description,
+  at,
   icon,
   pills = [],
   current = false,
@@ -467,16 +480,15 @@ export function PlainRow({
   onPress
 }: {
   title: string
-  description?: OrcaNode
   icon?: IconName
   pills?: readonly Pill[]
   current?: boolean
   disabled?: boolean
   onPress?: () => unknown
-}) {
+} & RowTime<'description'>) {
   return (
     <ListItem icon={icon} current={current} disabled={disabled} onPress={onPress}>
-      {titleLine(title, pills, current)}
+      {titleLine(title, pills, current, at)}
       {description === undefined || description === null || description === '' ? null : typeof description === 'string' ? (
         <Text size="sm" muted truncate>
           {description}

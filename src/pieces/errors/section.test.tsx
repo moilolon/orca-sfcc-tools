@@ -84,6 +84,14 @@ test('the list: a short row per error, new ones first, seen ones folded; mark al
   assert.ok(panel.find(rowOf('TypeError: alpha is undefined')))
   assert.ok(panel.find({ type: 'Badge', text: '4×' }))
   assert.ok(panel.find({ type: 'Badge', text: '1×' }))
+  // When an error was last seen is on its title's line, held with its count, never a line of its own.
+  const alpha = panel.find(rowOf('TypeError: alpha is undefined'))
+  assert.ok(alpha)
+  const holder = (path: string) => path.slice(0, path.lastIndexOf('/'))
+  const time = panel.findAll({ type: 'RelativeTime' }).find((each) => each.path.startsWith(`${alpha.path}/`))
+  const count = panel.findAll({ type: 'Badge', text: '4×' }).find((each) => each.path.startsWith(`${alpha.path}/`))
+  assert.ok(time && count && holder(time.path) === holder(count.path), 'the time beside the count')
+  assert.equal(panel.findAll({ type: 'Text' }).filter((each) => holder(each.path) === alpha.path).length, 0, 'no line under the title')
   // A row is short: no details folded under it, no frames, no logger.
   assert.equal(panel.find({ type: 'Collapsible', label: 'Details' }), null)
   assert.equal(panel.find({ text: /cart\.js/ }), null)

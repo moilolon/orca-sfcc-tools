@@ -187,16 +187,12 @@ function topOpenable(row: ErrorRow): { frame: ErrorFrame; index: number } | null
 // ---------------------------------------------------------------------------------------------
 // The list
 
-/** A new error: its first line (a link to its detail), its count, when it was last seen, and *Mark seen*. */
+/** A new error: its first line (the row opens its detail), when it was last seen and its count on that line, and *Mark seen*. */
 function NewErrorRow({ row, role, locale, busy }: { row: ErrorRow; role: Role; locale: string; busy: string | null }) {
   return (
     <RichRow
       title={row.message}
-      subtitle={
-        <Text size="sm" muted truncate>
-          <RelativeTime at={row.lastSeen} format="short" />
-        </Text>
-      }
+      at={row.lastSeen}
       pills={[{ label: text(locale, 'times', { count: row.count }), tone: 'attention' }]}
       actions={[{ icon: 'check', label: text(locale, 'mark'), disabled: busy !== null, onPress: () => mark(role, [row.signature], `mark:${row.signature}`) }]}
       onPress={() => showError(row.signature)}
@@ -204,16 +200,12 @@ function NewErrorRow({ row, role, locale, busy }: { row: ErrorRow; role: Role; l
   )
 }
 
-/** A seen error: read more than acted on, the whole row opens its detail; when it was last seen as a new one's is. */
+/** A seen error: read more than acted on, the whole row opens its detail; when it was last seen on its first line, as a new one's is. */
 function SeenErrorRow({ row, locale }: { row: ErrorRow; locale: string }) {
   return (
     <PlainRow
       title={row.message}
-      description={
-        <Text size="sm" muted truncate>
-          <RelativeTime at={row.lastSeen} format="short" />
-        </Text>
-      }
+      at={row.lastSeen}
       pills={[{ label: text(locale, 'times', { count: row.count }), tone: 'off' }]}
       onPress={() => showError(row.signature)}
     />

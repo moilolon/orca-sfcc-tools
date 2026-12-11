@@ -1300,8 +1300,10 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   pills at its right, held together, under it only when the line cannot hold that much beside
   them. The title is never a `Link` (Orca draws one as a button, whose wrapped lines the browser
   centres) nor the list item's `title` (Orca cuts it and puts the item's children, the pills,
-  under it); a subtitle or description that is a text is cut, any other node (a `RelativeTime`)
-  drawn as given; `Control` for
+  under it); a subtitle or description that is a text is cut, any other node drawn as given; a
+  row's time (`at`: when an error was last seen) goes on the title's line, muted and relative,
+  held with the pills, in place of that line, never with it (`RowTime`), so it costs no more;
+  `Control` for
   one setting or fact with its one label, small and muted, lighter than the section's title:
   beside it for a state or a value (label left, a text or a `StateBadge` right); for a `Select`,
   on one line in the section's label column (`column`), the `Select` filling the rest of the line,
