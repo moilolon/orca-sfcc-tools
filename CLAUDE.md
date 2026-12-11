@@ -1291,11 +1291,14 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   folded away (workspaces of other projects, seen errors, an adapter's own words), through
   `Section` in a view on the new blocks; `Switch`, `Select` and `Checkbox` for a setting that is a
   toggle, a choice among a few or some of a few, each with its one label (`Control`).
-- **Row costs** (S11): a `RichRow` costs up to 17 nodes (`RICH_ROW_NODES`: S11 measured 16 with
-  the pills under the title, the line holding the title and its pills is one more) and a
-  `PlainRow` with two pills 6 (`PLAIN_ROW_NODES`), a test holding each with its longest texts. A
-  view draws at most two lists of rich rows at once (two of `MAX_ROWS` and a list of plain rows
-  fit `VIEW_BUDGET`; a third does not), and every other list in it uses plain rows.
+- **Row costs** (S11): a `RichRow` costs up to 17 nodes today (`RICH_ROW_NODES`: S11 measured 16
+  with the pills under the title, the line holding the title and its pills is one more) and may
+  never cost more than 30 (`RICH_ROW_MAX_NODES`, the ceiling a change of the block is held to); a
+  `PlainRow` with two pills costs 6 (`PLAIN_ROW_NODES`); a test holds each with its longest texts.
+  A view draws at most one list of rich rows that can grow (paged to `MAX_ROWS`), and every other
+  such list in it uses plain rows; a short fixed list (the setup view's four environments and its
+  pieces) may be rich rows too. One growing list at the ceiling, a full list of plain rows and ten
+  fixed rich rows fit `VIEW_BUDGET` (3,904 nodes of 4,500); a second growing rich list does not.
 - **A detail in place of a list:** an item with more than a row can say (an error) opens its
   detail in place of the list, with a back button (`collapse`) at its top and the bar still
   above. Orca gives a components panel no second window, dialog or editor tab to put it in. The

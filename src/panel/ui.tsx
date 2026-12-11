@@ -451,8 +451,10 @@ function pillsOf(pills: readonly Pill[]): OrcaNode {
  * anything else drawn as given, such as a `Text` holding a `RelativeTime`), and its own actions as
  * icons on the right. The title is never cut: a long one wraps, and when the title and its pills do
  * not fit one line the pills go under it, together. A path is the subtitle with the file's name as
- * the title, so a name is never cut in two. It costs up to `RICH_ROW_NODES` nodes: a view draws at
- * most two lists of them at once, every other list `PlainRow`s.
+ * the title, so a name is never cut in two. It costs up to `RICH_ROW_NODES` nodes, never past
+ * `RICH_ROW_MAX_NODES`: a view draws at most one list of them that can grow (paged to `MAX_ROWS`),
+ * every other such list `PlainRow`s; a short fixed list (the setup view's environments and pieces)
+ * may be rich rows too.
  */
 export function RichRow({
   tone,
@@ -507,6 +509,14 @@ export function RichRow({
  * line that holds the title and its pills is one more. A test holds the block to it.
  */
 export const RICH_ROW_NODES = 17
+
+/**
+ * The most nodes a `RichRow` may ever cost, the ceiling a change of the block is held to: one list
+ * of `MAX_ROWS` rows at it, a full list of `PlainRow`s and a short fixed list of ten rich rows (the
+ * setup view's environments and pieces) fit `VIEW_BUDGET` (about 3,900 nodes of 4,500), and a
+ * second growing list of rich rows at it would not.
+ */
+export const RICH_ROW_MAX_NODES = 30
 
 /**
  * An item of a list that is read more than acted on (a seen error, a breakpoint): Orca's own list

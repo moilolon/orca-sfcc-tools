@@ -26,6 +26,7 @@ import {
   PLAIN_ROW_NODES,
   PlainList,
   PlainRow,
+  RICH_ROW_MAX_NODES,
   RICH_ROW_NODES,
   RichRow,
   Section,
@@ -631,6 +632,7 @@ test('each new block, with its longest texts, costs what it is held to: a rich r
   assert.equal(rich.nodes, RICH_ROW_NODES, `rich row: ${rich.nodes} nodes`)
   // S11 measured 16 with the pills under the title; the line holding the title and its pills is one more.
   assert.equal(RICH_ROW_NODES, 17)
+  assert.ok(rich.nodes <= RICH_ROW_MAX_NODES, `today's fullest rich row, ${rich.nodes} nodes, is within the ceiling`)
   // A plain row is drawn in its list, which costs one node of its own.
   const list = await costOf(() => <PlainList label={LONGEST_LABEL}>{fullPlainRow('one')}</PlainList>)
   assert.equal(list.nodes - 1, PLAIN_ROW_NODES, `plain row: ${list.nodes - 1} nodes`)
@@ -667,21 +669,23 @@ test('each new block, with its longest texts, costs what it is held to: a rich r
   for (const [name, cost] of Object.entries({ rich, list, header, section, beside, above, field })) assert.ok(cost.bytes < 2048, `${name}: ${cost.bytes} bytes`)
 })
 
-test('a list of MAX_ROWS of each row fits a view, and two lists of rich rows at once still do', async () => {
+test('one growing list of rich rows at their ceiling, a full plain list and a short fixed one fit a view, and a second growing rich list would not', async () => {
   const rows = (row: (key: string) => OrcaNode) => Array.from({ length: MAX_ROWS }, (_, i) => row(`r${i}`))
   const rich = await costOf(() => <Stack gap="xs">{rows(fullRichRow)}</Stack>)
   assert.equal(rich.nodes, 1 + MAX_ROWS * RICH_ROW_NODES, `${rich.nodes} nodes`)
   const plain = await costOf(() => <PlainList label={LONGEST_LABEL}>{rows(fullPlainRow)}</PlainList>)
   assert.equal(plain.nodes, 1 + MAX_ROWS * PLAIN_ROW_NODES, `${plain.nodes} nodes`)
-  // The most a view may draw at once: two lists of rich rows and one of plain rows, each full.
-  const fullest = await costOf(() => (
-    <Stack gap="md">
-      <Stack gap="xs">{rows(fullRichRow)}</Stack>
-      <Stack gap="xs">{rows((key) => fullRichRow(`b${key}`))}</Stack>
-      <PlainList label={LONGEST_LABEL}>{rows(fullPlainRow)}</PlainList>
-    </Stack>
-  ))
+  // A rich row at the ceiling, costing as many bytes per node as today's fullest one.
+  const perRow = { nodes: RICH_ROW_MAX_NODES, bytes: Math.ceil(((rich.bytes / MAX_ROWS) * RICH_ROW_MAX_NODES) / RICH_ROW_NODES) }
+  const ceiling = { nodes: 1 + MAX_ROWS * perRow.nodes, bytes: MAX_ROWS * perRow.bytes }
+  // A short fixed list of rich rows, as the setup view's four environments and six pieces, at the
+  // ceiling too.
+  const fixed = { nodes: 1 + 10 * perRow.nodes, bytes: 10 * perRow.bytes }
+  // The most a view may draw at once: one growing list of rich rows at the ceiling, a full plain
+  // list and the short fixed one.
+  const fullest = { nodes: 1 + ceiling.nodes + plain.nodes + fixed.nodes, bytes: ceiling.bytes + plain.bytes + fixed.bytes }
+  assert.equal(fullest.nodes, 3904)
   assert.ok(fullest.nodes <= VIEW_BUDGET.nodes && fullest.bytes <= VIEW_BUDGET.bytes, `${fullest.nodes} nodes, ${fullest.bytes} bytes`)
-  // A third full list of rich rows beside them would not fit: why a view draws two at most.
-  assert.ok(fullest.nodes + rich.nodes > VIEW_BUDGET.nodes, `${fullest.nodes + rich.nodes} nodes`)
+  // A second growing list of rich rows at the ceiling would not fit: why a view draws one at most.
+  assert.ok(fullest.nodes + ceiling.nodes > VIEW_BUDGET.nodes, `${fullest.nodes + ceiling.nodes} nodes`)
 })
