@@ -802,17 +802,47 @@ Changing it needs the owner's yes.
       attribute or preference the code tests for existence (`in`, `hasOwnProperty`, `typeof`, a
       comparison with `undefined` or `null`) is not warned after that test, in the same function
       (the whole file for a test outside every function); a truthiness test (`if`, `!`, `?:`,
-      `&&`) and a fallback (`|| ''`) are no existence test.
+      `&&`) and a fallback (`|| ''`) are no existence test. A template, resource key, bundle or
+      form include is **not confirmed** (`presence`'s `unconfirmed`, apart from `doubt` and
+      `found`; the codes `template_unconfirmed`, `resource_unconfirmed`, `bundle_unconfirmed` and
+      `form_include_unconfirmed`, of the severity `unconfirmed`, below `info`) when all of these
+      hold: the file's cartridge is on at least one storefront path, every path it is on names a
+      cartridge the checkout lacks, no cartridge of those paths that is present has the name, and
+      no cartridge the checkout holds, on a path or not, has it. Its `args.cartridges` is how
+      many distinct cartridges those paths lack, never their names, and its words say the name
+      was not found in this checkout and may be in a cartridge not here, never that it does not
+      exist. Custom attributes, site preferences and routes have no such code. They are counted
+      apart (`isUnconfirmed`, `countUnconfirmed`): cut at `MAX_UNCONFIRMED_PROBLEMS` (100) a file,
+      after its others, so they never push an error or a warning past `MAX_FILE_PROBLEMS`; never
+      in a notification (`newProblems` leaves them out, alone or beside others), in *All*, in the
+      counts of each severity (`countProblems`, `ProblemCounts`: error, warning and info, the
+      whole list's and a listed file's `counts`, one pill each) or in the number of files
+      (`fileCount`); a listed file counts them apart (`ListedFile.unconfirmed`), drawn as a pill
+      of their own only under their filter, and `unconfirmedCount` and `unconfirmedFileCount`
+      count the whole list's. Every other
+      problem of the fixtures is committed as an expected list (`fixtures/problems-expected.json`,
+      `problems/expected.test.ts`, the new codes aside), so no rule changes an existing code's
+      meaning or severity unseen.
       Why the view may be quiet is said, never guessed at: `uncheckedPaths` (`lookup.ts`, read by
       `CheckoutProblems` off the index, with no `Lookup` built) counts the storefronts whose path
       names a cartridge the checkout lacks, of all of them, and `engine.problems.list` carries it
       (`unchecked`); a change of it posts
       `engine.problems.changed` as a change of the problems does. While one does, the
-      **Problems** view shows one `Notice` (tone `off`, no button): missing names are not
-      reported, and how many storefronts of how many use cartridges not in the checkout. It names
-      no cartridge, path or host, is in no count, is no problem of a file (no squiggle) and is
-      never notified; with no problem at all under it, the empty state says only that nothing
-      else was found (`nothingElseTitle`), never *No problems*.
+      **Problems** view shows one `Notice` (tone `off`, no button): missing names are listed as
+      not confirmed, and how many storefronts of how many use cartridges not in the checkout. It
+      names no cartridge, path or host, is in no count, is no problem of a file (no squiggle) and
+      is never notified. The names not confirmed are listed under a filter of their own, *Not
+      confirmed* with its count (`engine.problems.list`'s `unconfirmed`, problems and files, and
+      `engine.problems.changed`'s too; a `ProblemFile`'s `unconfirmed`), offered while there are
+      some: a file with only such problems is listed under it alone, its pill there in the `off`
+      tone, each row's line saying how many cartridges not here may hold the name. With no problem
+      at all under *All* while the notice shows, the empty state says only that nothing else was
+      found (`nothingElseTitle`), never *No problems*, and with names not confirmed listed, that
+      they are under their own filter (`unconfirmedGuidance`). In the editor they are a dotted
+      underline in a muted colour (`--ed-unconfirmed`), dots where the others are waves, and a
+      dotted ring in the hover, whose section says the same words and under them how many
+      cartridges may hold the name. `engine.problems` gives the editor every one of them past the
+      others' cut.
       `analyse.ts` splits a file in two steps: `readUses` (what the text names, parsed once per
       change) and `checkUses` (against `Lookup`, read once per state of the index, its
       `generation`). `checkout.ts` (`CheckoutProblems`) keeps them per file: a pass reads every
@@ -1401,7 +1431,7 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   on why, and one button that fixes it or leads to the fix (`Retry`, `Deploy all`, `Open setup`,
   `Dismiss` when nothing can change it), except a notice of a fact of the project that nothing in
   the plugin can change and that stays true until the project changes, which has none (the
-  Problems view's names not reported). `ErrorState` is a `Notice` for a request that failed,
+  Problems view's names listed as not confirmed). `ErrorState` is a `Notice` for a request that failed,
   worded with `wordError`, with a retry when trying again can help. When the status line already
   says the problem (an environment not set up), a view shows only a `NoticeLine`: one line with a
   mark and at most one small button, usually *Open setup* (`openSetup()` of
@@ -1512,6 +1542,14 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   `npm run manifest -- --check`: all five must exit 0 before a pull request, with their output
   in it. The hosted job `checks` (`.github/workflows/checks.yml`) runs only the last, which needs
   only Node: the other four need Orca and run on the owner's machine.
+- `node --import ./scripts/resolve-ts.ts scripts/count-unconfirmed.ts <checkout folder> [<ref> |
+  --no-ref]` counts, read-only, the names a checkout's problems pass gives as not confirmed,
+  per code, with the files and storefronts behind them: it builds the index from the disk as
+  the engine does and reads the metadata ref as the worker does by default
+  (`DEFAULT_METADATA_REF`, a ref named by the second argument, or none), through the engine's
+  own reader, stopped at the end, and says whether it was read. It prints numbers only, never a
+  path, a name or the ref, an error included, and writes nothing: the one way to judge the
+  amount on a real checkout before a change of the rule is drawn.
 - `npm run docs` builds the project site **outside the repository**, in
   `orca-sfcc-tools-docs/site/` of the temporary folder (`$RUNNER_TEMP` in the workflow), and
   prints where (`scripts/build-site.ts`, `scripts/docs-paths.ts`): the home page of `pages/` and

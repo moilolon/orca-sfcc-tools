@@ -926,3 +926,30 @@ test('the keys are F12, Shift+F12, Ctrl+Space, Ctrl+Shift+Space and Mod+I, none 
   for (const [key, mods] of orca) assert.equal(featureKey(press(key, mods), false), null, `${key} ${JSON.stringify(mods)}`)
   assert.deepEqual(Object.keys(SHORTCUTS).sort(), ['complete', 'definition', 'hover', 'references', 'signature'])
 })
+
+test('a name that cannot be confirmed is drawn apart: its own underline, and a hover that says where it may be, never that it does not exist', async () => {
+  const engine = new FakeEngine()
+  const text = "var a = Resource.msg('gone.key', 'shop', null);\nvar b = Resource.msg('other.key', 'shop', null);"
+  const h = harness(text, { requests: engine.requests, identity: located(SCRIPT), language: 'javascript' })
+  h.features.identityChanged()
+  const one = text.indexOf("'gone.key'")
+  const two = text.indexOf("'other.key'")
+  engine.last('problems').resolve({
+    ...READY,
+    problems: [
+      problem('resource_unconfirmed', 'unconfirmed', one, one + 10, { key: 'gone.key', bundle: 'shop', cartridges: '1' }),
+      problem('resource_unconfirmed', 'unconfirmed', two, two + 11, { key: 'other.key', bundle: 'shop', cartridges: '3' })
+    ]
+  })
+  await settle()
+  assert.deepEqual(h.ui.underlinesNow().map((each) => each.tone), ['unconfirmed', 'unconfirmed'])
+  h.features.pointerRest(one + 3, h.clock.now)
+  assert.deepEqual(h.ui.now().hover?.sections, [
+    { tone: 'unconfirmed', text: 'Key gone.key of shop not found in this checkout' },
+    { tone: 'muted', text: 'May be in a cartridge not in this checkout' }
+  ])
+  assert.deepEqual(outline(drawn(h.ui.now().hover?.sections)), ['ed-tone-unconfirmed: Key gone.key of shop not found in this checkout', 'ed-muted: May be in a cartridge not in this checkout'])
+  h.features.pointerRest(two + 3, h.clock.now)
+  assert.equal(h.ui.now().hover?.sections.at(-1)?.text, 'May be in one of 3 cartridges not in this checkout')
+  for (const section of h.ui.now().hover?.sections ?? []) assert.ok(!/does not exist|no existe/i.test(section.text), section.text)
+})

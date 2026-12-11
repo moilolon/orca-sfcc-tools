@@ -3,7 +3,9 @@
 // severity filter and a search; then the files with problems, a page at a time, each a row with its
 // name, its path under it and its counts, then its first problems as rows (the message, its line;
 // pressing one opens the file there). A file pressed opens its detail in place of the list, with a
-// way back.
+// way back. The names that cannot be confirmed (phase 14) have a filter of their own with its
+// count: never in *All*, the counts or the number of files, so a file whose only problems are of
+// such names is listed under that filter alone.
 //
 // What it shows comes from the worker, masked: a file's path in the workspace and the names a
 // problem's message is made of (an attribute, a template, a key). Never a host or a value of
@@ -33,7 +35,7 @@ import {
   type StateTone
 } from '../../panel/ui'
 import { messages, openFailureKey, problemMessage, type EngineMessageKey } from './i18n'
-import type { Problem, ProblemCounts, ProblemFile, ProblemsList, ProblemsOfFile, Severity, SeverityFilter } from './protocol'
+import type { Problem, ProblemCounts, ProblemFile, ProblemSeverity, ProblemsList, ProblemsOfFile, Severity, SeverityFilter } from './protocol'
 
 /** The severity shown, kept across runs of the plugin. */
 const severityFilter = atom<string>('engineSeverity', 'all', { persist: 'plugin' })
@@ -60,7 +62,10 @@ let askedFile = 0
 let lastJson = ''
 let lastFileJson = ''
 
-const TONE: Readonly<Record<Severity, StateTone>> = { error: 'failed', warning: 'attention', info: 'off' }
+const TONE: Readonly<Record<ProblemSeverity, StateTone>> = { error: 'failed', warning: 'attention', info: 'off', unconfirmed: 'off' }
+
+/** Each severity's word on a problem's row. */
+const SEVERITY_WORD: Readonly<Record<ProblemSeverity, EngineMessageKey>> = { error: 'severityError', warning: 'severityWarning', info: 'severityInfo', unconfirmed: 'severityUnconfirmed' }
 
 function text(locale: string, key: EngineMessageKey, vars?: Record<string, string | number>): string {
   return t(messages, locale, key, vars)
@@ -72,7 +77,7 @@ function codeOf(error: unknown): string {
 
 function currentSeverity(): SeverityFilter {
   const value = read(severityFilter)
-  return value === 'error' || value === 'warning' || value === 'info' ? value : 'all'
+  return value === 'error' || value === 'warning' || value === 'info' || value === 'unconfirmed' ? value : 'all'
 }
 
 /** The last part of a path: the name a person recognises. */
@@ -217,18 +222,34 @@ function CountBadges({ counts, locale }: { counts: ProblemCounts; locale: string
   )
 }
 
+/** Where a problem is: its line, and the storefronts it is missing on or how many cartridges a name not confirmed may be in. */
+function whereOf(problem: Problem, locale: string): string {
+  if (problem.severity === 'unconfirmed') {
+    const count = Number(problem.args.cartridges ?? '1')
+    return count === 1 ? text(locale, 'lineUnconfirmedOne', { line: problem.line }) : text(locale, 'lineUnconfirmed', { line: problem.line, count })
+  }
+  return problem.args.storefronts ? text(locale, 'lineOn', { line: problem.line, storefronts: problem.args.storefronts }) : text(locale, 'line', { line: problem.line })
+}
+
 /** One problem: its message (wrapping), its line, its severity; pressing it opens the file there. */
 function ProblemRow({ path, problem, locale }: { path: string; problem: Problem; locale: string }) {
-  const where = problem.args.storefronts ? text(locale, 'lineOn', { line: problem.line, storefronts: problem.args.storefronts }) : text(locale, 'line', { line: problem.line })
-  const severity = text(locale, problem.severity === 'error' ? 'severityError' : problem.severity === 'warning' ? 'severityWarning' : 'severityInfo')
-  return <PlainRow title={problemMessage(locale, problem)} description={where} pills={[{ label: severity, tone: TONE[problem.severity] }]} onPress={() => void openAt(path, problem)} />
+  return <PlainRow title={problemMessage(locale, problem)} description={whereOf(problem, locale)} pills={[{ label: text(locale, SEVERITY_WORD[problem.severity]), tone: TONE[problem.severity] }]} onPress={() => void openAt(path, problem)} />
+}
+
+/** A file's pills: one per counted severity it has, and under their own filter its names not confirmed. */
+function filePills(file: ProblemFile, locale: string): Pill[] {
+  const pills = countPills(file.counts, locale)
+  if (currentSeverity() === 'unconfirmed' && file.unconfirmed > 0) {
+    pills.push({ label: file.unconfirmed === 1 ? text(locale, 'countUnconfirmedOne') : text(locale, 'countUnconfirmed', { count: file.unconfirmed }), tone: TONE.unconfirmed })
+  }
+  return pills
 }
 
 /** A file of the list: its name (pressing it opens its detail), its path under it, its counts; then its first problems. */
 function FileBlock({ file, locale }: { file: ProblemFile; locale: string }) {
   return (
     <Stack gap="xs">
-      <RichRow title={fileName(file.path)} subtitle={file.path} pills={countPills(file.counts, locale)} onPress={() => showFile(file.path)} />
+      <RichRow title={fileName(file.path)} subtitle={file.path} pills={filePills(file, locale)} onPress={() => showFile(file.path)} />
       <PlainList label={fileName(file.path)}>
         {file.problems.map((problem, index) => (
           <ProblemRow key={`${problem.start}-${problem.code}-${index}`} path={file.path} problem={problem} locale={locale} />
@@ -245,9 +266,13 @@ function FileBlock({ file, locale }: { file: ProblemFile; locale: string }) {
   )
 }
 
-/** The severity filter, with each severity's count, and the search. */
+/**
+ * The severity filter, with each severity's count, and the search. The names not confirmed have an
+ * option of their own, offered while there are some (or it is the one chosen), never counted in *All*.
+ */
 function Filters({ answer, locale }: { answer: ProblemsList; locale: string }) {
   const { counts } = answer
+  const unconfirmed = answer.unconfirmed.problems > 0 || currentSeverity() === 'unconfirmed' ? [{ value: 'unconfirmed', label: text(locale, 'filterUnconfirmed', { count: answer.unconfirmed.problems }) }] : []
   return (
     <Stack gap="xs">
       <Select
@@ -258,7 +283,8 @@ function Filters({ answer, locale }: { answer: ProblemsList; locale: string }) {
           { value: 'all', label: text(locale, 'filterAll', { count: total(counts) }) },
           { value: 'error', label: text(locale, 'filterError', { count: counts.error }) },
           { value: 'warning', label: text(locale, 'filterWarning', { count: counts.warning }) },
-          { value: 'info', label: text(locale, 'filterInfo', { count: counts.info }) }
+          { value: 'info', label: text(locale, 'filterInfo', { count: counts.info }) },
+          ...unconfirmed
         ]}
         onChange={pickSeverity}
       />
@@ -329,9 +355,10 @@ function FileDetail({ path, locale }: { path: string; locale: string }) {
 
 /**
  * Why names may go unchecked: storefront paths that name cartridges the checkout does not hold,
- * along which no name is told missing. A fact of the checkout, never a problem: in no count, with
- * no button (nothing here changes it); the empty state under it says only that nothing else was
- * found, so the two never contradict each other.
+ * along which no name is told missing: one the checkout has nowhere is listed as not confirmed
+ * (phase 14), under its own filter. A fact of the checkout, never a problem: in no count, with no
+ * button (nothing here changes it); the empty state under it says only that nothing else was found,
+ * so the two never contradict each other.
  */
 function UncheckedNotice({ answer, locale }: { answer: ProblemsList; locale: string }) {
   return <Notice tone="off" title={text(locale, 'uncheckedTitle')} detail={text(locale, 'uncheckedDetail', { count: answer.unchecked.affected, total: answer.unchecked.storefronts })} />
@@ -369,13 +396,21 @@ function ProblemsView({ answer, locale }: { answer: ProblemsList; locale: string
     </Stack>
   ]
   if (unchecked) blocks.push(<UncheckedNotice key="unchecked" answer={answer} locale={locale} />)
-  if (total(answer.counts) === 0) {
+  if (total(answer.counts) === 0 && answer.unconfirmed.problems === 0) {
     blocks.push(<Empty key="clean" icon="check" title={text(locale, unchecked ? 'nothingElseTitle' : 'cleanTitle')} guidance={text(locale, 'cleanGuidance')} />)
     return <Stack gap={VIEW_GAP}>{blocks}</Stack>
   }
   blocks.push(<Filters key="filters" answer={answer} locale={locale} />, <OpenNotice key="open" locale={locale} />)
   if (answer.matching.problems === 0) {
-    blocks.push(<Empty key="none" icon="filter" title={text(locale, 'noMatchTitle')} guidance={text(locale, 'noMatchGuidance')} />)
+    // Only names not confirmed, and *All* chosen: nothing else was found, and they are under their filter.
+    const onlyUnconfirmed = total(answer.counts) === 0 && currentSeverity() === 'all' && !read(searchText)
+    blocks.push(
+      onlyUnconfirmed ? (
+        <Empty key="none" icon="check" title={text(locale, 'nothingElseTitle')} guidance={text(locale, 'unconfirmedGuidance')} />
+      ) : (
+        <Empty key="none" icon="filter" title={text(locale, 'noMatchTitle')} guidance={text(locale, 'noMatchGuidance')} />
+      )
+    )
     return <Stack gap={VIEW_GAP}>{blocks}</Stack>
   }
   const listed = answer.page.reduce((sum, file) => sum + file.problems.length, 0)

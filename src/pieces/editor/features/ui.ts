@@ -9,7 +9,8 @@ import type { Block } from './markdown'
  * A description read from Markdown (markdown.ts) holds its `blocks`, drawn in place of `text`,
  * which is then their words for a test.
  */
-export type Section = { tone: 'code' | 'text' | 'muted' | 'error' | 'warning' | 'info'; text: string; blocks?: Block[] }
+/** A line of a pop-up: `unconfirmed` is the section of a name that cannot be confirmed (phase 14). */
+export type Section = { tone: 'code' | 'text' | 'muted' | 'error' | 'warning' | 'info' | 'unconfirmed'; text: string; blocks?: Block[] }
 
 export type ListItemView = {
   label: string

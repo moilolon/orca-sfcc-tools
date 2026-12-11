@@ -15,7 +15,7 @@ import { createWorkspaces } from '../../core/workspaces'
 import type { CheckoutFiles } from './checkout/files'
 import { MemoryFiles } from './checkout/memory'
 import { FakeRef } from './checkout/testing'
-import { BASE, problemFiles } from './problems/testing'
+import { BASE, checked, expectedScenarios, problemFiles } from './problems/testing'
 import type { EngineProblems, ProblemsList, ProblemsOfFile } from './protocol'
 import { committedDw } from './query/testing'
 import { createEnginePiece, DEBOUNCE_MS, NOTICE_INTERVAL_MS, type EngineDeps } from './worker'
@@ -350,4 +350,57 @@ test('no workspace to analyse: the list says so and holds nothing', async () => 
   assert.equal(answer.state, 'none')
   assert.equal(answer.workspaceId, null)
   assert.deepEqual(answer.page, [])
+})
+
+test('names that cannot be confirmed: their own filter and count, never in All, the counts, the files or a notice', async () => {
+  const changes = expectedScenarios().allIncomplete
+  const memory = await checked(changes)
+  const files = problemFiles(changes)
+  const { worker, list, analysed, notices } = await mount(hostFor('w-shop'), { 'C:/work/shop': files })
+  const answer = await analysed()
+  const unconfirmed = memory.problems.unconfirmedCount()
+  assert.ok(unconfirmed > 0)
+  assert.deepEqual(answer.counts, memory.problems.counts())
+  assert.equal(answer.files, memory.problems.fileCount())
+  assert.deepEqual(answer.unconfirmed, { problems: unconfirmed, files: memory.problems.unconfirmedFileCount() })
+  // All: none of them, and a file whose only problems are of such names is not listed.
+  const NAMES = `${BASE}/cartridge/scripts/checks/names.js`
+  assert.ok(memory.problems.problemsOf(NAMES).length > 0 && memory.problems.problemsOf(NAMES).every((each) => each.severity === 'unconfirmed'))
+  const all = await list({ limit: 100 })
+  assert.ok(all.page.every((file) => file.problems.every((each) => each.severity !== 'unconfirmed')))
+  assert.ok(!all.page.some((file) => file.path === NAMES))
+  assert.equal(all.matching.problems, memory.problems.counts().error + memory.problems.counts().warning + memory.problems.counts().info)
+  // Their filter: them alone, each file with its count apart from its counted problems.
+  const own = await list({ severity: 'unconfirmed', limit: 100 })
+  assert.equal(own.matching.problems, unconfirmed)
+  assert.ok(own.page.every((file) => file.problems.every((each) => each.severity === 'unconfirmed')))
+  const names = own.page.find((file) => file.path === NAMES)
+  assert.ok(names)
+  assert.deepEqual(names.counts, { error: 0, warning: 0, info: 0 })
+  assert.equal(names.unconfirmed, memory.problems.problemsOf(NAMES).length)
+  assert.deepEqual(names.problems.map((each) => each.args.cartridges), names.problems.map(() => '2'))
+  // A file's detail under All holds none of them.
+  assert.equal(((await worker.request('engine.problems.file', { path: NAMES })) as ProblemsOfFile).total, 0)
+  assert.equal(((await worker.request('engine.problems.file', { path: NAMES, severity: 'unconfirmed' })) as ProblemsOfFile).total, names.unconfirmed)
+  // The post carries their count apart.
+  const posts = worker.posts.filter((post) => post.event === 'engine.problems.changed')
+  assert.deepEqual((posts[posts.length - 1].payload as { unconfirmed: unknown }).unconfirmed, answer.unconfirmed)
+  // The editor gets them with the others, its own text's.
+  const text = (await files.read(NAMES)) ?? ''
+  const editor = (await worker.request('engine.problems', { workspaceId: 'w-shop', path: NAMES, text })) as EngineProblems
+  assert.deepEqual(
+    editor.problems.map((each) => each.code),
+    memory.problems.problemsOf(NAMES).map((each) => each.code)
+  )
+  // A save that brings only names that cannot be confirmed tells nothing; one that brings a warning beside them tells one.
+  const save = async (body: string) => {
+    await worker.hooks.fire('editor.save.before', { workspaceId: 'w-shop', path: NAMES, text: body })
+    await settle()
+  }
+  await save(`${text}\nISML.renderTemplate('checks/ghostOne');\nISML.renderTemplate('checks/ghostTwo');\n`)
+  const saved = (await worker.request('engine.problems.file', { path: NAMES, severity: 'unconfirmed', limit: 100 })) as ProblemsOfFile
+  assert.deepEqual(saved.problems.filter((each) => each.args.name?.startsWith('checks/ghost')).map((each) => each.code), ['template_unconfirmed', 'template_unconfirmed'])
+  assert.equal(notices().length, 0)
+  await save(`${text}\nISML.renderTemplate('checks/ghostThree');\nvar P = require('dw/catalog/ProductMgr');\nP.getProduct('1').custom.gardenColor;\n`)
+  assert.deepEqual(notices(), [{ title: 'New problems', body: '1 new problem in the file just saved' }])
 })

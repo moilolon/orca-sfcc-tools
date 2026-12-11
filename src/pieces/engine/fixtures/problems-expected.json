@@ -1,0 +1,199 @@
+{
+  "complete": {
+    "cartridges/app_garden_base/cartridge/controllers/Checks.js": [
+      {"code":"route_redefined","severity":"error","line":12,"column":13,"at":"Show","args":{"route":"Show"}},
+      {"code":"route_missing","severity":"error","line":16,"column":16,"at":"Nope","args":{"route":"Nope"}}
+    ],
+    "cartridges/app_garden_base/cartridge/controllers/Product.js": [
+      {"code":"template_missing","severity":"warning","line":23,"column":17,"at":"product/quickView","args":{"name":"product/quickView"}}
+    ],
+    "cartridges/app_garden_base/cartridge/controllers/Unexported.js": [
+      {"code":"not_exported","severity":"error","line":1,"column":1,"at":"","args":{}}
+    ],
+    "cartridges/app_garden_base/cartridge/forms/default/address.xml": [
+      {"code":"form_unknown_attribute","severity":"warning","line":4,"column":59,"at":"required","args":{"attribute":"required","element":"field"}},
+      {"code":"form_duplicate_id","severity":"error","line":5,"column":20,"at":"city","args":{"id":"city"}},
+      {"code":"form_include_missing","severity":"warning","line":9,"column":41,"at":"billing","args":{"name":"billing"}},
+      {"code":"form_include_partial","severity":"info","line":10,"column":38,"at":"outletCard","args":{"name":"outletCard","storefronts":"GardenShop"}},
+      {"code":"form_unknown_element","severity":"warning","line":12,"column":6,"at":"section","args":{"element":"section"}}
+    ],
+    "cartridges/app_garden_base/cartridge/forms/default/broken.xml": [
+      {"code":"form_malformed","severity":"error","line":4,"column":1,"at":"</form>","args":{"reason":"mismatched_tag"}}
+    ],
+    "cartridges/app_garden_base/cartridge/scripts/checks/attributes.js": [
+      {"code":"unknown_attribute","severity":"warning","line":16,"column":31,"at":"gardenSize","args":{"name":"gardenSize","type":"Product"}},
+      {"code":"unknown_attribute","severity":"warning","line":17,"column":33,"at":"gardenBadges","args":{"name":"gardenBadges","type":"Product"}},
+      {"code":"unknown_preference","severity":"warning","line":19,"column":64,"at":"gardenFreeShipping","args":{"name":"gardenFreeShipping"}},
+      {"code":"unknown_preference","severity":"warning","line":20,"column":49,"at":"gardenShowBadge","args":{"name":"gardenShowBadge"}},
+      {"code":"unknown_attribute","severity":"warning","line":21,"column":85,"at":"owner","args":{"name":"owner","type":"GardenWishlist"}}
+    ],
+    "cartridges/app_garden_base/cartridge/scripts/checks/names.js": [
+      {"code":"template_missing","severity":"warning","line":12,"column":17,"at":"checks/nowhere","args":{"name":"checks/nowhere"}},
+      {"code":"template_partial","severity":"info","line":13,"column":26,"at":"outlet/banner","args":{"name":"outlet/banner","storefronts":"GardenShop"}},
+      {"code":"resource_missing","severity":"warning","line":16,"column":23,"at":"label.nowhere","args":{"key":"label.nowhere","bundle":"product"}},
+      {"code":"resource_partial","severity":"info","line":17,"column":23,"at":"label.sale","args":{"key":"label.sale","bundle":"product","storefronts":"GardenShop"}},
+      {"code":"bundle_missing","severity":"warning","line":19,"column":23,"at":"label.any","args":{"bundle":"gardenNotes"}}
+    ],
+    "cartridges/app_garden_base/cartridge/templates/default/checks/page.isml": [
+      {"code":"template_missing","severity":"warning","line":1,"column":23,"at":"checks/layout","args":{"name":"checks/layout"}},
+      {"code":"template_missing","severity":"warning","line":4,"column":26,"at":"checks/footer","args":{"name":"checks/footer"}},
+      {"code":"resource_missing","severity":"warning","line":6,"column":27,"at":"label.gone","args":{"key":"label.gone","bundle":"product"}}
+    ],
+    "cartridges/app_garden_base/cartridge/templates/default/product/productDetails.isml": [
+      {"code":"template_missing","severity":"warning","line":1,"column":23,"at":"common/layout/page","args":{"name":"common/layout/page"}}
+    ],
+    "cartridges/app_garden_base/steptypes.json": [
+      {"code":"steptypes_module_missing","severity":"error","line":11,"column":28,"at":"app_garden_base/cartridge/scripts/jobs/nowhere.js","args":{"module":"app_garden_base/cartridge/scripts/jobs/nowhere.js"}},
+      {"code":"steptypes_missing_key","severity":"error","line":17,"column":13,"at":"{","args":{"key":"@type-id"}},
+      {"code":"steptypes_duplicate_id","severity":"error","line":21,"column":30,"at":"custom.Garden.Export","args":{"id":"custom.Garden.Export"}}
+    ],
+    "cartridges/app_garden_core/cartridge/controllers/Account.js": [
+      {"code":"base_missing","severity":"error","line":1,"column":1,"at":"","args":{}},
+      {"code":"route_missing","severity":"error","line":9,"column":16,"at":"Show","args":{"route":"Show"}}
+    ],
+    "cartridges/app_garden_core/cartridge/controllers/Product.js": [
+      {"code":"template_missing","severity":"warning","line":26,"column":17,"at":"product/compare","args":{"name":"product/compare"}}
+    ],
+    "cartridges/app_garden_core/steptypes.json": [
+      {"code":"steptypes_duplicate_id","severity":"error","line":4,"column":26,"at":"custom.Garden.Export","args":{"id":"custom.Garden.Export"}}
+    ],
+    "cartridges/app_garden_outlet/cartridge/controllers/Cart.js": [
+      {"code":"template_missing","severity":"warning","line":11,"column":17,"at":"cart/cart","args":{"name":"cart/cart"}},
+      {"code":"route_missing","severity":"error","line":15,"column":16,"at":"Missing","args":{"route":"Missing"}}
+    ],
+    "cartridges/app_garden_outlet/steptypes.json": [
+      {"code":"steptypes_invalid","severity":"error","line":7,"column":13,"at":"}","args":{"reason":"unexpected"}}
+    ]
+  },
+  "outletIncomplete": {
+    "cartridges/app_garden_base/cartridge/controllers/Checks.js": [
+      {"code":"route_redefined","severity":"error","line":12,"column":13,"at":"Show","args":{"route":"Show"}},
+      {"code":"route_missing","severity":"error","line":16,"column":16,"at":"Nope","args":{"route":"Nope"}}
+    ],
+    "cartridges/app_garden_base/cartridge/controllers/Product.js": [
+      {"code":"template_partial","severity":"info","line":23,"column":17,"at":"product/quickView","args":{"name":"product/quickView","storefronts":"GardenShop"}}
+    ],
+    "cartridges/app_garden_base/cartridge/controllers/Unexported.js": [
+      {"code":"not_exported","severity":"error","line":1,"column":1,"at":"","args":{}}
+    ],
+    "cartridges/app_garden_base/cartridge/forms/default/address.xml": [
+      {"code":"form_unknown_attribute","severity":"warning","line":4,"column":59,"at":"required","args":{"attribute":"required","element":"field"}},
+      {"code":"form_duplicate_id","severity":"error","line":5,"column":20,"at":"city","args":{"id":"city"}},
+      {"code":"form_include_partial","severity":"info","line":9,"column":41,"at":"billing","args":{"name":"billing","storefronts":"GardenShop"}},
+      {"code":"form_include_partial","severity":"info","line":10,"column":38,"at":"outletCard","args":{"name":"outletCard","storefronts":"GardenShop"}},
+      {"code":"form_unknown_element","severity":"warning","line":12,"column":6,"at":"section","args":{"element":"section"}}
+    ],
+    "cartridges/app_garden_base/cartridge/forms/default/broken.xml": [
+      {"code":"form_malformed","severity":"error","line":4,"column":1,"at":"</form>","args":{"reason":"mismatched_tag"}}
+    ],
+    "cartridges/app_garden_base/cartridge/scripts/checks/attributes.js": [
+      {"code":"unknown_attribute","severity":"warning","line":16,"column":31,"at":"gardenSize","args":{"name":"gardenSize","type":"Product"}},
+      {"code":"unknown_attribute","severity":"warning","line":17,"column":33,"at":"gardenBadges","args":{"name":"gardenBadges","type":"Product"}},
+      {"code":"unknown_preference","severity":"warning","line":19,"column":64,"at":"gardenFreeShipping","args":{"name":"gardenFreeShipping"}},
+      {"code":"unknown_preference","severity":"warning","line":20,"column":49,"at":"gardenShowBadge","args":{"name":"gardenShowBadge"}},
+      {"code":"unknown_attribute","severity":"warning","line":21,"column":85,"at":"owner","args":{"name":"owner","type":"GardenWishlist"}}
+    ],
+    "cartridges/app_garden_base/cartridge/scripts/checks/names.js": [
+      {"code":"template_partial","severity":"info","line":12,"column":17,"at":"checks/nowhere","args":{"name":"checks/nowhere","storefronts":"GardenShop"}},
+      {"code":"template_partial","severity":"info","line":13,"column":26,"at":"outlet/banner","args":{"name":"outlet/banner","storefronts":"GardenShop"}},
+      {"code":"resource_partial","severity":"info","line":16,"column":23,"at":"label.nowhere","args":{"key":"label.nowhere","bundle":"product","storefronts":"GardenShop"}},
+      {"code":"resource_partial","severity":"info","line":17,"column":23,"at":"label.sale","args":{"key":"label.sale","bundle":"product","storefronts":"GardenShop"}},
+      {"code":"resource_partial","severity":"info","line":19,"column":23,"at":"label.any","args":{"key":"label.any","bundle":"gardenNotes","storefronts":"GardenShop"}}
+    ],
+    "cartridges/app_garden_base/cartridge/templates/default/checks/page.isml": [
+      {"code":"template_partial","severity":"info","line":1,"column":23,"at":"checks/layout","args":{"name":"checks/layout","storefronts":"GardenShop"}},
+      {"code":"template_partial","severity":"info","line":4,"column":26,"at":"checks/footer","args":{"name":"checks/footer","storefronts":"GardenShop"}},
+      {"code":"resource_partial","severity":"info","line":6,"column":27,"at":"label.gone","args":{"key":"label.gone","bundle":"product","storefronts":"GardenShop"}}
+    ],
+    "cartridges/app_garden_base/cartridge/templates/default/product/productDetails.isml": [
+      {"code":"template_partial","severity":"info","line":1,"column":23,"at":"common/layout/page","args":{"name":"common/layout/page","storefronts":"GardenShop"}}
+    ],
+    "cartridges/app_garden_base/steptypes.json": [
+      {"code":"steptypes_module_missing","severity":"error","line":11,"column":28,"at":"app_garden_base/cartridge/scripts/jobs/nowhere.js","args":{"module":"app_garden_base/cartridge/scripts/jobs/nowhere.js"}},
+      {"code":"steptypes_missing_key","severity":"error","line":17,"column":13,"at":"{","args":{"key":"@type-id"}},
+      {"code":"steptypes_duplicate_id","severity":"error","line":21,"column":30,"at":"custom.Garden.Export","args":{"id":"custom.Garden.Export"}}
+    ],
+    "cartridges/app_garden_core/cartridge/controllers/Account.js": [
+      {"code":"base_missing","severity":"error","line":1,"column":1,"at":"","args":{"storefronts":"GardenShop"}},
+      {"code":"route_missing","severity":"error","line":9,"column":16,"at":"Show","args":{"route":"Show","storefronts":"GardenShop"}}
+    ],
+    "cartridges/app_garden_core/cartridge/controllers/Product.js": [
+      {"code":"template_partial","severity":"info","line":26,"column":17,"at":"product/compare","args":{"name":"product/compare","storefronts":"GardenShop"}}
+    ],
+    "cartridges/app_garden_core/steptypes.json": [
+      {"code":"steptypes_duplicate_id","severity":"error","line":4,"column":26,"at":"custom.Garden.Export","args":{"id":"custom.Garden.Export"}}
+    ],
+    "cartridges/app_garden_outlet/cartridge/controllers/Cart.js": [
+      {"code":"route_missing","severity":"error","line":15,"column":16,"at":"Missing","args":{"route":"Missing"}}
+    ],
+    "cartridges/app_garden_outlet/steptypes.json": [
+      {"code":"steptypes_invalid","severity":"error","line":7,"column":13,"at":"}","args":{"reason":"unexpected"}}
+    ]
+  },
+  "allIncomplete": {
+    "cartridges/app_garden_base/cartridge/controllers/Checks.js": [
+      {"code":"route_redefined","severity":"error","line":12,"column":13,"at":"Show","args":{"route":"Show"}},
+      {"code":"route_missing","severity":"error","line":16,"column":16,"at":"Nope","args":{"route":"Nope"}}
+    ],
+    "cartridges/app_garden_base/cartridge/controllers/Unexported.js": [
+      {"code":"not_exported","severity":"error","line":1,"column":1,"at":"","args":{}}
+    ],
+    "cartridges/app_garden_base/cartridge/forms/default/address.xml": [
+      {"code":"form_unknown_attribute","severity":"warning","line":4,"column":59,"at":"required","args":{"attribute":"required","element":"field"}},
+      {"code":"form_duplicate_id","severity":"error","line":5,"column":20,"at":"city","args":{"id":"city"}},
+      {"code":"form_unknown_element","severity":"warning","line":12,"column":6,"at":"section","args":{"element":"section"}}
+    ],
+    "cartridges/app_garden_base/cartridge/forms/default/broken.xml": [
+      {"code":"form_malformed","severity":"error","line":4,"column":1,"at":"</form>","args":{"reason":"mismatched_tag"}}
+    ],
+    "cartridges/app_garden_base/cartridge/scripts/checks/attributes.js": [
+      {"code":"unknown_attribute","severity":"warning","line":16,"column":31,"at":"gardenSize","args":{"name":"gardenSize","type":"Product"}},
+      {"code":"unknown_attribute","severity":"warning","line":17,"column":33,"at":"gardenBadges","args":{"name":"gardenBadges","type":"Product"}},
+      {"code":"unknown_preference","severity":"warning","line":19,"column":64,"at":"gardenFreeShipping","args":{"name":"gardenFreeShipping"}},
+      {"code":"unknown_preference","severity":"warning","line":20,"column":49,"at":"gardenShowBadge","args":{"name":"gardenShowBadge"}},
+      {"code":"unknown_attribute","severity":"warning","line":21,"column":85,"at":"owner","args":{"name":"owner","type":"GardenWishlist"}}
+    ],
+    "cartridges/app_garden_base/steptypes.json": [
+      {"code":"steptypes_module_missing","severity":"error","line":11,"column":28,"at":"app_garden_base/cartridge/scripts/jobs/nowhere.js","args":{"module":"app_garden_base/cartridge/scripts/jobs/nowhere.js"}},
+      {"code":"steptypes_missing_key","severity":"error","line":17,"column":13,"at":"{","args":{"key":"@type-id"}},
+      {"code":"steptypes_duplicate_id","severity":"error","line":21,"column":30,"at":"custom.Garden.Export","args":{"id":"custom.Garden.Export"}}
+    ],
+    "cartridges/app_garden_core/steptypes.json": [
+      {"code":"steptypes_duplicate_id","severity":"error","line":4,"column":26,"at":"custom.Garden.Export","args":{"id":"custom.Garden.Export"}}
+    ],
+    "cartridges/app_garden_outlet/cartridge/controllers/Cart.js": [
+      {"code":"route_missing","severity":"error","line":15,"column":16,"at":"Missing","args":{"route":"Missing"}}
+    ],
+    "cartridges/app_garden_outlet/steptypes.json": [
+      {"code":"steptypes_invalid","severity":"error","line":7,"column":13,"at":"}","args":{"reason":"unexpected"}}
+    ]
+  },
+  "noPath": {
+    "cartridges/app_garden_base/cartridge/forms/default/address.xml": [
+      {"code":"form_unknown_attribute","severity":"warning","line":4,"column":59,"at":"required","args":{"attribute":"required","element":"field"}},
+      {"code":"form_duplicate_id","severity":"error","line":5,"column":20,"at":"city","args":{"id":"city"}},
+      {"code":"form_unknown_element","severity":"warning","line":12,"column":6,"at":"section","args":{"element":"section"}}
+    ],
+    "cartridges/app_garden_base/cartridge/forms/default/broken.xml": [
+      {"code":"form_malformed","severity":"error","line":4,"column":1,"at":"</form>","args":{"reason":"mismatched_tag"}}
+    ],
+    "cartridges/app_garden_base/cartridge/scripts/checks/attributes.js": [
+      {"code":"unknown_attribute","severity":"warning","line":16,"column":31,"at":"gardenSize","args":{"name":"gardenSize","type":"Product"}},
+      {"code":"unknown_attribute","severity":"warning","line":17,"column":33,"at":"gardenBadges","args":{"name":"gardenBadges","type":"Product"}},
+      {"code":"unknown_preference","severity":"warning","line":19,"column":64,"at":"gardenFreeShipping","args":{"name":"gardenFreeShipping"}},
+      {"code":"unknown_preference","severity":"warning","line":20,"column":49,"at":"gardenShowBadge","args":{"name":"gardenShowBadge"}},
+      {"code":"unknown_attribute","severity":"warning","line":21,"column":85,"at":"owner","args":{"name":"owner","type":"GardenWishlist"}}
+    ],
+    "cartridges/app_garden_base/steptypes.json": [
+      {"code":"steptypes_module_missing","severity":"error","line":11,"column":28,"at":"app_garden_base/cartridge/scripts/jobs/nowhere.js","args":{"module":"app_garden_base/cartridge/scripts/jobs/nowhere.js"}},
+      {"code":"steptypes_missing_key","severity":"error","line":17,"column":13,"at":"{","args":{"key":"@type-id"}},
+      {"code":"steptypes_duplicate_id","severity":"error","line":21,"column":30,"at":"custom.Garden.Export","args":{"id":"custom.Garden.Export"}}
+    ],
+    "cartridges/app_garden_core/steptypes.json": [
+      {"code":"steptypes_duplicate_id","severity":"error","line":4,"column":26,"at":"custom.Garden.Export","args":{"id":"custom.Garden.Export"}}
+    ],
+    "cartridges/app_garden_outlet/steptypes.json": [
+      {"code":"steptypes_invalid","severity":"error","line":7,"column":13,"at":"}","args":{"reason":"unexpected"}}
+    ]
+  }
+}

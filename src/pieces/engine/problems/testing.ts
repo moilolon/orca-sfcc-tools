@@ -61,3 +61,48 @@ export function outletWithMissingCartridge(): string {
   if (!text) throw new Error('no outlet site archive')
   return text
 }
+
+/** The shop's site archive with a cartridge the checkout does not hold added to its path. */
+export function shopWithMissingCartridge(): string {
+  const shop = fixtureEntries()['sites/site_template/sites/GardenShop/site.xml'] ?? ''
+  const changed = shop.replace(/(<custom-cartridges>[^<]*)(<\/custom-cartridges>)/, '$1:int_garden_wishlist$2')
+  if (changed === shop) throw new Error('no cartridge path in the shop site archive')
+  return changed
+}
+
+/** A site archive with no cartridge path. */
+function siteWithNoPath(site: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<site xmlns="http://www.demandware.com/xml/impex/site/2007-04-30" site-id="${site}">\n    <currency>EUR</currency>\n</site>\n`
+}
+
+const OUTLET_SITE = 'sites/site_template/sites/GardenOutlet/site.xml'
+const SHOP_SITE = 'sites/site_template/sites/GardenShop/site.xml'
+
+/**
+ * The shapes of storefront paths the expected list holds: every path complete; the outlet's path
+ * naming a cartridge the checkout lacks; every path so; and no path at all.
+ */
+export function expectedScenarios(): Record<string, Record<string, string | null>> {
+  return {
+    complete: {},
+    outletIncomplete: { [OUTLET_SITE]: outletWithMissingCartridge() },
+    allIncomplete: { [OUTLET_SITE]: outletWithMissingCartridge(), [SHOP_SITE]: shopWithMissingCartridge() },
+    noPath: { [OUTLET_SITE]: siteWithNoPath('GardenOutlet'), [SHOP_SITE]: siteWithNoPath('GardenShop') }
+  }
+}
+
+/** A problem as the expected list keeps it: everything but its offsets, which its line, column and text stand for. */
+export type ListedProblem = { code: string; severity: string; line: number; column: number; at: string; args: Problem['args'] }
+
+/** Every file with problems after one pass, in path order, each problem as the expected list keeps it. */
+export async function problemList(check: Checked): Promise<Record<string, ListedProblem[]>> {
+  const out: Record<string, ListedProblem[]> = {}
+  for (const [path, problems] of check.problems.entries()) {
+    const text = (await check.files.read(path)) ?? ''
+    out[path] = problems.map((each) => ({ code: each.code, severity: each.severity, line: each.line, column: each.column, at: text.slice(each.start, each.end), args: each.args }))
+  }
+  return out
+}
+
+/** The committed expected list: what each scenario gave before phase 14. */
+export const EXPECTED_PROBLEMS = new URL('../fixtures/problems-expected.json', import.meta.url)
