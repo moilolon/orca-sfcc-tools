@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "sfcc-tools",
   "name": "SFCC Tools",
-  "version": "0.7.3",
+  "version": "0.8.1",
   "license": "MIT",
   "description": "Salesforce Commerce Cloud work in Orca: cartridge upload, sandbox status, the new errors of each log and a debugger, over the official b2c CLI. An editor for ISML and scripts that completes and explains as you type, and a list of what would fail: missing attributes, templates and keys, and refused route chains.",
   "repository": "https://github.com/moilolon/orca-sfcc-tools",
