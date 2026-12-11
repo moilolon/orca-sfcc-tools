@@ -48,19 +48,26 @@ export function readCalls(filters: readonly string[], since: number): string[][]
 }
 
 /**
- * The error entries of a read's calls taken together, oldest first: an entry two calls return
- * (the same file, time, level and message) is counted once. `perCall` holds each call's own, for
- * `windowFull`.
+ * The error entries of a read's calls taken together, oldest first. Only across calls is an entry
+ * told as one already taken (the same file, time, level and message): each such entry is kept as
+ * many times as the call that returned it most, so an entry two calls return counts once, and two
+ * alike that one call returns (one thread logging an error twice in a millisecond) count twice, as
+ * they did in one call. `perCall` holds each call's own, for `windowFull`.
  */
 export function mergeEntries(answers: readonly unknown[]): { all: LogEntry[]; perCall: LogEntry[][] } {
   const perCall = answers.map((json) => parseLogEntries(json, { levels: ERROR_LEVELS }))
-  const seen = new Set<string>()
+  const kept = new Map<string, number>()
   const all: LogEntry[] = []
-  for (const entry of perCall.flat()) {
-    const key = JSON.stringify([entry.file, entry.timestamp, entry.level, entry.message])
-    if (seen.has(key)) continue
-    seen.add(key)
-    all.push(entry)
+  for (const entries of perCall) {
+    const inCall = new Map<string, number>()
+    for (const entry of entries) {
+      const key = JSON.stringify([entry.file, entry.timestamp, entry.level, entry.message])
+      const times = (inCall.get(key) ?? 0) + 1
+      inCall.set(key, times)
+      if (times <= (kept.get(key) ?? 0)) continue
+      kept.set(key, times)
+      all.push(entry)
+    }
   }
   // Stable: two entries of the same millisecond keep the order the calls gave them.
   return { all: all.map((entry, index) => ({ entry, index })).sort((a, b) => a.entry.timestamp - b.entry.timestamp || a.index - b.index).map(({ entry }) => entry), perCall }

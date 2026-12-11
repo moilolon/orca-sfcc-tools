@@ -480,7 +480,8 @@ Changing it needs the owner's yes.
       cannot run with the `dw.json` read now (the role is not ready there) answers at once with
       why, keeps the time of the last read and starts nothing. A read is marked as asked in
       storage until it ends, so one a worker restart cut short runs again when the worker
-      starts (within ten minutes of being asked; such a read may notify with nobody there, and
+      starts (within `RESUME_MS`, fifteen minutes, of being asked, longer than the most a read's
+      calls may take; such a read may notify with nobody there, and
       may count again what the cut one recorded before its cursor was written). Every answer
       carries its version (the worker, and a number raised on each change of the role), and the
       view keeps only the newest, since two answers can cross. Numbers become `#`, but
@@ -495,8 +496,11 @@ Changing it needs the owner's yes.
       file chosen** (`readCalls` of `digest.ts`), one after the other, each with the same
       levels, `--count`, `--since`, `configRoot` and `sandboxId` (the sandbox the read began
       on, `sandbox_changed` otherwise), their entries taken together (`mergeEntries`: an entry
-      two calls return counted once). Whole or nothing: a call that fails, or a sandbox chosen
-      between two calls, records nothing, the cursor stays and the read says why. Inside the
+      two calls return counted once; two alike that one call returns count twice). Whole or
+      nothing: a call that fails records nothing, the cursor stays and the read says why; a
+      sandbox chosen, or a refusal `sandbox_changed`, before or between the calls, and a piece
+      disposed, drop the read: no further call, nothing recorded, nothing said in the view (the
+      reason goes to the worker's log). Inside the
       files of one kind the fetch's limit stays (a burst of INFO lines in the `service-` files
       can still hide an error of theirs, never one of the error files), and a busy log can hold
       entries no read sees. The piece cannot fix that; it detects it per call (200 entries

@@ -11,9 +11,9 @@ import type { Role } from '../../core/instances'
 import type { OpenFileRequest } from '../../core/open-file'
 import { translator } from '../../core/i18n'
 import type { PieceContext } from '../../core/piece'
-import { DEFAULT_SETTINGS, ERRORS_INTERVALS, type CoreSettings, type ProjectValues, type ScopeTarget } from '../../core/settings'
+import { DEFAULT_SETTINGS, ERRORS_INTERVALS, LOG_FILES, type CoreSettings, type ProjectValues, type ScopeTarget } from '../../core/settings'
 import { createStore } from '../../core/store'
-import { assertNoSecrets, fakeSpawner, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace, seededSettings, storedSettings, TEST_SCOPE, throughOrca, type SpawnCall } from '../../core/test-support'
+import { assertNoSecrets, fakeSpawner, INVENTED_CONFIGS, INVENTED_DW, INVENTED_DW_WITH_CONFIGS, makeWorkspace, seededSettings, storedSettings, TEST_SCOPE, throughOrca, type SpawnCall } from '../../core/test-support'
 import { createWorkspaces, isLocal } from '../../core/workspaces'
 import { createActivate, deactivate } from '../../worker/worker'
 import { DATA_FOLDER_ENV, SEEN_FILE } from './data-folder'
@@ -22,7 +22,7 @@ import { BODIES, bodyNamesLogger, contextShaped, headInCustomError, MARKER, ment
 import { parseMessage } from './reader'
 import { identityOf, signatureOfIdentity } from './signature'
 import type { RoleErrors } from './protocol'
-import { createErrorsPiece, FIRST_READ_MS, FULL_WINDOW_BYTES, intervalOf, MAX_ENTRIES, OVERLAP_MS, readArguments, readCalls, RESUME_MS, START_DELAY_MS, STATUS_ITEM, type ErrorsDeps } from './worker'
+import { createErrorsPiece, FIRST_READ_MS, FULL_WINDOW_BYTES, intervalOf, MAX_ENTRIES, OVERLAP_MS, READ_TIMEOUT_MS, readArguments, readCalls, RESUME_MS, START_DELAY_MS, STATUS_ITEM, type ErrorsDeps } from './worker'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 const MACHINE = {
@@ -287,7 +287,9 @@ test('a read asks b2c for error-level entries since the last read, bounded, and 
     // The next read starts a few minutes before the newest entry read, and counts nothing twice.
     const again = await readNow(worker, { role: 'sandbox' })
     const newest = Math.max(...LOGS_GET.entries.map((entry) => Date.parse(entry.timestamp.replace(' GMT', 'Z').replace(' ', 'T'))))
-    assert.ok(logsCalls().slice(2).every((call) => call.args.includes(`--since=${new Date(newest - OVERLAP_MS).toISOString()}`)))
+    // The second read's own calls, one per file, each from there.
+    assert.equal(logsCalls().length, 2 * DEFAULT_CALLS)
+    for (let i = DEFAULT_CALLS; i < 2 * DEFAULT_CALLS; i++) assert.ok(logsCalls()[i].args.includes(`--since=${new Date(newest - OVERLAP_MS).toISOString()}`), `call ${i}`)
     assert.equal(again.missedSince, null)
     assert.deepEqual(again.rows.map((row) => row.count), list.rows.map((row) => row.count))
     await worker.deactivate()
@@ -1563,9 +1565,9 @@ function msOf(timestamp: string): number {
 
 /**
  * What b2c 2.11.0's `logs get` answers for `args` over `files`, as its own code reads them: the
- * files its filters match, newest first, each file's entries newest first, until it holds
- * max(5 × count, 500) entries of any level; only then the levels and `--since` filter them, and
- * the newest `--count` are kept.
+ * files its filters match, newest first, each file's tail oldest first, until it holds
+ * max(5 × count, 500) entries of any level; then the whole list reversed, and only then the levels
+ * and `--since` filter it and the first `--count` are kept.
  */
 function b2cFetch(files: readonly StandInFile[], args: readonly string[]): { count: number; entries: unknown[] } {
   const value = (flag: string) => args.filter((arg) => arg.startsWith(`--${flag}=`)).map((arg) => arg.slice(flag.length + 3))
@@ -1576,14 +1578,14 @@ function b2cFetch(files: readonly StandInFile[], args: readonly string[]): { cou
   const limit = Math.max(5 * count, 500)
   const fetched: (StandInFile['entries'][number] & { file: string })[] = []
   for (const file of [...files].filter((each) => filters.some((filter) => each.name.startsWith(filter))).sort((a, b) => b.modified - a.modified)) {
-    for (const entry of [...file.entries].reverse()) {
+    for (const entry of file.entries) {
       if (fetched.length >= limit) break
       fetched.push({ ...entry, file: file.name })
     }
   }
   const kept = fetched
+    .reverse()
     .filter((entry) => levels.includes(entry.level) && msOf(entry.timestamp) >= since)
-    .sort((a, b) => msOf(b.timestamp) - msOf(a.timestamp))
     .slice(0, count)
     .map((entry) => ({ ...entry, raw: `[${entry.timestamp}] ${entry.level} ${entry.message}` }))
   return { count: kept.length, entries: kept }
@@ -1766,4 +1768,119 @@ test('a sandbox chosen between two calls of a read records nothing and makes no 
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('two alike entries one call returns count twice, as they did; only across calls is an entry counted once', async () => {
+  const root = makeWorkspace()
+  try {
+    // The same error logged twice by one thread within a millisecond, in the error file.
+    const twice = { ...nullError('2026-11-26 11:00:00.000 GMT'), file: 'error-blade0-1-appserver-20261126.log' }
+    const { worker } = await mountPiece(hostFor(root), b2cAnswering(() => ({ entries: [twice, twice] })))
+    const list = await readNow(worker, { role: 'sandbox' })
+    assert.equal(list.rows.length, 1)
+    assert.equal(list.rows[0].count, 2, 'one call, two entries')
+    await worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+/** A b2c that holds every `logs get` and `logs list` until the test answers it. */
+function holdingLogs(pending: SpawnCall[]) {
+  return (call: SpawnCall) => {
+    if (call.args[0] === 'logs') pending.push(call)
+    else b2cAnswering()(call)
+  }
+}
+
+/** Answers the oldest held call as b2c would, with `LOGS_GET`'s entries of its files. */
+function answerHeld(pending: SpawnCall[]): void {
+  const call = pending.shift()
+  if (!call) throw new Error('no call held')
+  call.child.finish(0, JSON.stringify(call.args[1] === 'list' ? { count: 0, files: [] } : ofFilters(LOGS_GET, call.args)))
+}
+
+/** The dw.json of a sandbox whose entry of `configs` names the plain keys' own host: choosing it changes no host. */
+const ONE_HOST_DW = { ...INVENTED_DW, configs: [{ ...INVENTED_CONFIGS[0], name: 'alpha', hostname: INVENTED_DW.hostname }] }
+
+test('a sandbox chosen between two calls on the same host is dropped by the read itself: no further call, nothing recorded', async () => {
+  const root = makeWorkspace(JSON.stringify(ONE_HOST_DW))
+  try {
+    const pending: SpawnCall[] = []
+    let runner: B2c | null = null
+    const { worker, logsCalls, orca } = await mountPiece(hostFor(root), holdingLogs(pending), {}, (b2c) => (runner = b2c))
+    const before = await (runner as unknown as B2c).sandboxId({ configRoot: root })
+    await worker.request('errors.refresh', { role: 'sandbox' })
+    await until(() => pending.length === 1, 'the listing started')
+    answerHeld(pending)
+    await until(() => pending.length === 1, 'the first call started')
+    await (runner as unknown as B2c).chooseSandbox('alpha')
+    await settle()
+    assert.equal(await (runner as unknown as B2c).sandboxId({ configRoot: root }), before, 'the same host: the runner would not refuse')
+    answerHeld(pending)
+    await waitFor(() => !worker.host.data().storage['errors.asked.sandbox'], 'the read ended')
+    assert.equal(logsCalls().length, 1, 'no call after the change')
+    assert.equal(await orca().storage.get('errors.cursor.sandbox'), null)
+    assert.equal(seenFileOf(worker.host)?.roles?.sandbox, undefined, 'nothing recorded')
+    await worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a sandbox chosen, or another host in dw.json, while the files are listed drops the read with nothing said in the old list', async () => {
+  for (const change of ['choice', 'file'] as const) {
+    const root = makeWorkspace(JSON.stringify(INVENTED_DW_WITH_CONFIGS))
+    try {
+      const pending: SpawnCall[] = []
+      let runner: B2c | null = null
+      const { worker, logsCalls, orca } = await mountPiece(hostFor(root), holdingLogs(pending), {}, (b2c) => (runner = b2c))
+      await worker.request('errors.refresh', { role: 'sandbox' })
+      await until(() => pending.length === 1, 'the listing started')
+      if (change === 'choice') await (runner as unknown as B2c).chooseSandbox('alpha')
+      else writeFileSync(join(root, 'dw.json'), JSON.stringify({ ...INVENTED_DW_WITH_CONFIGS, hostname: 'moved-01.example.com' }))
+      await settle()
+      answerHeld(pending)
+      // A read with another host in its file reaches the runner, which refuses it.
+      for (let i = 0; i < 50 && pending.length > 0; i++) {
+        answerHeld(pending)
+        await settle()
+      }
+      await waitFor(() => !worker.host.data().storage['errors.asked.sandbox'], `${change}: the read ended`)
+      if (change === 'choice') assert.equal(logsCalls().length, 0, 'no call after the choice')
+      const status = (await orca().storage.get('errors.status.sandbox')) as { error?: string | null } | null
+      assert.equal(status?.error ?? null, null, `${change}: no problem said in the old sandbox’s list`)
+      assert.equal(await orca().storage.get('errors.cursor.sandbox'), null)
+      assert.equal(seenFileOf(worker.host)?.roles?.sandbox, undefined)
+      await worker.deactivate()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+})
+
+test('a read whose piece is disposed between two calls starts no further call and records nothing', async () => {
+  const root = makeWorkspace()
+  try {
+    const pending: SpawnCall[] = []
+    const { worker, logsCalls, orca } = await mountPiece(hostFor(root), holdingLogs(pending))
+    const storage = orca().storage
+    await worker.request('errors.refresh', { role: 'sandbox' })
+    await until(() => pending.length === 1, 'the listing started')
+    answerHeld(pending)
+    await until(() => pending.length === 1, 'the first call started')
+    await worker.deactivate()
+    answerHeld(pending)
+    await settle()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.equal(logsCalls().length, 1, 'no call after the dispose')
+    assert.equal(await storage.get('errors.cursor.sandbox'), null)
+    assert.equal(seenFileOf(worker.host), null, 'nothing recorded')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a read cut by a restart late in its longest run is still run again: RESUME_MS outlasts every call of a read', () => {
+  assert.ok(RESUME_MS > (LOG_FILES.length + 1) * READ_TIMEOUT_MS, 'the listing and one call per log file, each at its timeout')
 })

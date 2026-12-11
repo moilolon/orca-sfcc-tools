@@ -62,11 +62,13 @@ export const START_DELAY_MS = 5_000
  * starts. Orca restarts a development plugin's worker whenever a file of its folder is saved, so a
  * read that was running then never ended and moved nothing.
  */
-export const RESUME_MS = 10 * 60_000
+export const RESUME_MS = 15 * 60_000
 // How long each b2c call of a read may take. A read runs on its own, never inside a panel's
-// request (`errors.refresh` starts it and answers at once), so the two calls together may take
-// longer than a request may wait.
-const READ_TIMEOUT_MS = 90_000
+// request (`errors.refresh` starts it and answers at once), so its calls together (the listing,
+// then one per log file chosen: at most `LOG_FILES.length + 1`, seven, about ten and a half
+// minutes) may take longer than a request may wait. `RESUME_MS` stays longer than that, so a
+// read cut late in its run is still run again (a test holds it).
+export const READ_TIMEOUT_MS = 90_000
 /** Set in the piece's storage once its seen lists were copied to the data folder. */
 export const MIGRATED_KEY = 'seenMoved'
 /** The status bar item, declared in this piece's manifest. */
@@ -380,6 +382,21 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
     // the time a call starts is refused (`sandbox_changed`), and the read with it.
     const sandboxId = role === 'sandbox' ? ((await ctx.b2c.sandboxId({ configRoot })) ?? undefined) : undefined
     const options = { role, configRoot, timeoutMs: READ_TIMEOUT_MS, ...(sandboxId ? { sandboxId } : {}) }
+    // Before each call and after the last: a read whose piece was disposed, or whose sandbox was
+    // chosen again (what b2c read may be either one's), starts no further call and records
+    // nothing. Dropped, it writes nothing to the list's state either: the reason goes to the log.
+    const dropped = (): boolean => {
+      if (stopped) {
+        ctx.log(`the ${role} read was dropped: the piece stopped`)
+        return true
+      }
+      if (target.choice !== choices) {
+        ctx.log(`the ${role} read was dropped: another sandbox was chosen`)
+        return true
+      }
+      return false
+    }
+    if (dropped()) return
     // The files' sizes first: growth during the read then counts at the next one, never lost.
     let sizes: Map<string, { size: number; modified: number | null }> | null = null
     try {
@@ -391,20 +408,23 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
     // call that fails records nothing of the others and leaves the cursor where it was.
     const answers: unknown[] = []
     for (const args of readCalls(filters, since)) {
+      if (dropped()) return
       try {
         answers.push((await ctx.b2c.run(args, options)).json)
       } catch (error) {
         const code = error instanceof B2cError ? error.code : 'b2c_failed'
+        // The runner found another sandbox in the dw.json than the read began on: dropped, as a
+        // choice made meanwhile is, never said as the old list's problem.
+        if (code === 'sandbox_changed' || dropped()) {
+          ctx.log(`the ${role} read was dropped: ${code}`)
+          return
+        }
         ctx.log(`reading the ${role} log failed: ${code}`)
         await ctx.store.set(statusKey(list), { ...(await readStatus(list)), error: code })
         return
       }
-      // Another sandbox chosen while b2c read: what it read may be either one's, so none of it counts.
-      if (target.choice !== choices) {
-        ctx.log(`the ${role} read was dropped: another sandbox was chosen`)
-        return
-      }
     }
+    if (dropped()) return
     const { all, perCall } = mergeEntries(answers)
     // An entry at or before the newest one read from its own file was counted by an earlier read;
     // a file not read before has nothing counted since the read's start.
