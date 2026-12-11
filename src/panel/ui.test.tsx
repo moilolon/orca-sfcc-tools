@@ -545,6 +545,8 @@ test('TextField: its label, the field and Save on one line; the field and Save g
   let shown = await draw(() => <TextField label="Metadata location" value="origin/data/metadata" dirty saveLabel="Save" onChange={noop} onSave={(value) => saved.push(value)} />)
   const line = shown.tree()
   assert.ok(line && typeof line === 'object' && line.type === 'Row' && line.props?.wrap === true, 'one line that wraps')
+  // As close to its label as any control is, also once the field and Save wrap under it.
+  assert.equal(line.props?.gap, CONTROL_GAP)
   assert.deepEqual(line.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Text', 'Box'])
   // The field and its button are one box, which keeps a width of its own: when the line cannot
   // hold it beside the label, it goes under the label whole.

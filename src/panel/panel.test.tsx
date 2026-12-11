@@ -1440,7 +1440,8 @@ test('the setup view reads plainly: its sections, and one label per control, in 
   for (const locale of ['en', 'es'] as const) {
     const { sections, every, files, read: readLabel, where, option } = words[locale]
     panel = await mount(CORE, { host: hostSetting({ ...ALL_READY, settings: SETTINGS }).host, locale })
-    for (const title of sections) assert.ok(panel.find({ type: 'Collapsible', label: title }), `${locale}: ${title}`)    // The interval: one label above it, small and muted under the section's title; the select's
+    for (const title of sections) assert.ok(panel.find({ type: 'Collapsible', label: title }), `${locale}: ${title}`)
+    // The interval: one label above it, small and muted under the section's title; the select's
     // own is hidden.
     const select = panel.find({ type: 'Select', label: every })
     assert.equal(select?.props.labelHidden, true, locale)

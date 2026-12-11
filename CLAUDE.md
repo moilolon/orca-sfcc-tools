@@ -1353,7 +1353,8 @@ text characters (no `●`, `→` as a control, ASCII boxes).
 - **Words:** a label of 24 characters or fewer, a pill or a badge of one or two words, a section
   title of three, a notice title of a few words, a note of about 12 characters (`uploading…`, `3×`); a
   row's title, its pills and a field's label wrap, never cut; other long names (a subtitle, a
-  header's title) are cut by `truncate`, never by code. Monospace (`Code`) only for code, paths and code
+  header's title, the label and the text value of a `Control` beside it) are cut by `truncate`,
+  never by code. Monospace (`Code`) only for code, paths and code
   versions, inside a `Text` so it wraps. Every text in English and Spanish in the piece's
   `i18n.ts`; the Spanish one is often longer, so check it wraps.
 - **Never** a host, a path, a credential or a value of `dw.json`, in any block (the names of its

@@ -628,7 +628,7 @@ function SetupView({ sections, failed, locale, busy }: { sections: readonly Pane
   return (
     <Stack gap={VIEW_GAP}>
       <ViewHeader title={text('setup')} subtitle={workspace === undefined ? undefined : workspace ? workspace.name : text('activeNone')} actions={[refreshAction(busy)]} />
-      {failure ?<ErrorState title={text('errorTitle')} message={wordError(locale, failure)} retryLabel={text('tryAgain')} busy={busy} onRetry={() => void load()} /> : null}
+      {failure ? <ErrorState title={text('errorTitle')} message={wordError(locale, failure)} retryLabel={text('tryAgain')} busy={busy} onRetry={() => void load()} /> : null}
       {sections
         .filter((section) => failed.includes(section.id))
         .map((section) => (

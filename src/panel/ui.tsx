@@ -201,8 +201,10 @@ export function TextField({
   onChange: (value: string) => void
   onSave: (value: string) => void
 }) {
+  // The label is as close to its field as a label above a control: when the field and its button
+  // go under the label, they stay nearer to it than to the control before.
   const line = (
-    <Row align="center" gap="sm" wrap>
+    <Row align="center" gap={CONTROL_GAP} wrap>
       {controlLabel(label)}
       <Box direction="row" align="center" gap="xs" grow minWidth={FIELD_MIN_WIDTH}>
         <Box grow minWidth={0}>
