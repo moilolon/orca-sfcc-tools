@@ -46,9 +46,9 @@ const pending = atom<string | null>(null)
 const refused = atom<{ name: ActionName; code: string; workspaceId?: string } | null>(null)
 /** The workspace whose *Use* was pressed, waiting for the confirming *Deploy and upload*. */
 const chosen = atom<string | null>(null)
-/** The left-behind version whose row was pressed, waiting for the confirming *Delete version*. */
+/** The left-behind version whose delete was pressed, waiting for the confirming *Delete version*. */
 const chosenLeftover = atom<string | null>(null)
-/** The version that cannot be deleted whose row was pressed, waiting for the confirming *Forget version*. */
+/** The version that cannot be deleted whose forget was pressed, waiting for the confirming *Forget version*. */
 const chosenStuck = atom<string | null>(null)
 /** How many workspaces are drawn: a long list is paged. */
 const shownWorkspaces = atom(PAGE_SIZE)
@@ -313,8 +313,8 @@ function WorkspacesPart({ current, locale, ready, busy }: { current: SandboxStat
   )
 }
 
-/** The confirming button of a choice made by pressing a row, and its *Cancel*. */
-function Confirm({ label, icon, disabled, onConfirm, onCancel, locale }: { label: string; icon: 'delete' | 'close'; disabled: boolean; onConfirm: () => void; onCancel: () => void; locale: string }) {
+/** The confirming button of a choice made by a row's action, and its *Cancel*. */
+function Confirm({ label, icon, disabled, onConfirm, onCancel, locale }: { label: string; icon: 'delete' | 'remove'; disabled: boolean; onConfirm: () => void; onCancel: () => void; locale: string }) {
   return (
     <Actions>
       <Button size="xs" variant="solid" icon={icon} disabled={disabled} onPress={onConfirm}>
@@ -374,12 +374,14 @@ function LeftoversPart({ current, locale, ready, busy }: { current: SandboxStatu
 }
 
 /**
- * Queued versions whose workspace's dw.json is gone: never deleted with another file, so a person
- * may only forget one, by a press on its row and then on the confirming button. It may stay on its
- * sandbox.
+ * Queued versions whose workspace's dw.json is gone, or names another sandbox: never deleted with
+ * another file, so a person may only forget one, by its row's forget, a named icon at the row's end
+ * as a left-behind version's delete, and then the confirming button. It may stay on its sandbox, so
+ * its icon is a minus (`remove`), taking it off the list: never the bin of a delete, nor the cross
+ * that cancels or dismisses. Nothing leads a row, as in *Left behind*.
  */
 function StuckPart({ current, locale, busy }: { current: SandboxStatus; locale: string; busy: boolean }) {
-  const w = (key: SandboxMessageKey) => t(messages, locale, key)
+  const w = (key: SandboxMessageKey, vars?: Record<string, string | number>) => t(messages, locale, key, vars)
   const stuck = current.stuckDeletes ?? []
   if (stuck.length === 0) return null
   const picked = read(chosenStuck)
@@ -390,18 +392,16 @@ function StuckPart({ current, locale, busy }: { current: SandboxStatus; locale: 
         {stuck.slice(0, MAX_ROWS).map((version) => (
           <PlainRow
             key={version}
-            icon="close"
             title={version}
             pills={[{ label: w('noteConfigGone'), tone: 'attention' }]}
             current={picked === version}
-            disabled={busy}
-            onPress={() => set(chosenStuck, version)}
+            action={{ icon: 'remove', label: w('forgetTooltip', { name: version }), disabled: busy, onPress: () => set(chosenStuck, version) }}
           />
         ))}
       </PlainList>
       <NotShown total={stuck.length} locale={locale} />
       {chosenVersion !== null ? (
-        <Confirm label={w('forgetVersion')} icon="close" disabled={busy} onConfirm={() => void act('sandbox.dropDelete', chosenVersion)} onCancel={() => set(chosenStuck, null)} locale={locale} />
+        <Confirm label={w('forgetVersion')} icon="remove" disabled={busy} onConfirm={() => void act('sandbox.dropDelete', chosenVersion)} onCancel={() => set(chosenStuck, null)} locale={locale} />
       ) : (
         <Text size="sm" muted>
           {w('stuckGuidance')}
