@@ -16,7 +16,7 @@ import { createPanel, LABEL_MAX_CHARS, ORCA_LIMITS, SLOW_VIEW_MS, treeCost, VIEW
 import { CHECKS } from './checks'
 import { mergeScenarios, opensOwnView, READY_STATUS, viewOf as namedView } from './scenarios'
 import { SECTIONS } from './sections'
-import { Actions, Group, ListRow, NOTICE_MAX_CHARS, StateBadge } from './ui'
+import { Actions, Group, LABEL_COLUMN_MAX_PX, LABEL_GAP_PX, labelColumnWidth, labelTextWidth, ListRow, longestWord, NOTICE_MAX_CHARS, StateBadge } from './ui'
 import { BAR_KEY, SETUP_VIEW, viewBoxKey } from './views'
 import { orcaHost } from '../core/test-support'
 
@@ -87,23 +87,102 @@ const VIEWS = panelOver([
 // ---------------------------------------------------------------------------------------------
 // The setup view, alone while no piece is delivered
 
+/**
+ * The setup view's header: its title, the view's first text, and the subtitle beside it in the
+ * same box, as drawn.
+ */
+function headerOf(target: TestPanel): string[] {
+  const view = target.find({ testId: viewBoxKey(SETUP_VIEW) })
+  assert.ok(view, 'the setup view is drawn')
+  const texts = target.findAll({ type: 'Text' }).filter((item) => item.path.startsWith(`${view.path}/`))
+  assert.ok(texts.length > 0, 'the setup view has a header')
+  const box = texts[0].path.slice(0, texts[0].path.lastIndexOf('/') + 1)
+  return texts.filter((item) => item.path.startsWith(box) && !item.path.slice(box.length).includes('/')).map((item) => item.text)
+}
+
+/** The title of a row of the setup view (an environment, a piece), or null with no such row. */
+function rowOf(target: TestPanel, name: string) {
+  return target.find({ type: 'Text', text: name })
+}
+
+/** The path of the element that holds `path`'s element. */
+function parentPath(path: string): string {
+  return path.slice(0, path.lastIndexOf('/'))
+}
+
+/** What a row of the setup view says under its name (why it is not ready), or null with no row. */
+function reasonOf(target: TestPanel, name: string): unknown {
+  const title = rowOf(target, name)
+  if (!title) return null
+  // The row's body holds the line of its title and pills, then its subtitle.
+  const body = parentPath(parentPath(title.path))
+  const under = target.findAll({ type: 'Text' }).find((item) => parentPath(item.path) === body)
+  return under?.text
+}
+
+/** The pills on a row's own line, beside its title. */
+function pillsBeside(target: TestPanel, name: string): string[] {
+  const title = rowOf(target, name)
+  assert.ok(title, `a row for ${name}`)
+  const line = parentPath(title.path)
+  return target
+    .findAll({ type: 'Badge' })
+    .filter((badge) => badge.path.startsWith(`${line}/`))
+    .map((badge) => badge.text ?? '')
+}
+
+/** The line of a control on one line, from its label's path: the label stands in its column's box. */
+function fieldLine(labelPath: string): string {
+  return parentPath(parentPath(labelPath))
+}
+
+/** The least width of the label column a control's label stands in, or undefined when it has none. */
+function columnOf(target: TestPanel, label: Pick<NonNullable<ReturnType<TestPanel['find']>>, 'path'>): number | undefined {
+  const least = target.findAll({ type: 'Box' }).find((box) => box.path === parentPath(label.path))?.props.minWidth
+  // A row's body is a box of no least width (0), so its text may shrink: no column.
+  return typeof least === 'number' && least > 0 ? least : undefined
+}
+
+/** The refusal said under a control, found by the label it shows; undefined with none. */
+function refusalUnder(target: TestPanel, label: string): string | undefined {
+  const shown = target.find({ type: 'Text', text: label })
+  assert.ok(shown, `the label ${label} is drawn`)
+  const refusals = target.findAll({ type: 'Text' }).filter((item) => item.props.tone === 'danger')
+  // Under a control above, a value beside, or a control on one line (its label in a column): one,
+  // two or three levels up.
+  let holder = shown.path
+  for (let up = 0; up < 4; up++) {
+    holder = parentPath(holder)
+    const under = refusals.find((item) => parentPath(item.path) === holder)
+    if (under) return under.text
+  }
+  return undefined
+}
+
 test('with no piece delivered, the setup view is the whole panel and there is no bar', async () => {
   panel = await mount(CORE, { host: hostAnswering(FOUND), locale: 'en' })
   assert.deepEqual(barOf(panel), [])
-  assert.ok(panel.find({ type: 'Heading', text: 'Setup' }))
+  assert.deepEqual(headerOf(panel)[0], 'Setup')
   assert.ok(panel.find({ role: 'button', label: 'Refresh' }))
+  assert.equal(panel.find({ type: 'Heading' }), null, 'a header of the plugin’s, not a heading')
   assert.ok(panel.find({ text: 'Found, version 9.8.7' }))
-  assert.equal(panel.findAll({ text: 'Ready' }).length, 2)
-  assert.equal(panel.findAll({ text: 'Incomplete' }).length, 1)
-  assert.equal(panel.findAll({ text: 'Not configured' }).length, 1)
+  assert.equal(panel.findAll({ type: 'Badge', text: 'Ready' }).length, 2)
+  assert.equal(panel.findAll({ type: 'Badge', text: 'Incomplete' }).length, 1)
+  assert.equal(panel.findAll({ type: 'Badge', text: 'Not configured' }).length, 1)
   // An incomplete and an absent environment each say why, in a few words, under their name.
-  assert.ok(panel.find({ text: 'No usable credentials' }))
-  assert.ok(panel.find({ text: 'No host in dw.json' }))
-  // And one button checks again once dw.json is fixed.
-  assert.ok(panel.find({ type: 'Button', text: 'Check again' }))
-  for (const name of ['Sandbox', 'Development', 'Staging', 'Production']) assert.ok(panel.find({ text: name }), name)
+  assert.equal(reasonOf(panel, 'Staging'), 'No usable credentials')
+  assert.equal(reasonOf(panel, 'Production'), 'No host in dw.json')
+  assert.equal(reasonOf(panel, 'Sandbox'), undefined)
+  // The environments are rows of one line each, the state beside the name, their count in the
+  // section's title; checking again once dw.json is fixed is the header's refresh.
+  assert.ok(panel.find({ type: 'Collapsible', label: 'Environments (4)' }))
+  assert.equal(panel.find({ type: 'Button', text: 'Check again' }), null)
+  assert.deepEqual(
+    ['Sandbox', 'Development', 'Staging', 'Production'].map((name) => pillsBeside(panel!, name)),
+    [['Ready'], ['Ready'], ['Incomplete'], ['Not configured']]
+  )
   // A piece not delivered is not shown at all, and the empty list of pieces is not drawn.
-  for (const name of ['Errors', 'Debugger', 'Pieces', 'Coming']) assert.equal(panel.find({ text: name }), null, name)
+  for (const name of ['Errors', 'Debugger', /^Pieces/, 'Coming']) assert.equal(panel.find({ text: name }) ?? panel.find({ label: name }), null, String(name))
   assert.equal(panel.find({ text: /No dw\.json/ }), null)
   assert.equal(panel.find({ text: /could not start/ }), null)
   assert.deepEqual(panel.errors, [])
@@ -129,33 +208,36 @@ test('says the state of dw.json, the one file read, and points nowhere else for 
   assert.equal(panel.find({ text: /Ajustes, SFCC Tools|Fichero de Ajustes/ }), null)
 })
 
-test('says which workspace the plugin is on and why, in a few words, in both languages', async () => {
+test('says which workspace the plugin is on, in the header, and why, in a few words, in both languages', async () => {
   const on = (name: string, reason: 'uploading' | 'focused' | 'kept'): CoreStatus => ({ ...FOUND, workspace: { name, reason } })
   const cases = [
-    ['en', 'uploading', 'Working on', 'Why', 'It uploads'],
-    ['en', 'focused', 'Working on', 'Why', 'It is focused'],
-    ['en', 'kept', 'Working on', 'Why', 'Last with dw.json'],
-    ['es', 'uploading', 'Trabajando en', 'Motivo', 'Es el que sube'],
-    ['es', 'focused', 'Trabajando en', 'Motivo', 'Tiene el foco'],
-    ['es', 'kept', 'Trabajando en', 'Motivo', 'Último con dw.json']
+    ['en', 'uploading', 'Setup', 'Why', 'It uploads'],
+    ['en', 'focused', 'Setup', 'Why', 'It is focused'],
+    ['en', 'kept', 'Setup', 'Why', 'Last with dw.json'],
+    ['es', 'uploading', 'Configuración', 'Motivo', 'Es el que sube'],
+    ['es', 'focused', 'Configuración', 'Motivo', 'Tiene el foco'],
+    ['es', 'kept', 'Configuración', 'Motivo', 'Último con dw.json']
   ] as const
-  for (const [locale, reason, label, why, words] of cases) {
+  for (const [locale, reason, title, why, words] of cases) {
     panel = await mount(CORE, { host: hostAnswering(on('garden-shop-fix', reason)), locale })
-    assert.ok(panel.find({ text: label }), `${locale} ${reason}`)
-    assert.ok(panel.find({ text: 'garden-shop-fix' }))
+    assert.deepEqual(headerOf(panel), [title, 'garden-shop-fix'], `${locale} ${words}`)
+    assert.ok(panel.find({ type: 'Collapsible', label: 'Workspace' }), 'the section that was dw.json file')
     assert.ok(panel.find({ text: why }))
-    assert.ok(panel.find({ text: words }), `${locale} ${reason}`)
+    assert.ok(panel.find({ text: words }), `${locale} ${words}`)
     assert.deepEqual(panel.errors, [])
     panel.unmount()
   }
-  // No workspace at all: said in a word, with no reason.
+  // No workspace at all: said in the header, with no reason.
   panel = await mount(CORE, { host: hostAnswering({ ...FOUND, workspace: null }), locale: 'en' })
-  assert.ok(panel.find({ text: 'None' }))
+  assert.deepEqual(headerOf(panel), ['Setup', 'No workspace'])
   assert.equal(panel.find({ text: 'Why' }), null)
   panel.unmount()
-  // A worker that does not say: neither row.
+  panel = await mount(CORE, { host: hostAnswering({ ...FOUND, workspace: null }), locale: 'es' })
+  assert.deepEqual(headerOf(panel), ['Configuración', 'Ningún workspace'])
+  panel.unmount()
+  // A worker that does not say: no subtitle, no reason.
   panel = await mount(CORE, { host: hostAnswering(FOUND), locale: 'en' })
-  assert.equal(panel.find({ text: 'Working on' }), null)
+  assert.deepEqual(headerOf(panel), ['Setup'])
   assert.equal(panel.find({ text: 'Why' }), null)
 })
 
@@ -170,7 +252,8 @@ test('says when b2c is missing, and why, pointing at its path; and that there is
   assert.equal(panel.findAll({ text: 'Not configured' }).length, 4)
   // Each problem is a compact notice with one button: no paragraph.
   assert.equal(panel.findAll({ type: 'Callout' }).length, 2)
-  assert.equal(panel.findAll({ type: 'Button', text: 'Check again' }).length, 3)
+  // One button per notice; the header's refresh checks the environments again.
+  assert.equal(panel.findAll({ type: 'Button', text: 'Check again' }).length, 2)
   // Without a file, four absences need no reason of their own.
   assert.equal(panel.find({ text: 'No host in dw.json' }), null)
   assert.equal(panel.find({ text: 'No usable credentials' }), null)
@@ -190,20 +273,22 @@ test('says a dw.json that is not JSON cannot be read, instead of four silent abs
 
 test('in Spanish', async () => {
   panel = await mount(CORE, { host: hostAnswering(MISSING), locale: 'es' })
-  assert.ok(panel.find({ type: 'Heading', text: 'Configuración' }))
+  assert.deepEqual(headerOf(panel), ['Configuración'])
   assert.equal(panel.findAll({ text: 'No encontrado' }).length, 2)
   assert.ok(panel.find({ text: /^No se ha encontrado el CLI b2c\. Instálalo/ }))
-  assert.equal(panel.findAll({ text: 'Sin configurar' }).length, 4)
+  assert.equal(panel.findAll({ type: 'Badge', text: 'Sin configurar' }).length, 4)
   assert.match(panel.summary().join('\n'), /No hay dw\.json/)
-  assert.ok(panel.find({ text: 'Desarrollo' }))
+  assert.deepEqual(pillsBeside(panel, 'Desarrollo'), ['Sin configurar'])
+  assert.ok(panel.find({ type: 'Button', text: 'Comprobar' }))
   panel.unmount()
   panel = await mount(CORE, { host: hostAnswering(FOUND), locale: 'es' })
-  assert.equal(panel.findAll({ text: 'Listo' }).length, 2)
-  assert.equal(panel.findAll({ text: 'Incompleto' }).length, 1)
-  assert.equal(panel.findAll({ text: 'Sin configurar' }).length, 1)
-  assert.ok(panel.find({ text: 'Sin credenciales válidas' }))
-  assert.ok(panel.find({ text: 'Sin host en dw.json' }))
-  assert.ok(panel.find({ type: 'Button', text: 'Comprobar' }))
+  assert.equal(panel.findAll({ type: 'Badge', text: 'Listo' }).length, 2)
+  assert.equal(panel.findAll({ type: 'Badge', text: 'Incompleto' }).length, 1)
+  assert.equal(panel.findAll({ type: 'Badge', text: 'Sin configurar' }).length, 1)
+  assert.equal(reasonOf(panel, 'Staging'), 'Sin credenciales válidas')
+  assert.equal(reasonOf(panel, 'Producción'), 'Sin host en dw.json')
+  assert.ok(panel.find({ role: 'button', label: 'Actualizar' }))
+  assert.ok(panel.find({ type: 'Collapsible', label: 'Entornos (4)' }))
 })
 
 test('words a host error, a timeout included, and offers to try again', async () => {
@@ -287,13 +372,26 @@ test('the bar holds one view per delivered piece that has one, then the setup vi
 test('the setup view lists the delivered pieces discreetly, those with no view included', async () => {
   panel = await mount(VIEWS, { host: hostAnswering(FOUND), locale: 'en' })
   await pick(panel, 'setup')
-  assert.ok(panel.find({ text: 'Pieces' }))
-  for (const name of ['ISML', 'Sandbox and upload', 'Errors']) assert.ok(panel.find({ text: name }), name)
-  assert.equal(panel.findAll({ text: 'Available' }).length, 3)
-  assert.equal(panel.find({ text: 'Debugger' }), null)
+  assert.ok(panel.find({ type: 'Collapsible', label: 'Pieces (3)' }))
+  // Each on one line, its state beside its name.
+  for (const name of ['ISML', 'Sandbox and upload', 'Errors']) assert.deepEqual(pillsBeside(panel, name), ['Available'], name)
+  assert.equal(panel.findAll({ type: 'Badge', text: 'Available' }).length, 3)
+  assert.equal(panel.find({ label: 'Debugger' }), null)
+  // Each led by its own icon, as its button in the bar, which opens its view the same way; a piece
+  // with no view draws its icon disabled. No state mark: the pill says the state once.
+  const bar = Object.fromEntries(panel.findAll({ type: 'Button' }).filter((button) => button.props.icon).map((button) => [button.text, button.props.icon]))
+  for (const name of ['Sandbox and upload', 'Errors']) {
+    const icon = panel.find({ type: 'IconButton', label: `Open ${name}` })
+    assert.deepEqual([icon?.props.icon, icon?.disabled], [bar[name], false], name)
+  }
+  assert.deepEqual([panel.find({ type: 'IconButton', label: 'ISML' })?.disabled], [true])
+  assert.equal(panel.find({ type: 'Spinner' }), null)
   // The setup itself is there, b2c's version with it; the status line does not repeat the version.
   assert.ok(panel.find({ text: 'Found, version 9.8.7' }))
   assert.equal(panel.find({ text: 'b2c 9.8.7' }), null)
+  await panel.press({ role: 'button', label: 'Open Errors' })
+  assert.equal(panel.persisted.plugin.view, 'errors')
+  assert.ok(panel.find({ text: 'Errors body' }), 'the piece’s view is open')
 })
 
 test('the last view is remembered, and one that no longer exists falls back to the setup view', async () => {
@@ -628,7 +726,7 @@ test('which views the bar holds comes from the sections, not from the panel', as
   const module = panelOver([{ ...viewOf('sandbox', 'Sandbox and upload', 'Sandbox y subida'), hasView: false }, stub('errors', 'Errors', 'Errores')])
   panel = await mount(module, { host: hostAnswering(FOUND), locale: 'en' })
   assert.deepEqual(barOf(panel), [])
-  assert.ok(panel.find({ text: 'Sandbox and upload' }))
+  assert.deepEqual(pillsBeside(panel, 'Sandbox and upload'), ['Available'])
   assert.equal(panel.findAll({ text: 'Available' }).length, 1)
   assert.equal(panel.find({ text: 'Sandbox and upload body' }), null, 'a piece with no view is never drawn')
 })
@@ -1029,7 +1127,7 @@ test('a sandbox chosen that the file no longer lists is said, with one button ba
     const { host, asked } = hostChoosing(['alpha', 'beta'], 'gamma')
     panel = await mount(CORE, { host, locale })
     assert.ok(panel.summary().join('\n').includes(title), `${locale}: the notice`)
-    assert.ok(panel.find({ text: reason }), `${locale}: the sandbox row says why`)
+    assert.equal(reasonOf(panel, 'Sandbox'), reason, `${locale}: the sandbox row says why`)
     await panel.press({ type: 'Button', text: button })
     assert.deepEqual(asked, [{ name: null }])
     assert.ok(!panel.summary().join('\n').includes(title), `${locale}: the answer is drawn`)
@@ -1188,18 +1286,23 @@ test('the settings as they come: a control that fits each, with today’s defaul
   const options = panel.find({ type: 'Select', label: 'Read errors' })?.props.options as { value: string; label: string }[]
   assert.deepEqual(options.map((option) => [option.value, option.label]), [
     ['0', 'Only when asked'],
-    ['5', 'Every 5 minutes'],
-    ['15', 'Every 15 minutes'],
-    ['30', 'Every 30 minutes'],
-    ['60', 'Every 60 minutes']
+    ['5', '5 minutes'],
+    ['15', '15 minutes'],
+    ['30', '30 minutes'],
+    ['60', '60 minutes']
   ])
   const checked = (label: string) => panel?.find({ type: 'Checkbox', label })?.props.checked
   assert.deepEqual(
-    ['Errors', 'Custom errors', 'Fatal', 'Custom fatal', 'Named loggers'].map(checked),
+    ['System errors', 'Custom errors', 'Fatal', 'Custom fatal', 'Named loggers'].map(checked),
     [true, true, false, false, false]
   )
-  assert.equal(panel.find({ type: 'Switch', label: 'Read metadata ref' })?.props.checked, true)
-  assert.equal(panel.find({ type: 'Input', label: 'Metadata git ref' })?.props.value, 'origin/data/metadata')
+  const reads = panel.find({ type: 'Select', label: 'Read metadata' })
+  assert.equal(reads?.props.value, 'read')
+  assert.deepEqual((reads?.props.options as { value: string; label: string }[]).map((option) => [option.value, option.label]), [
+    ['read', 'Read'],
+    ['skip', 'Do not read']
+  ])
+  assert.equal(panel.find({ type: 'Input', label: 'Metadata location' })?.props.value, 'origin/data/metadata')
   // Folded: the suffixes are under a title, not drawn.
   assert.equal(panel.find({ type: 'Collapsible', label: 'Key suffixes' })?.props.open, false)
   // b2c is found and no path is set: no field for it.
@@ -1228,7 +1331,7 @@ test('the folded key suffixes open to three fields, and the open state is kept',
 test('a text field keeps its value on Enter or Save, never on each key', async () => {
   const { host, sent } = hostSetting({ ...ALL_READY, settings: SETTINGS })
   panel = await mount(CORE, { host, locale: 'en' })
-  const field = { type: 'Input', label: 'Metadata git ref' }
+  const field = { type: 'Input', label: 'Metadata location' }
   await panel.type(field, 'origin/dev', { replace: true })
   assert.deepEqual(sent, [], 'typing sends nothing')
   assert.equal(panel.find(field)?.props.value, 'origin/dev')
@@ -1252,32 +1355,38 @@ test('a refused value leaves the control on the value kept, and says why under i
   ] as const) {
     const { host, sent } = hostSetting({ ...ALL_READY, settings: SETTINGS }, (key) => (key === 'metadataRef' ? 'ref_invalid' : key === 'errorsInterval' ? 'interval_invalid' : null))
     panel = await mount(CORE, { host, locale })
-    const field = { type: 'Input', label: locale === 'es' ? 'Ref git de metadatos' : 'Metadata git ref' }
+    const field = { type: 'Input', label: locale === 'es' ? 'Ubicación de metadatos' : 'Metadata location' }
     await panel.type(field, 'no good', { replace: true, submit: true })
     assert.deepEqual(sent, [{ key: 'metadataRef', value: 'no good' }])
     assert.equal(panel.find(field)?.props.value, 'origin/data/metadata', 'back on the value kept')
-    assert.equal(panel.find({ type: 'Field', label: field.label })?.props.error, words)
+    assert.equal(refusalUnder(panel, field.label), words)
     // A choice refused goes back too, its refusal said in one line under it.
     await panel.select({ type: 'Select', label: locale === 'es' ? 'Leer errores' : 'Read errors' }, '5')
     assert.equal(panel.find({ type: 'Select' })?.props.value, '0')
-    assert.ok(panel.find({ text: locale === 'es' ? 'Ese intervalo no se ofrece.' : 'That interval is not offered.' }))
+    assert.equal(refusalUnder(panel, locale === 'es' ? 'Leer errores' : 'Read errors'), locale === 'es' ? 'Ese intervalo no se ofrece.' : 'That interval is not offered.')
     assert.deepEqual(panel.errors, [])
     panel.unmount()
   }
   panel = undefined
 })
 
-test('the log files are checkboxes; the switch turns the metadata ref off and keeps the ref', async () => {
+test('the log files are checkboxes; Do not read turns the metadata ref off and keeps the ref', async () => {
   const { host, sent } = hostSetting({ ...ALL_READY, settings: SETTINGS })
   panel = await mount(CORE, { host, locale: 'en' })
   await panel.toggle({ type: 'Checkbox', label: 'Named loggers' })
   assert.deepEqual(sent.at(-1), { key: 'errorsFilter', value: ['error', 'customerror', 'custom-'] })
-  await panel.toggle({ type: 'Checkbox', label: 'Errors' })
+  await panel.toggle({ type: 'Checkbox', label: 'System errors' })
   assert.deepEqual(sent.at(-1), { key: 'errorsFilter', value: ['customerror', 'custom-'] })
-  await panel.toggle({ type: 'Switch', label: 'Read metadata ref' })
+  await panel.select({ type: 'Select', label: 'Read metadata' }, 'skip')
   assert.deepEqual(sent.at(-1), { key: 'readMetadataRef', value: false })
-  assert.equal(panel.find({ type: 'Switch' })?.props.checked, false)
-  assert.equal(panel.find({ type: 'Input', label: 'Metadata git ref' })?.props.value, 'origin/data/metadata', 'the ref is kept while off')
+  assert.equal(panel.find({ type: 'Select', label: 'Read metadata' })?.props.value, 'skip')
+  assert.equal(panel.find({ type: 'Input', label: 'Metadata location' })?.props.value, 'origin/data/metadata', 'the ref is kept while not read')
+  // Choosing what is already chosen sends nothing.
+  const count = sent.length
+  await panel.select({ type: 'Select', label: 'Read metadata' }, 'skip')
+  assert.equal(sent.length, count)
+  await panel.select({ type: 'Select', label: 'Read metadata' }, 'read')
+  assert.deepEqual(sent.at(-1), { key: 'readMetadataRef', value: true })
   await panel.select({ type: 'Select', label: 'Read errors' }, '30')
   assert.deepEqual(sent.at(-1), { key: 'errorsInterval', value: 30 })
   assert.deepEqual(panel.errors, [])
@@ -1296,7 +1405,7 @@ test('b2c not found: a field for its path, empty and with no example path; the p
   assert.equal(panel.find(field)?.props.value, '~/tools/b2c', 'the path the person saved, editable in its field')
   // Refused: why, by its code; the field back on the path saved, nothing of the value echoed.
   await panel.type(field, '/opt/bad\tpath', { replace: true, submit: true })
-  assert.equal(panel.find({ type: 'Field', label: 'b2c path' })?.props.error, 'That path is too long or holds a control character.')
+  assert.equal(refusalUnder(panel, 'b2c path'), 'That path is too long or holds a control character.')
   assert.equal(panel.find(field)?.props.value, '~/tools/b2c')
   assert.ok(!JSON.stringify(panel.tree()).includes('bad'), 'the refusal does not echo the value')
   // Emptied and saved: back to b2c on PATH.
@@ -1359,16 +1468,148 @@ test('b2c still being read is said as checking: no chip, no attention, no notice
   panel = undefined
 })
 
-test('the interval of the error reads is labelled Read errors, in both languages', async () => {
-  for (const [locale, label] of [
-    ['en', 'Read errors'],
-    ['es', 'Leer errores']
-  ] as const) {
+test('the setup view reads plainly: its sections, and one label per control, in both languages', async () => {
+  const words = {
+    en: { sections: ['Workspace', 'Environments (4)', 'Key suffixes', 'b2c CLI', 'Errors', 'Analysis'], every: 'Read errors', files: 'Log files', read: 'Read metadata', options: ['Read', 'Do not read'], where: 'Metadata location', option: '15 minutes' },
+    es: { sections: ['Workspace', 'Entornos (4)', 'Sufijos de las claves', 'CLI b2c', 'Errores', 'Análisis'], every: 'Leer errores', files: 'Ficheros de log', read: 'Leer metadatos', options: ['Leer', 'No leer'], where: 'Ubicación de metadatos', option: '15 minutos' }
+  } as const
+  for (const locale of ['en', 'es'] as const) {
+    const { sections, every, files, read: readLabel, options: readOptions, where, option } = words[locale]
     panel = await mount(CORE, { host: hostSetting({ ...ALL_READY, settings: SETTINGS }).host, locale })
-    assert.ok(panel.find({ type: 'Select', label }), locale)
+    for (const title of sections) assert.ok(panel.find({ type: 'Collapsible', label: title }), `${locale}: ${title}`)
+    // The interval: one label beside it on its line, small and muted under the section's title; the select's
+    // own is hidden.
+    const select = panel.find({ type: 'Select', label: every })
+    assert.equal(select?.props.labelHidden, true, locale)
+    for (const label of [every, files, readLabel, where]) {
+      const shown = panel.find({ type: 'Text', text: label })
+      assert.deepEqual([shown?.props.size, shown?.props.muted], ['sm', true], `${locale}: ${label}`)
+    }
+    assert.equal(panel.find({ type: 'Field' }), null, `${locale}: no label as heavy as a section's title`)
+    assert.ok((select?.props.options as { label: string }[]).some((item) => item.label === option), locale)
+    // The metadata ref: a choice under its label, as the interval (Orca's switch always draws its
+    // own label, heavy and bright), its own label hidden; no switch. Then a field on one line with
+    // its label and Save.
+    const reads = panel.find({ type: 'Select', label: readLabel })
+    assert.equal(reads?.props.labelHidden, true, locale)
+    assert.deepEqual((reads?.props.options as { label: string }[]).map((item) => item.label), [...readOptions], locale)
+    assert.equal(panel.find({ type: 'Switch' }), null, locale)
+    const input = panel.find({ type: 'Input', label: where })
+    const line = fieldLine(panel.find({ type: 'Text', text: where })!.path)
+    assert.ok(input?.path.startsWith(`${line}/`), `${locale}: the field beside its label`)
+    assert.ok(panel.findAll({ type: 'Button' }).some((button) => button.path.startsWith(`${line}/`)), `${locale}: Save beside it`)
+    assert.deepEqual(panel.errors, [])
+    assert.deepEqual(panel.refusals, [])
     panel.unmount()
   }
   panel = undefined
+})
+
+test('a row’s name and state, and a field’s label, wrap when narrow and are never cut, in both languages', async () => {
+  // Every state an environment can be in, a piece that did not start, and the b2c path's field.
+  const status: CoreStatus = {
+    ...FOUND,
+    b2c: { found: false, version: null, reason: 'b2c_not_found' },
+    instances: { sandbox: 'ready', development: 'incomplete', staging: 'absent', production: 'incomplete' },
+    settings: SETTINGS
+  }
+  for (const locale of ['en', 'es'] as const) {
+    const notStarted: PanelSection = { ...stub('errors', 'Errors', 'Errores'), hasView: false, setup: () => { throw new Error('broken') } }
+    panel = await mount(panelOver([viewOf('sandbox', 'Sandbox and upload', 'Sandbox y subida'), notStarted]), {
+      host: hostSetting(status).host,
+      locale,
+      persisted: { plugin: { view: 'setup', setupSuffixesOpen: true } }
+    })
+    const rows = locale === 'es' ? ['Sandbox', 'Desarrollo', 'Staging', 'Producción', 'Sandbox y subida', 'Errores'] : ['Sandbox', 'Development', 'Staging', 'Production', 'Sandbox and upload', 'Errors']
+    for (const name of rows) {
+      const title = rowOf(panel, name)
+      assert.ok(title, `${locale}: ${name}`)
+      assert.notEqual(title.props.truncate, true, `${locale}: ${name} is never cut`)
+      const linePath = parentPath(title.path)
+      const drawnRows = panel.findAll({ type: 'Row' })
+      const titleLine = drawnRows.find((row) => row.path === linePath)
+      assert.equal(titleLine?.props.wrap, true, `${locale}: ${name}'s line wraps, its state going under it`)
+      assert.equal(pillsBeside(panel, name).length, 1, `${locale}: ${name} has its state on its line`)
+    }
+    for (const badge of panel.findAll({ type: 'Badge' })) assert.notEqual(badge.props.truncate, true)
+    // An environment's row leads with nothing: its state is said once, by its pill, never by a mark
+    // with no words beside it.
+    assert.ok(panel.findAll({ type: 'Badge' }).every((badge) => badge.text !== ''), `${locale}: no mark without words`)
+    const labels = locale === 'es' ? ['Desarrollo', 'Staging', 'Producción', 'Ubicación de metadatos', 'Ruta de b2c'] : ['Development', 'Staging', 'Production', 'Metadata location', 'b2c path']
+    for (const label of labels) {
+      const input = panel.find({ type: 'Input', label })
+      assert.ok(input, `${locale}: the field ${label}`)
+      const shown = panel.findAll({ type: 'Text', text: label }).find((item) => input.path.startsWith(`${fieldLine(item.path)}/`))
+      assert.ok(shown, `${locale}: ${label} beside its field`)
+      assert.notEqual(shown.props.truncate, true, `${locale}: ${label} is never cut`)
+    }
+    assert.deepEqual(panel.refusals, [])
+    panel.unmount()
+  }
+  panel = undefined
+})
+
+test('every control on one line of the setup view shares one label column, as wide as the longest of their labels in the language drawn', async () => {
+  const status: CoreStatus = { ...ALL_READY, b2c: { found: false, version: null, reason: 'b2c_not_found' }, settings: SETTINGS }
+  const words = {
+    en: { suffixes: ['Development', 'Staging', 'Production'], every: 'Read errors', files: 'Log files', read: 'Read metadata', where: 'Metadata location', path: 'b2c path' },
+    es: { suffixes: ['Desarrollo', 'Staging', 'Producción'], every: 'Leer errores', files: 'Ficheros de log', read: 'Leer metadatos', where: 'Ubicación de metadatos', path: 'Ruta de b2c' }
+  } as const
+  for (const locale of ['en', 'es'] as const) {
+    const { suffixes, every, files, read: readLabel, where, path } = words[locale]
+    panel = await mount(CORE, { host: hostSetting(status).host, locale, persisted: { plugin: { view: 'setup', setupSuffixesOpen: true } } })
+    // The label of a control, found as the one whose line holds that control.
+    const labelOf = (label: string, type: 'Input' | 'Select') => {
+      const control = panel!.find({ type, label })
+      assert.ok(control, `${locale}: the ${type} ${label}`)
+      const shown = panel!.findAll({ type: 'Text', text: label }).find((item) => control.path.startsWith(`${fieldLine(item.path)}/`))
+      assert.ok(shown, `${locale}: ${label} on one line with its ${type}`)
+      return shown
+    }
+    const columnOfControl = (label: string, type: 'Input' | 'Select') => columnOf(panel!, labelOf(label, type))
+    // One column down the whole view: the suffixes, Read errors, Read metadata, Metadata location
+    // and the b2c path all start at one place, the longest label's (at the cap, in both languages).
+    const one = labelColumnWidth([...suffixes, every, readLabel, where, path])
+    assert.equal(one, LABEL_COLUMN_MAX_PX, locale)
+    const columns = [...suffixes.map((label) => columnOfControl(label, 'Input')), columnOfControl(every, 'Select'), columnOfControl(readLabel, 'Select'), columnOfControl(where, 'Input'), columnOfControl(path, 'Input')]
+    assert.deepEqual(columns, columns.map(() => one), locale)
+    // Log files keeps its label above its checkboxes.
+    const filesLabel = panel.find({ type: 'Text', text: files })
+    assert.ok(filesLabel)
+    assert.equal(columnOf(panel, filesLabel), undefined, `${locale}: ${files} above its checkboxes`)
+    // The column's box grows no wider than the cap, so a label past it wraps at its spaces.
+    const boxes = panel.findAll({ type: 'Box' }).filter((box) => box.props.minWidth === one)
+    assert.equal(boxes.length, 7, locale)
+    for (const box of boxes) assert.equal(box.props.maxWidth, LABEL_COLUMN_MAX_PX, locale)
+    // Every label in the column fits it on its estimate, or is one of several words past the cap,
+    // which wraps at its spaces: either way its longest word fits, so no word can break.
+    const columned = panel.findAll({ type: 'Text' }).filter((item) => columnOf(panel!, item) !== undefined)
+    assert.equal(columned.length, 7, locale)
+    for (const label of columned) {
+      const room = (columnOf(panel, label) as number) - LABEL_GAP_PX
+      assert.ok(labelTextWidth(longestWord(label.text)) <= room, `${locale}: the longest word of ${label.text} fits`)
+      assert.ok(labelTextWidth([...label.text].length) <= room || /\s/.test(label.text), `${locale}: ${label.text} fits, or wraps at a space`)
+    }
+    assert.deepEqual(panel.warnings, [])
+    panel.unmount()
+  }
+  panel = undefined
+})
+
+test('a section of the setup view folds, and stays folded the next time the panel opens', async () => {
+  panel = await mount(CORE, { host: hostSetting({ ...ALL_READY, settings: SETTINGS }).host, locale: 'en' })
+  assert.ok(panel.find({ type: 'Select', label: 'Read metadata' }))
+  await panel.toggle({ type: 'Collapsible', label: 'Analysis' })
+  assert.equal(panel.find({ type: 'Collapsible', label: 'Analysis' })?.props.open, false)
+  assert.equal(panel.find({ type: 'Select', label: 'Read metadata' }), null, 'folded away')
+  assert.deepEqual(panel.persisted.plugin.setupFolded, { analysis: true })
+  panel.unmount()
+  panel = await mount(CORE, { host: hostSetting({ ...ALL_READY, settings: SETTINGS }).host, locale: 'en', persisted: { plugin: { setupFolded: { analysis: true } } } })
+  assert.equal(panel.find({ type: 'Collapsible', label: 'Analysis' })?.props.open, false)
+  // The others are open.
+  assert.ok(panel.find({ type: 'Collapsible', label: 'Errors' })?.props.open)
+  await panel.toggle({ type: 'Collapsible', label: 'Analysis' })
+  assert.ok(panel.find({ type: 'Select', label: 'Read metadata' }))
 })
 
 test('the scenarios draw no example path: b2c not found draws its field empty, and a saved path is a plain fixture', async () => {
@@ -1391,10 +1632,10 @@ test('with no project and no dw.json, the settings say they are not kept, and ca
   panel = await mount(CORE, { host: hostSetting({ ...ALL_READY, settings: { ...SETTINGS, kept: false } }).host, locale: 'en' })
   assert.ok(panel.find({ text: 'No project or dw.json: these values are not kept.' }))
   for (const query of [
-    { type: 'Input', label: 'Metadata git ref' },
+    { type: 'Input', label: 'Metadata location' },
     { type: 'Select', label: 'Read errors' },
-    { type: 'Checkbox', label: 'Errors' },
-    { type: 'Switch', label: 'Read metadata ref' }
+    { type: 'Checkbox', label: 'System errors' },
+    { type: 'Select', label: 'Read metadata' }
   ]) {
     assert.equal(panel.find(query)?.disabled, true, query.label)
   }
@@ -1429,7 +1670,7 @@ test('review fault 3: a write carries the token of the project shown; refused fo
     }
   })
   panel = await mount(CORE, { host, locale: 'en' })
-  const field = { type: 'Input', label: 'Metadata git ref' }
+  const field = { type: 'Input', label: 'Metadata location' }
   await panel.type(field, 'origin/shop', { replace: true })
   // Another project is worked on now, its worktree also called `main`.
   current = { ...current, settings: { ...SETTINGS, token: 'token-outlet', values: { ...DEFAULT_VALUES, metadataRef: 'origin/outlet' } } }
@@ -1439,7 +1680,7 @@ test('review fault 3: a write carries the token of the project shown; refused fo
   assert.deepEqual((sent[0].params as { input: unknown }).input, { key: 'metadataRef', value: 'origin/shop', token: 'token-shop' })
   assert.equal(statusReads, before + 1, 'the setup is read again')
   assert.equal(panel.find(field)?.props.value, 'origin/outlet', 'the outlet’s own value, nothing typed for the shop')
-  assert.equal(panel.find({ type: 'Field', label: 'Metadata git ref' })?.props.error, undefined)
+  assert.equal(refusalUnder(panel, 'Metadata location'), undefined)
   assert.deepEqual(panel.errors, [])
 })
 
@@ -1447,7 +1688,7 @@ test('review fault 3: what was typed belongs to the scope shown: a setup of anot
   let current: CoreStatus = { ...ALL_READY, workspace: { name: 'main', reason: 'focused' }, settings: SETTINGS }
   const host = orcaHost({ capabilities: CAPABILITIES, requests: { 'core.status': () => current } })
   panel = await mount(CORE, { host, locale: 'en' })
-  const field = { type: 'Input', label: 'Metadata git ref' }
+  const field = { type: 'Input', label: 'Metadata location' }
   await panel.type(field, 'origin/typed', { replace: true })
   current = { ...current, settings: { ...SETTINGS, token: 'token-outlet' } }
   await panel.press({ role: 'button', label: 'Refresh' })
@@ -1459,13 +1700,17 @@ test('review fault 5: every label of the settings fits a label, 24 characters, i
   for (const locale of ['en', 'es']) {
     panel = await mount(CORE, { host: hostSetting(status).host, locale, persisted: { plugin: { setupSuffixesOpen: true } } })
     const labels: string[] = []
-    for (const type of ['Input', 'Select', 'Switch', 'Checkbox', 'Collapsible', 'Field']) {
+    for (const type of ['Input', 'Select', 'Switch', 'Checkbox', 'Collapsible']) {
       for (const element of panel.findAll({ type })) {
         if (element.label) labels.push(element.label)
         for (const option of (element.props.options as { label: string }[] | undefined) ?? []) labels.push(option.label)
       }
     }
     for (const button of panel.findAll({ type: 'Button' })) if (button.text) labels.push(button.text)
+    // The one label no control repeats as its own: the log files' list's.
+    const files = panel.find({ type: 'Text', text: locale === 'es' ? 'Ficheros de log' : 'Log files' })
+    assert.ok(files?.text, `${locale}: the log files' label`)
+    labels.push(files.text)
     assert.ok(labels.length >= 20, `${locale}: ${labels.length} labels`)
     for (const label of labels) assert.ok(label.length <= LABEL_MAX_CHARS, `${locale} "${label}": ${label.length} characters`)
     panel.unmount()
@@ -1492,7 +1737,7 @@ test('review round 2: settings that cannot be changed now say why in one line, w
     panel = await mount(CORE, { host, locale })
     assert.ok(panel.find({ text: line }), locale)
     assert.ok(line.length <= NOTICE_MAX_CHARS)
-    assert.equal(panel.find({ type: 'Input', label: locale === 'es' ? 'Ref git de metadatos' : 'Metadata git ref' })?.disabled, true)
+    assert.equal(panel.find({ type: 'Input', label: locale === 'es' ? 'Ubicación de metadatos' : 'Metadata location' })?.disabled, true)
     const before = reads
     await panel.press({ type: 'Button', text: recheck })
     assert.equal(reads, before + 1, 'asked again')
