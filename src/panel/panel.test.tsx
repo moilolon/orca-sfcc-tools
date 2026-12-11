@@ -100,10 +100,50 @@ function headerOf(target: TestPanel): string[] {
   return texts.filter((item) => item.path.startsWith(box) && !item.path.slice(box.length).includes('/')).map((item) => item.text)
 }
 
-/** What an environment's row of the setup view says under its name, or null with no row. */
+/** The title of a row of the setup view (an environment, a piece), or null with no such row. */
+function rowOf(target: TestPanel, name: string) {
+  return target.find({ type: 'Text', text: name })
+}
+
+/** The path of the element that holds `path`'s element. */
+function parentPath(path: string): string {
+  return path.slice(0, path.lastIndexOf('/'))
+}
+
+/** What a row of the setup view says under its name (why it is not ready), or null with no row. */
 function reasonOf(target: TestPanel, name: string): unknown {
-  const row = target.find({ type: 'ListItem', label: name })
-  return row ? (row.props.description ?? undefined) : null
+  const title = rowOf(target, name)
+  if (!title) return null
+  // The row's body holds the line of its title and pills, then its subtitle.
+  const body = parentPath(parentPath(title.path))
+  const under = target.findAll({ type: 'Text' }).find((item) => parentPath(item.path) === body)
+  return under?.text
+}
+
+/** The pills on a row's own line, beside its title. */
+function pillsBeside(target: TestPanel, name: string): string[] {
+  const title = rowOf(target, name)
+  assert.ok(title, `a row for ${name}`)
+  const line = parentPath(title.path)
+  return target
+    .findAll({ type: 'Badge' })
+    .filter((badge) => badge.path.startsWith(`${line}/`))
+    .map((badge) => badge.text ?? '')
+}
+
+/** The refusal said under a control, found by the label it shows; undefined with none. */
+function refusalUnder(target: TestPanel, label: string): string | undefined {
+  const shown = target.find({ type: 'Text', text: label })
+  assert.ok(shown, `the label ${label} is drawn`)
+  const refusals = target.findAll({ type: 'Text' }).filter((item) => item.props.tone === 'danger')
+  // Under a control above, a field on one line, or a value beside: one or two levels up.
+  let holder = shown.path
+  for (let up = 0; up < 2; up++) {
+    holder = parentPath(holder)
+    const under = refusals.find((item) => parentPath(item.path) === holder)
+    if (under) return under.text
+  }
+  return undefined
 }
 
 test('with no piece delivered, the setup view is the whole panel and there is no bar', async () => {
@@ -120,11 +160,14 @@ test('with no piece delivered, the setup view is the whole panel and there is no
   assert.equal(reasonOf(panel, 'Staging'), 'No usable credentials')
   assert.equal(reasonOf(panel, 'Production'), 'No host in dw.json')
   assert.equal(reasonOf(panel, 'Sandbox'), undefined)
-  // The environments are a list of plain rows, their count in the section's title; checking again
-  // once dw.json is fixed is the header's refresh.
+  // The environments are rows of one line each, the state beside the name, their count in the
+  // section's title; checking again once dw.json is fixed is the header's refresh.
   assert.ok(panel.find({ type: 'Collapsible', label: 'Environments (4)' }))
   assert.equal(panel.find({ type: 'Button', text: 'Check again' }), null)
-  for (const name of ['Sandbox', 'Development', 'Staging', 'Production']) assert.ok(panel.find({ type: 'ListItem', label: name }), name)
+  assert.deepEqual(
+    ['Sandbox', 'Development', 'Staging', 'Production'].map((name) => pillsBeside(panel!, name)),
+    [['Ready'], ['Ready'], ['Incomplete'], ['Not configured']]
+  )
   // A piece not delivered is not shown at all, and the empty list of pieces is not drawn.
   for (const name of ['Errors', 'Debugger', /^Pieces/, 'Coming']) assert.equal(panel.find({ text: name }) ?? panel.find({ label: name }), null, String(name))
   assert.equal(panel.find({ text: /No dw\.json/ }), null)
@@ -222,7 +265,7 @@ test('in Spanish', async () => {
   assert.ok(panel.find({ text: /^No se ha encontrado el CLI b2c\. Instálalo/ }))
   assert.equal(panel.findAll({ type: 'Badge', text: 'Sin configurar' }).length, 4)
   assert.match(panel.summary().join('\n'), /No hay dw\.json/)
-  assert.ok(panel.find({ type: 'ListItem', label: 'Desarrollo' }))
+  assert.deepEqual(pillsBeside(panel, 'Desarrollo'), ['Sin configurar'])
   assert.ok(panel.find({ type: 'Button', text: 'Comprobar' }))
   panel.unmount()
   panel = await mount(CORE, { host: hostAnswering(FOUND), locale: 'es' })
@@ -317,9 +360,8 @@ test('the setup view lists the delivered pieces discreetly, those with no view i
   panel = await mount(VIEWS, { host: hostAnswering(FOUND), locale: 'en' })
   await pick(panel, 'setup')
   assert.ok(panel.find({ type: 'Collapsible', label: 'Pieces (3)' }))
-  for (const name of ['ISML', 'Sandbox and upload', 'Errors']) assert.ok(panel.find({ type: 'ListItem', label: name }), name)
-  // Each with its own icon, the one its bar button has.
-  assert.deepEqual(panel.findAll({ type: 'ListItem' }).filter((row) => ['ISML', 'Errors'].includes(row.label ?? '')).map((row) => row.props.icon), ['code', 'cloud'])
+  // Each on one line, its state beside its name.
+  for (const name of ['ISML', 'Sandbox and upload', 'Errors']) assert.deepEqual(pillsBeside(panel, name), ['Available'], name)
   assert.equal(panel.findAll({ type: 'Badge', text: 'Available' }).length, 3)
   assert.equal(panel.find({ label: 'Debugger' }), null)
   // The setup itself is there, b2c's version with it; the status line does not repeat the version.
@@ -659,7 +701,7 @@ test('which views the bar holds comes from the sections, not from the panel', as
   const module = panelOver([{ ...viewOf('sandbox', 'Sandbox and upload', 'Sandbox y subida'), hasView: false }, stub('errors', 'Errors', 'Errores')])
   panel = await mount(module, { host: hostAnswering(FOUND), locale: 'en' })
   assert.deepEqual(barOf(panel), [])
-  assert.ok(panel.find({ type: 'ListItem', label: 'Sandbox and upload' }))
+  assert.deepEqual(pillsBeside(panel, 'Sandbox and upload'), ['Available'])
   assert.equal(panel.findAll({ text: 'Available' }).length, 1)
   assert.equal(panel.find({ text: 'Sandbox and upload body' }), null, 'a piece with no view is never drawn')
 })
@@ -1060,7 +1102,7 @@ test('a sandbox chosen that the file no longer lists is said, with one button ba
     const { host, asked } = hostChoosing(['alpha', 'beta'], 'gamma')
     panel = await mount(CORE, { host, locale })
     assert.ok(panel.summary().join('\n').includes(title), `${locale}: the notice`)
-    assert.equal(panel.find({ type: 'ListItem', label: 'Sandbox' })?.props.description, reason, `${locale}: the sandbox row says why`)
+    assert.equal(reasonOf(panel, 'Sandbox'), reason, `${locale}: the sandbox row says why`)
     await panel.press({ type: 'Button', text: button })
     assert.deepEqual(asked, [{ name: null }])
     assert.ok(!panel.summary().join('\n').includes(title), `${locale}: the answer is drawn`)
@@ -1287,11 +1329,11 @@ test('a refused value leaves the control on the value kept, and says why under i
     await panel.type(field, 'no good', { replace: true, submit: true })
     assert.deepEqual(sent, [{ key: 'metadataRef', value: 'no good' }])
     assert.equal(panel.find(field)?.props.value, 'origin/data/metadata', 'back on the value kept')
-    assert.equal(panel.find({ type: 'Field', label: field.label })?.props.error, words)
+    assert.equal(refusalUnder(panel, field.label), words)
     // A choice refused goes back too, its refusal said in one line under it.
     await panel.select({ type: 'Select', label: locale === 'es' ? 'Comprobar cada' : 'Check every' }, '5')
     assert.equal(panel.find({ type: 'Select' })?.props.value, '0')
-    assert.equal(panel.find({ type: 'Field', label: locale === 'es' ? 'Comprobar cada' : 'Check every' })?.props.error, locale === 'es' ? 'Ese intervalo no se ofrece.' : 'That interval is not offered.')
+    assert.equal(refusalUnder(panel, locale === 'es' ? 'Comprobar cada' : 'Check every'), locale === 'es' ? 'Ese intervalo no se ofrece.' : 'That interval is not offered.')
     assert.deepEqual(panel.errors, [])
     panel.unmount()
   }
@@ -1327,7 +1369,7 @@ test('b2c not found: a field for its path, empty and with no example path; the p
   assert.equal(panel.find(field)?.props.value, '~/tools/b2c', 'the path the person saved, editable in its field')
   // Refused: why, by its code; the field back on the path saved, nothing of the value echoed.
   await panel.type(field, '/opt/bad\tpath', { replace: true, submit: true })
-  assert.equal(panel.find({ type: 'Field', label: 'b2c path' })?.props.error, 'That path is too long or holds a control character.')
+  assert.equal(refusalUnder(panel, 'b2c path'), 'That path is too long or holds a control character.')
   assert.equal(panel.find(field)?.props.value, '~/tools/b2c')
   assert.ok(!JSON.stringify(panel.tree()).includes('bad'), 'the refusal does not echo the value')
   // Emptied and saved: back to b2c on PATH.
@@ -1398,16 +1440,65 @@ test('the setup view reads plainly: its sections, and one label per control, in 
   for (const locale of ['en', 'es'] as const) {
     const { sections, every, files, read: readLabel, where, option } = words[locale]
     panel = await mount(CORE, { host: hostSetting({ ...ALL_READY, settings: SETTINGS }).host, locale })
-    for (const title of sections) assert.ok(panel.find({ type: 'Collapsible', label: title }), `${locale}: ${title}`)    // The interval: one label above it, the field's; the select's own is hidden.
+    for (const title of sections) assert.ok(panel.find({ type: 'Collapsible', label: title }), `${locale}: ${title}`)    // The interval: one label above it, small and muted under the section's title; the select's
+    // own is hidden.
     const select = panel.find({ type: 'Select', label: every })
     assert.equal(select?.props.labelHidden, true, locale)
-    assert.ok(panel.find({ type: 'Field', label: every }), locale)
+    for (const label of [every, files, where]) {
+      const shown = panel.find({ type: 'Text', text: label })
+      assert.deepEqual([shown?.props.size, shown?.props.muted], ['sm', true], `${locale}: ${label}`)
+    }
+    assert.equal(panel.find({ type: 'Field' }), null, `${locale}: no label as heavy as a section's title`)
     assert.ok((select?.props.options as { label: string }[]).some((item) => item.label === option), locale)
-    assert.ok(panel.find({ type: 'Field', label: files }), locale)
-    // The metadata ref: a switch with its label beside it, and a field with its own above it.
+    // The metadata ref: a switch with its label beside it, and a field on one line with its label
+    // and Save.
     assert.ok(panel.find({ type: 'Switch', label: readLabel }), locale)
-    assert.ok(panel.find({ type: 'Input', label: where }), locale)
+    const input = panel.find({ type: 'Input', label: where })
+    const line = parentPath(panel.find({ type: 'Text', text: where })!.path)
+    assert.ok(input?.path.startsWith(`${line}/`), `${locale}: the field beside its label`)
+    assert.ok(panel.findAll({ type: 'Button' }).some((button) => button.path.startsWith(`${line}/`)), `${locale}: Save beside it`)
     assert.deepEqual(panel.errors, [])
+    assert.deepEqual(panel.refusals, [])
+    panel.unmount()
+  }
+  panel = undefined
+})
+
+test('a row’s name and state, and a field’s label, wrap when narrow and are never cut, in both languages', async () => {
+  // Every state an environment can be in, a piece that did not start, and the b2c path's field.
+  const status: CoreStatus = {
+    ...FOUND,
+    b2c: { found: false, version: null, reason: 'b2c_not_found' },
+    instances: { sandbox: 'ready', development: 'incomplete', staging: 'absent', production: 'incomplete' },
+    settings: SETTINGS
+  }
+  for (const locale of ['en', 'es'] as const) {
+    const notStarted: PanelSection = { ...stub('errors', 'Errors', 'Errores'), hasView: false, setup: () => { throw new Error('broken') } }
+    panel = await mount(panelOver([viewOf('sandbox', 'Sandbox and upload', 'Sandbox y subida'), notStarted]), {
+      host: hostSetting(status).host,
+      locale,
+      persisted: { plugin: { view: 'setup', setupSuffixesOpen: true } }
+    })
+    const rows = locale === 'es' ? ['Sandbox', 'Desarrollo', 'Staging', 'Producción', 'Sandbox y subida', 'Errores'] : ['Sandbox', 'Development', 'Staging', 'Production', 'Sandbox and upload', 'Errors']
+    for (const name of rows) {
+      const title = rowOf(panel, name)
+      assert.ok(title, `${locale}: ${name}`)
+      assert.notEqual(title.props.truncate, true, `${locale}: ${name} is never cut`)
+      const linePath = parentPath(title.path)
+      const drawnRows = panel.findAll({ type: 'Row' })
+      const titleLine = drawnRows.find((row) => row.path === linePath)
+      assert.equal(titleLine?.props.wrap, true, `${locale}: ${name}'s line wraps, its state going under it`)
+      assert.equal(pillsBeside(panel, name).length, 1, `${locale}: ${name} has its state on its line`)
+    }
+    for (const badge of panel.findAll({ type: 'Badge' })) assert.notEqual(badge.props.truncate, true)
+    const labels = locale === 'es' ? ['Desarrollo', 'Staging', 'Producción', 'Ubicación de metadatos', 'Ruta de b2c'] : ['Development', 'Staging', 'Production', 'Metadata location', 'b2c path']
+    for (const label of labels) {
+      const input = panel.find({ type: 'Input', label })
+      assert.ok(input, `${locale}: the field ${label}`)
+      const shown = panel.findAll({ type: 'Text', text: label }).find((item) => input.path.startsWith(`${parentPath(item.path)}/`))
+      assert.ok(shown, `${locale}: ${label} beside its field`)
+      assert.notEqual(shown.props.truncate, true, `${locale}: ${label} is never cut`)
+    }
     assert.deepEqual(panel.refusals, [])
     panel.unmount()
   }
@@ -1498,7 +1589,7 @@ test('review fault 3: a write carries the token of the project shown; refused fo
   assert.deepEqual((sent[0].params as { input: unknown }).input, { key: 'metadataRef', value: 'origin/shop', token: 'token-shop' })
   assert.equal(statusReads, before + 1, 'the setup is read again')
   assert.equal(panel.find(field)?.props.value, 'origin/outlet', 'the outlet’s own value, nothing typed for the shop')
-  assert.equal(panel.find({ type: 'Field', label: 'Metadata location' })?.props.error, undefined)
+  assert.equal(refusalUnder(panel, 'Metadata location'), undefined)
   assert.deepEqual(panel.errors, [])
 })
 
@@ -1518,13 +1609,17 @@ test('review fault 5: every label of the settings fits a label, 24 characters, i
   for (const locale of ['en', 'es']) {
     panel = await mount(CORE, { host: hostSetting(status).host, locale, persisted: { plugin: { setupSuffixesOpen: true } } })
     const labels: string[] = []
-    for (const type of ['Input', 'Select', 'Switch', 'Checkbox', 'Collapsible', 'Field']) {
+    for (const type of ['Input', 'Select', 'Switch', 'Checkbox', 'Collapsible']) {
       for (const element of panel.findAll({ type })) {
         if (element.label) labels.push(element.label)
         for (const option of (element.props.options as { label: string }[] | undefined) ?? []) labels.push(option.label)
       }
     }
     for (const button of panel.findAll({ type: 'Button' })) if (button.text) labels.push(button.text)
+    // The one label no control repeats as its own: the log files' list's.
+    const files = panel.find({ type: 'Text', text: locale === 'es' ? 'Ficheros de log' : 'Log files' })
+    assert.ok(files?.text, `${locale}: the log files' label`)
+    labels.push(files.text)
     assert.ok(labels.length >= 20, `${locale}: ${labels.length} labels`)
     for (const label of labels) assert.ok(label.length <= LABEL_MAX_CHARS, `${locale} "${label}": ${label.length} characters`)
     panel.unmount()

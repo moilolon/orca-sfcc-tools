@@ -18,7 +18,7 @@ import type { CoreStatus } from '../protocol'
 import { plugin } from './bridge'
 import { lastView } from './navigation'
 import { SECTIONS } from './sections'
-import { Control, ErrorState, Notice, NoticeLine, NOTICE_MAX_CHARS, PlainList, PlainRow, Section, StateBadge, TextField, TONES, ViewHeader, type IconAction, type StateTone } from './ui'
+import { Control, ErrorState, Notice, NoticeLine, NOTICE_MAX_CHARS, RichRow, Section, StateBadge, TextField, TONES, ViewHeader, VIEW_GAP, type IconAction, type StateTone } from './ui'
 import { BAR_KEY, FAILED_VIEW_KEY, SETUP_FOLDED_KEY, SETUP_VIEW, SUFFIXES_OPEN_KEY, viewBoxKey } from './views'
 
 const status = atom<CoreStatus | null>(null)
@@ -309,21 +309,20 @@ function SetupPart({ name, title, count, children }: { name: SetupSection; title
 }
 
 /**
- * Each environment: its icon and state, its name, and, when it is not ready, why in a few words;
- * then the suffix of its keys, folded away. Checking again is the header's refresh.
+ * Each environment on one line, its state mark, its name and its state, and, when it is not ready,
+ * why in a few words under it; then the suffix of its keys, folded away. Checking again is the
+ * header's refresh.
  */
 function Environments({ current, busy }: { current: CoreStatus; busy: boolean }) {
   return (
     <SetupPart name="environments" title={text('instances')} count={ROLES.length}>
-      <PlainList label={text('instances')}>
-        {ROLES.map((role) => {
-          const state = ROLE_STATES[current.instances[role]]
-          // Without a file, every environment is absent for the same reason, said once above.
-          const missing = role === 'sandbox' && sandboxMissing(current)
-          const reason = state.reason && current.config === 'ok' ? text(missing ? 'sandboxNotFoundReason' : state.reason) : undefined
-          return <PlainRow key={role} icon={state.icon} title={text(ROLE_KEYS[role])} description={reason} pills={[{ label: text(state.key), tone: state.tone }]} />
-        })}
-      </PlainList>
+      {ROLES.map((role) => {
+        const state = ROLE_STATES[current.instances[role]]
+        // Without a file, every environment is absent for the same reason, said once above.
+        const missing = role === 'sandbox' && sandboxMissing(current)
+        const reason = state.reason && current.config === 'ok' ? text(missing ? 'sandboxNotFoundReason' : state.reason) : undefined
+        return <RichRow key={role} tone={state.tone} markLabel={text(state.key)} title={text(ROLE_KEYS[role])} subtitle={reason} pills={[{ label: text(state.key), tone: state.tone }]} />
+      })}
       <Suffixes current={current} busy={busy} />
     </SetupPart>
   )
@@ -599,22 +598,16 @@ function B2cState({ value, busy, path }: { value: CoreStatus['b2c']; busy: boole
   )
 }
 
-/** The delivered pieces, and any whose section did not start, listed discreetly. */
+/** The delivered pieces, and any whose section did not start, each on one line with its state. */
 function Pieces({ sections, failed, locale }: { sections: readonly PanelSection[]; failed: readonly PieceId[]; locale: string }) {
   const listed = sections.filter((section) => section.delivered || failed.includes(section.id))
   if (listed.length === 0) return null
   return (
     <SetupPart name="pieces" title={text('pieces')} count={listed.length}>
-      <PlainList label={text('pieces')}>
-        {listed.map((section) => (
-          <PlainRow
-            key={section.id}
-            icon={section.icon}
-            title={section.title(locale)}
-            pills={[failed.includes(section.id) ? { label: text('pieceFailed'), tone: 'failed' } : { label: text('pieceDelivered'), tone: 'ok' }]}
-          />
-        ))}
-      </PlainList>
+      {listed.map((section) => {
+        const pill: { label: string; tone: StateTone } = failed.includes(section.id) ? { label: text('pieceFailed'), tone: 'failed' } : { label: text('pieceDelivered'), tone: 'ok' }
+        return <RichRow key={section.id} tone={pill.tone} markLabel={pill.label} title={section.title(locale)} pills={[pill]} />
+      })}
     </SetupPart>
   )
 }
@@ -633,7 +626,7 @@ function SetupView({ sections, failed, locale, busy }: { sections: readonly Pane
   const failure = read(problem)
   const workspace = current?.workspace
   return (
-    <Stack gap="md">
+    <Stack gap={VIEW_GAP}>
       <ViewHeader title={text('setup')} subtitle={workspace === undefined ? undefined : workspace ? workspace.name : text('activeNone')} actions={[refreshAction(busy)]} />
       {failure ?<ErrorState title={text('errorTitle')} message={wordError(locale, failure)} retryLabel={text('tryAgain')} busy={busy} onRetry={() => void load()} /> : null}
       {sections
@@ -642,7 +635,7 @@ function SetupView({ sections, failed, locale, busy }: { sections: readonly Pane
           <FailedSection key={section.id} section={section} locale={locale} />
         ))}
       {current ? (
-        <Stack gap="sm">
+        <Stack gap={VIEW_GAP}>
           <WorkspacePart config={current.config} busy={busy} workspace={current.workspace} kept={current.settings?.kept ?? true} unknown={current.settings?.unknown === true} stale={current.settings?.stale === true} />
           <Environments current={current} busy={busy} />
           <SandboxChoice current={current} busy={busy} />

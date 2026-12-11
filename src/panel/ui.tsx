@@ -7,7 +7,7 @@
 // style (`ViewHeader`, `RichRow`, `PlainRow`, `Section`, `Control`), which the shell and the setup
 // view use, and the old ones they replace (`Group`, `LabelledRow`, `ListRow`), which only the
 // pieces' views still use and which go with 12.2. The rest is shared by both.
-import { Badge, Box, Button, Callout, Code, Collapsible, EmptyState, Field, IconButton, Input, Link, List, ListItem, Row, Spinner, Stack, Text, type IconName, type OrcaNode, type Tone } from 'orca'
+import { Badge, Box, Button, Callout, Code, Collapsible, EmptyState, IconButton, Input, Link, List, ListItem, Row, Spinner, Stack, Text, type Gap, type IconName, type OrcaNode, type Tone } from 'orca'
 
 /**
  * The plugin's tones, by what they mean rather than by colour: `ok` done or ready, `busy` working
@@ -176,7 +176,9 @@ export function NoticeLine({ tone, text, action }: { tone: StateTone; text: stri
 /**
  * A value typed in a field and kept only when asked: on Enter, or with the small button beside it
  * (enabled once what is typed differs from the value kept). Orca's field reports every key and has
- * no blur, so nothing is kept while typing. `error` is said under the field, in the failed colour.
+ * no blur, so nothing is kept while typing. Its label, the field and the button take one line;
+ * when they do not fit (a narrow panel, a long label), the field and its button go under the label
+ * together, never apart (`FIELD_MIN_WIDTH`). `error` is said under them, in the failed colour.
  */
 export function TextField({
   label,
@@ -199,17 +201,25 @@ export function TextField({
   onChange: (value: string) => void
   onSave: (value: string) => void
 }) {
-  return (
-    <Control label={label} error={error}>
-      <Row align="center" gap="xs">
-        <Box grow>
+  const line = (
+    <Row align="center" gap="sm" wrap>
+      {controlLabel(label)}
+      <Box direction="row" align="center" gap="xs" grow minWidth={FIELD_MIN_WIDTH}>
+        <Box grow minWidth={0}>
           <Input label={label} labelHidden value={value} maxLength={maxLength} invalid={!!error} disabled={disabled} onChange={onChange} onSubmit={onSave} />
         </Box>
         <Button size="xs" variant="outline" disabled={disabled || !dirty} onPress={() => onSave(value)}>
           {saveLabel}
         </Button>
-      </Row>
-    </Control>
+      </Box>
+    </Row>
+  )
+  if (!error) return line
+  return (
+    <Stack gap={CONTROL_GAP}>
+      {line}
+      {controlError(error)}
+    </Stack>
   )
 }
 
@@ -433,13 +443,14 @@ function pillsOf(pills: readonly Pill[]): OrcaNode {
 }
 
 /**
- * The item of a list that matters most in its view (a workspace, a new error, a problem): a state
- * mark, its title (a link when `onPress` opens the item), a muted subtitle under it (a path, a
- * branch; a text is cut, anything else drawn as given, such as a `Text` holding a `RelativeTime`),
- * its pills beside the subtitle, and its own actions as icons on the right. A path is the subtitle
- * with the file's name as the title, so a name is never cut in two. It costs up to
- * `RICH_ROW_NODES` nodes: a view draws at most two lists of them at once, every other list
- * `PlainRow`s.
+ * An item of a list with its state on its own line (a workspace, a new error, an environment): a
+ * state mark, its title (a link when `onPress` opens the item), its pills on the same line at its
+ * right, a muted subtitle under them (a path, a branch, why it is not ready; a text is cut,
+ * anything else drawn as given, such as a `Text` holding a `RelativeTime`), and its own actions as
+ * icons on the right. The title is never cut: a long one wraps, and when the title and its pills do
+ * not fit one line the pills go under it, together. A path is the subtitle with the file's name as
+ * the title, so a name is never cut in two. It costs up to `RICH_ROW_NODES` nodes: a view draws at
+ * most two lists of them at once, every other list `PlainRow`s.
  */
 export function RichRow({
   tone,
@@ -467,21 +478,21 @@ export function RichRow({
   ) : (
     subtitle
   )
+  // One pill sits on the title's line as it is; two are held together, so they wrap as one.
+  const trailing = pills.length === 0 ? null : pills.length === 1 ? pillsOf(pills) : (
+    <Row align="center" gap="xs">
+      {pillsOf(pills)}
+    </Row>
+  )
   return (
     <Row align="center" gap="sm">
       <StateMark tone={tone} label={markLabel ?? title} />
       <Box grow minWidth={0}>
-        <Text truncate weight={current ? 'semibold' : 'regular'}>
-          {onPress ? <Link onPress={onPress}>{title}</Link> : title}
-        </Text>
-        {pills.length > 0 ? (
-          <Row align="center" gap="xs" wrap>
-            {sub}
-            {pillsOf(pills)}
-          </Row>
-        ) : (
-          sub
-        )}
+        <Row justify="between" align="center" gap="xs" wrap>
+          <Text weight={current ? 'semibold' : 'regular'}>{onPress ? <Link onPress={onPress}>{title}</Link> : title}</Text>
+          {trailing}
+        </Row>
+        {sub}
       </Box>
       {iconActions(actions, 'xs')}
     </Row>
@@ -489,16 +500,18 @@ export function RichRow({
 }
 
 /**
- * The most nodes a `RichRow` costs (S11): its mark, a link title, a subtitle, two pills and two
- * actions. A test holds the block to it.
+ * The most nodes a `RichRow` costs: its mark, a link title on a line of its own with two pills
+ * held together, a subtitle and two actions. S11 measured 16 with the pills under the title; the
+ * line that holds the title and its pills is one more. A test holds the block to it.
  */
-export const RICH_ROW_NODES = 16
+export const RICH_ROW_NODES = 17
 
 /**
- * An item of a list that is read more than acted on (an environment, a seen error, a breakpoint):
- * Orca's own list item, an icon, its title, a muted description and its pills under them. With
- * `onPress` the whole row opens the item, so it holds no other control. It costs up to
- * `PLAIN_ROW_NODES` nodes with two pills.
+ * An item of a list that is read more than acted on (a seen error, a breakpoint): Orca's own list
+ * item, an icon, its title, a muted description and its pills under them. Orca draws a list item's
+ * children under its title and has no place beside it, so a row whose state belongs on its own line
+ * is a `RichRow`. With `onPress` the whole row opens the item, so it holds no other control. It
+ * costs up to `PLAIN_ROW_NODES` nodes with two pills.
  */
 export function PlainRow({
   title,
@@ -549,9 +562,13 @@ export function sectionTitle(title: string, count?: number): string {
 
 /**
  * A part of a view that folds: its title (with its count, when it is a list) and what it holds,
- * one row under the other. Its actions are not drawn here, as a folded section has no room for them
- * (S11): they go in the view's header above it. Whether it is open is the caller's, kept in an atom
- * (persisted when a scenario must open it).
+ * one row under the other. What it holds stands apart from its title (`SECTION_PADDING` above and
+ * below it) and its rows `SECTION_GAP` apart, more than a control's label is from its control
+ * (`CONTROL_GAP`) and less than the view puts between two sections (`VIEW_GAP`): the rhythm that
+ * tells a section from its content and a label from the control before it. Orca draws the title,
+ * heavier than a control's label. Its actions are not drawn here, as a folded section has no room
+ * for them (S11): they go in the view's header above it. Whether it is open is the caller's, kept
+ * in an atom (persisted when a scenario must open it).
  */
 export function Section({
   title,
@@ -568,29 +585,62 @@ export function Section({
 }) {
   return (
     <Collapsible title={sectionTitle(title, count)} open={open} onChange={onOpenChange}>
-      <Stack gap="xs">{children}</Stack>
+      <Box direction="column" gap={SECTION_GAP} paddingY={SECTION_PADDING}>
+        {children}
+      </Box>
     </Collapsible>
   )
 }
 
+/** The room between two sections of a view, the widest of the rhythm. */
+export const VIEW_GAP: Gap = 'md'
+/** The room above and below what a section holds, apart from its title. */
+export const SECTION_PADDING: Gap = 'sm'
+/** The room between two rows or controls of a section. */
+export const SECTION_GAP: Gap = 'sm'
+/** The room between a control's label and the control, the narrowest. */
+export const CONTROL_GAP: Gap = 'xs'
+
+/** The narrowest a text field and its *Save* take beside their label; narrower, both go under it. */
+export const FIELD_MIN_WIDTH = 176
+
+function controlLabel(label: string): OrcaNode {
+  return (
+    <Text size="sm" muted>
+      {label}
+    </Text>
+  )
+}
+
+function controlError(error: string): OrcaNode {
+  return (
+    <Text size="sm" tone={TONES.failed}>
+      {error}
+    </Text>
+  )
+}
+
 /**
- * One setting or fact with its one label. `beside`: a state or a value read at a glance, the label
- * muted on the left and the value on the right (a text, cut when it does not fit; a `StateBadge`).
- * Otherwise the label is above the control (a `Select` or an `Input` with its own label hidden, a
- * list of `Checkbox`es), as Orca's `Field` draws it. A refusal is said under it, in the failed tone.
- * A `Switch` needs no block: Orca draws its label beside it.
+ * One setting or fact with its one label, small and muted, lighter than the section's title above
+ * it. `beside`: a state or a value read at a glance, the label on the left and the value on the
+ * right (a text, cut when it does not fit; a `StateBadge`). Otherwise the label is above the control
+ * (a `Select` with its own label hidden, a list of `Checkbox`es), `CONTROL_GAP` from it, closer than
+ * the control before. A refusal is said under it, in the failed tone. A `Switch` needs no block:
+ * Orca draws its label beside it. A text field is a `TextField`, its label beside it.
  */
 export function Control({ label, beside = false, error, children }: { label: string; beside?: boolean; error?: string; children?: OrcaNode }) {
   if (!beside) {
     return (
-      <Field label={label} error={error}>
+      <Stack gap={CONTROL_GAP}>
+        {controlLabel(label)}
         {children}
-      </Field>
+        {error ? controlError(error) : null}
+      </Stack>
     )
   }
   const row = (
     <Row justify="between" align="center" gap="sm">
-      <Text muted truncate>
+      <Text size="sm" muted truncate>
         {label}
       </Text>
       {typeof children === 'string' || typeof children === 'number' ? <Text truncate>{String(children)}</Text> : children}
@@ -600,9 +650,7 @@ export function Control({ label, beside = false, error, children }: { label: str
   return (
     <Stack gap="none">
       {row}
-      <Text size="sm" tone={TONES.failed}>
-        {error}
-      </Text>
+      {controlError(error)}
     </Stack>
   )
 }

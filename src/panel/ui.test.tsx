@@ -6,8 +6,10 @@ import { LABEL_MAX_CHARS, treeCost, VIEW_BUDGET } from './panel'
 import {
   Actions,
   Control,
+  CONTROL_GAP,
   Empty,
   ErrorState,
+  FIELD_MIN_WIDTH,
   Group,
   LabelledRow,
   ListRow,
@@ -27,11 +29,15 @@ import {
   RICH_ROW_NODES,
   RichRow,
   Section,
+  SECTION_GAP,
+  SECTION_PADDING,
   sectionTitle,
   ShowMore,
   StateBadge,
   StateMark,
+  TextField,
   TONES,
+  VIEW_GAP,
   ViewHeader,
   type StateTone
 } from './ui'
@@ -377,7 +383,7 @@ test('ViewHeader holds a title, a muted subtitle under it, both cut, and its act
   assert.equal(shown.find({ type: 'IconButton' }), null)
 })
 
-test('RichRow: a mark, a link title, a muted subtitle with its pills, and its actions as named icons', async () => {
+test('RichRow: a mark, a link title with its pills on its line, a muted subtitle, and its actions as named icons', async () => {
   const pressed: string[] = []
   let shown = await draw(() => (
     <RichRow
@@ -400,6 +406,14 @@ test('RichRow: a mark, a link title, a muted subtitle with its pills, and its ac
   const mark = row.children?.[0]
   assert.ok(mark && typeof mark === 'object' && mark.type === 'Box' && mark.props?.width === MARK_WIDTH, 'it leads with a state mark')
   assert.ok(shown.find({ type: 'Link', text: 'CartHelpers.js' }), 'the title is a link')
+  // The title and its pills share a line, the pills at its right, held together; when they do not
+  // fit, the line wraps, so the title is never cut and the pills go under it as one.
+  const body = row.children?.[1]
+  assert.ok(body && typeof body === 'object' && body.type === 'Box', 'then its body')
+  const line = body.children?.[0]
+  assert.ok(line && typeof line === 'object' && line.type === 'Row' && line.props?.justify === 'between' && line.props?.wrap === true, 'a line for the title and its pills')
+  assert.deepEqual(line.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Text', 'Row'])
+  assert.equal(shown.find({ type: 'Text', text: 'CartHelpers.js' })?.props.truncate, undefined, 'the title wraps, never cut')
   const subtitle = shown.find({ type: 'Text', text: 'app_custom/cartridge/scripts/helpers' })
   assert.equal(subtitle?.props.muted, true)
   assert.equal(subtitle?.props.truncate, true, 'a path is cut, never the name')
@@ -428,6 +442,14 @@ test('RichRow: a mark, a link title, a muted subtitle with its pills, and its ac
   assert.equal(shown.find({ type: 'Link' }), null)
   assert.equal(shown.find({ type: 'Text', text: 'main' })?.props.weight, 'semibold')
   assert.ok(shown.find({ type: 'RelativeTime' }))
+  shown.unmount()
+  // One pill stands on the title's line as it is, at its right.
+  shown = await draw(() => <RichRow tone="ok" title="Sandbox" pills={[{ label: 'Ready', tone: 'ok' }]} />)
+  const one = shown.tree()
+  const oneBody = one && typeof one === 'object' ? one.children?.[1] : undefined
+  const oneLine = oneBody && typeof oneBody === 'object' ? oneBody.children?.[0] : undefined
+  assert.ok(oneLine && typeof oneLine === 'object', 'a line for the title and its pill')
+  assert.deepEqual(oneLine.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Text', 'Badge'])
 })
 
 test('PlainRow is Orca’s own list item, in its list: an icon, a title, a description and its pills', async () => {
@@ -465,6 +487,15 @@ test('Section folds what it holds under its title, with its count written in it'
   assert.equal(sectionTitle('Workspace'), 'Workspace')
   assert.equal(shown.find({ type: 'Collapsible' })?.label, 'Environments (4)')
   assert.ok(shown.find({ text: 'Sandbox' }))
+  // What it holds stands apart from its title, its rows further apart than a label from its control
+  // and closer than two sections.
+  const tree = shown.tree()
+  const body = tree && typeof tree === 'object' ? tree.children?.[0] : undefined
+  assert.ok(body && typeof body === 'object' && body.type === 'Box', 'a box under the title')
+  assert.deepEqual([body.props?.paddingY, body.props?.gap], [SECTION_PADDING, SECTION_GAP])
+  const order = ['none', 'xs', 'sm', 'md', 'lg']
+  assert.ok(order.indexOf(CONTROL_GAP) < order.indexOf(SECTION_GAP) && order.indexOf(SECTION_GAP) < order.indexOf(VIEW_GAP), 'label, then rows, then sections')
+  assert.ok(order.indexOf(SECTION_PADDING) > order.indexOf('none'), 'a visible gap under the title')
   await shown.toggle({ type: 'Collapsible', label: 'Environments (4)' })
   assert.equal(read(open), false)
   assert.equal(shown.find({ text: 'Sandbox' }), null, 'folded away')
@@ -481,9 +512,8 @@ test('Control: a state or a value beside its label; any other control under its 
   assert.equal(shown.find({ type: 'Row' })?.props.justify, 'between')
   const texts = shown.findAll({ type: 'Text' })
   assert.deepEqual(texts.map((item) => item.text), ['Why', 'It is focused'])
-  assert.equal(texts[0].props.muted, true)
+  assert.deepEqual([texts[0].props.muted, texts[0].props.size], [true, 'sm'])
   assert.ok(texts.every((item) => item.props.truncate === true))
-  assert.equal(shown.find({ type: 'Field' }), null)
   shown.unmount()
   shown = await draw(() => (
     <Control label="dw.json file" beside error="The dw.json file could not be read.">
@@ -493,16 +523,48 @@ test('Control: a state or a value beside its label; any other control under its 
   assert.equal(shown.find({ type: 'Badge' })?.text, 'Not valid JSON')
   assert.equal(shown.find({ type: 'Text', text: 'The dw.json file could not be read.' })?.props.tone, 'danger')
   shown.unmount()
-  // Above: Orca's field holds the one label shown; the control inside hides its own.
+  // Above: the one label shown, small and muted (a section's title is the heavier), close to the
+  // control, which hides its own; the refusal under it.
   shown = await draw(() => (
     <Control label="Check every" error="That interval is not offered.">
       <Select label="Check every" labelHidden value="0" options={[{ value: '0', label: 'Only when asked' }]} />
     </Control>
   ))
-  const field = shown.find({ type: 'Field' })
-  assert.equal(field?.label, 'Check every')
-  assert.equal(field?.props.error, 'That interval is not offered.')
+  assert.equal(shown.find({ type: 'Field' }), null)
+  const stack = shown.tree()
+  assert.ok(stack && typeof stack === 'object' && stack.type === 'Stack' && stack.props?.gap === CONTROL_GAP)
+  assert.deepEqual(stack.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Text', 'Select', 'Text'])
+  const label = shown.find({ type: 'Text', text: 'Check every' })
+  assert.deepEqual([label?.props.size, label?.props.muted, label?.props.weight], ['sm', true, undefined])
+  assert.equal(shown.find({ type: 'Text', text: 'That interval is not offered.' })?.props.tone, 'danger')
   assert.equal(shown.find({ type: 'Select' })?.props.labelHidden, true)
+})
+
+test('TextField: its label, the field and Save on one line; the field and Save go under it together', async () => {
+  let saved: string[] = []
+  let shown = await draw(() => <TextField label="Metadata location" value="origin/data/metadata" dirty saveLabel="Save" onChange={noop} onSave={(value) => saved.push(value)} />)
+  const line = shown.tree()
+  assert.ok(line && typeof line === 'object' && line.type === 'Row' && line.props?.wrap === true, 'one line that wraps')
+  assert.deepEqual(line.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Text', 'Box'])
+  // The field and its button are one box, which keeps a width of its own: when the line cannot
+  // hold it beside the label, it goes under the label whole.
+  const group = line.children?.[1]
+  assert.ok(group && typeof group === 'object' && group.props?.direction === 'row' && group.props?.minWidth === FIELD_MIN_WIDTH && group.props?.grow === true)
+  assert.deepEqual(group.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Box', 'Button'])
+  const label = shown.find({ type: 'Text', text: 'Metadata location' })
+  assert.deepEqual([label?.props.size, label?.props.muted], ['sm', true])
+  assert.equal(shown.find({ type: 'Input' })?.props.labelHidden, true)
+  await shown.press({ type: 'Button', text: 'Save' })
+  assert.deepEqual(saved, ['origin/data/metadata'])
+  shown.unmount()
+  // A refusal goes under the whole line, in the failed tone.
+  saved = []
+  shown = await draw(() => <TextField label="Metadata location" value="x" error="Not a git ref." dirty={false} saveLabel="Save" onChange={noop} onSave={(value) => saved.push(value)} />)
+  const stack = shown.tree()
+  assert.ok(stack && typeof stack === 'object' && stack.type === 'Stack')
+  assert.deepEqual(stack.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Row', 'Text'])
+  assert.equal(shown.find({ type: 'Text', text: 'Not a git ref.' })?.props.tone, 'danger')
+  assert.equal(shown.find({ type: 'Input' })?.props.invalid, true)
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -562,10 +624,11 @@ async function costOf(component: () => OrcaNode): Promise<{ bytes: number; nodes
   return cost
 }
 
-test('each new block, with its longest texts, costs what S11 measured: a rich row 16 nodes, a plain row 6', async () => {
+test('each new block, with its longest texts, costs what it is held to: a rich row 17 nodes, a plain row 6', async () => {
   const rich = await costOf(() => fullRichRow('one'))
   assert.equal(rich.nodes, RICH_ROW_NODES, `rich row: ${rich.nodes} nodes`)
-  assert.equal(RICH_ROW_NODES, 16)
+  // S11 measured 16 with the pills under the title; the line holding the title and its pills is one more.
+  assert.equal(RICH_ROW_NODES, 17)
   // A plain row is drawn in its list, which costs one node of its own.
   const list = await costOf(() => <PlainList label={LONGEST_LABEL}>{fullPlainRow('one')}</PlainList>)
   assert.equal(list.nodes - 1, PLAIN_ROW_NODES, `plain row: ${list.nodes - 1} nodes`)
@@ -595,9 +658,11 @@ test('each new block, with its longest texts, costs what S11 measured: a rich ro
       {null}
     </Control>
   ))
-  // Their own cost, whatever they hold: a header 9 nodes, a section 2, a control 8 beside and 1 above.
-  assert.deepEqual([header.nodes, section.nodes, beside.nodes, above.nodes], [9, 2, 8, 1])
-  for (const [name, cost] of Object.entries({ rich, list, header, section, beside, above })) assert.ok(cost.bytes < 2048, `${name}: ${cost.bytes} bytes`)
+  const field = await costOf(() => <TextField label={LONGEST_LABEL} value={LONGEST} error={LONGEST} dirty saveLabel={LONGEST_LABEL} onChange={noop} onSave={noop} />)
+  // Their own cost, whatever they hold: a header 9 nodes, a section 2, a control 8 beside and 5
+  // above (its label and its refusal), a text field 11 with its refusal.
+  assert.deepEqual([header.nodes, section.nodes, beside.nodes, above.nodes, field.nodes], [9, 2, 8, 5, 11])
+  for (const [name, cost] of Object.entries({ rich, list, header, section, beside, above, field })) assert.ok(cost.bytes < 2048, `${name}: ${cost.bytes} bytes`)
 })
 
 test('a list of MAX_ROWS of each row fits a view, and two lists of rich rows at once still do', async () => {

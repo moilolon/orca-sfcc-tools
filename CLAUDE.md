@@ -218,9 +218,10 @@ Changing it needs the owner's yes.
       status line then leaves out) and a `Section` per part, each folding, which are folded kept in
       a persisted atom (`SETUP_FOLDED_KEY`): *Workspace* (why it is the one, the state of its
       dw.json, a notice to fix it, the line on settings that cannot be kept or set now); the
-      environments (`Environments (4)`, plain rows: the state's icon, the name, why it is not
-      ready, the state as a pill; then the key suffixes as three text fields in a `Section` of
-      their own, folded away, its state a persisted atom, `SUFFIXES_OPEN_KEY`); *Sandbox* when the
+      environments (`Environments (4)`, rich rows of one line: the state's mark, the name and the
+      state as a pill beside it, why it is not ready under them; then the key suffixes as three
+      text fields in a `Section` of their own, folded away, its state a persisted atom,
+      `SUFFIXES_OPEN_KEY`); *Sandbox* when the
       file lists other sandboxes under `configs`, a `Select` of *dw.json keys* or one name (its
       label hidden: the section's title names it), and a
       notice back to the plain keys for a name no longer listed, its option cut to
@@ -234,8 +235,9 @@ Changing it needs the owner's yes.
       panel shows a path, the one the person typed); *Errors* (*Check every*, the interval, a
       `Select`, and *Log files*, `Checkbox`es); *Analysis* (*Read metadata*, a `Switch`, and
       *Metadata location*, a text field that keeps the ref while the switch is off); the pieces
-      (`Pieces (n)`, plain rows). A control has one label (`Control`). A text field
-      (`TextField` of `ui.tsx`) keeps a draft while typing and sends it only on Enter or its
+      (`Pieces (n)`, rich rows of one line, the state beside the name). A control has one label
+      (`Control`). A text field (`TextField` of `ui.tsx`), its label, the field and *Save* on one
+      line, keeps a draft while typing and sends it only on Enter or its
       *Save* button, with the token of the scope shown; drafts and refusals belong to that token
       and go when another comes; a value refused leaves the control on the value kept and says why
       under it (`settings_scope_changed`: the setup is read again); with nowhere to keep them, or
@@ -1240,21 +1242,27 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   named icons (`IconAction`), a section's actions among them; `Section` for each part of a view,
   folding (`Collapsible`), its count written in its title (`Workspaces (3)`, `sectionTitle`),
   never actions of its own (a folded section has no room for them: they go in the header), which
-  are folded kept in an atom; `RichRow` for the items that matter most in a view (a state mark, a
-  link title, a muted subtitle with its pills, its actions as named icons); `PlainRow` for every
-  other list (Orca's `ListItem`: an icon, a title, a muted description, its pills under them),
-  always inside a `PlainList` (Orca refuses a `ListItem` outside a `List`); `Control` for one
-  setting or fact with its one label: beside it for a state or a value (label left, a text or a
-  `StateBadge` right), above it for any other control (Orca's `Field`, the control's own label
-  hidden), a refusal under it; a `Switch` alone, Orca draws its label beside it; and a control
-  the section's title already names (the sandbox choice under *Sandbox*) shows no label of its
-  own, its label hidden. Never a label stacked on a section's title of the same weight. A path in a row is its subtitle, cut by
+  are folded kept in an atom; `RichRow` for the items that matter most in a view and for any row
+  whose state belongs on its own line (a state mark, a link title with its pills on the same line
+  at its right, a muted subtitle under them, its actions as named icons: one line for a row with
+  no subtitle; the title is never cut, the line wraps and the pills go under the title together);
+  `PlainRow` for every other list (Orca's `ListItem`: an icon, a title, a muted description, its
+  pills under them, as Orca draws a list item's children under its title with no place beside
+  it), always inside a `PlainList` (Orca refuses a `ListItem` outside a `List`); `Control` for
+  one setting or fact with its one label, small and muted, lighter than the section's title:
+  beside it for a state or a value (label left, a text or a `StateBadge` right), above it for any
+  other control (a `Select`, `Checkbox`es; the control's own label hidden), a refusal under it; a
+  `Switch` alone, Orca draws its label beside it; and a control the section's title already names
+  (the sandbox choice under *Sandbox*) shows no label of its own, its label hidden. Never a label
+  stacked on a section's title of the same weight. A path in a row is its subtitle, cut by
   `truncate`, with the file's name as the title, so a name is never cut in two. Shared by both
   generations: `Actions` for the buttons of a view or section; `Empty` when there is nothing,
   with one line on what brings something; `ShowMore` at the end of a long list; `MaskedText` for
   a masked or normalised text, its placeholders (`#`, `<code>`, `<host>`, `***`) drawn as code;
   `TextField` for a value typed and kept only on Enter or its *Save* button (Orca's `Input`
-  reports every key and has no blur), a `Control` with its refusal under it.
+  reports every key and has no blur): its label, the field and *Save* on one line, which wraps so
+  the field and *Save* go under the label together, never apart (`FIELD_MIN_WIDTH`), its refusal
+  under them.
 - **The old blocks, until 12.2:** the pieces' views are still drawn with `Group` (a titled part,
   an optional action beside its title), `LabelledRow` (one fact, label left, value right) and
   `ListRow` (a mark, a name, a second line, a short note, small buttons). They stay in
@@ -1283,10 +1291,11 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   folded away (workspaces of other projects, seen errors, an adapter's own words), through
   `Section` in a view on the new blocks; `Switch`, `Select` and `Checkbox` for a setting that is a
   toggle, a choice among a few or some of a few, each with its one label (`Control`).
-- **Row costs** (S11): a `RichRow` costs up to 16 nodes (`RICH_ROW_NODES`) and a `PlainRow` with
-  two pills 6 (`PLAIN_ROW_NODES`), a test holding each with its longest texts. A view draws at
-  most two lists of rich rows at once (two of `MAX_ROWS` and a list of plain rows fit
-  `VIEW_BUDGET`; a third does not), and every other list in it uses plain rows.
+- **Row costs** (S11): a `RichRow` costs up to 17 nodes (`RICH_ROW_NODES`: S11 measured 16 with
+  the pills under the title, the line holding the title and its pills is one more) and a
+  `PlainRow` with two pills 6 (`PLAIN_ROW_NODES`), a test holding each with its longest texts. A
+  view draws at most two lists of rich rows at once (two of `MAX_ROWS` and a list of plain rows
+  fit `VIEW_BUDGET`; a third does not), and every other list in it uses plain rows.
 - **A detail in place of a list:** an item with more than a row can say (an error) opens its
   detail in place of the list, with a back button (`collapse`) at its top and the bar still
   above. Orca gives a components panel no second window, dialog or editor tab to put it in. The
@@ -1334,13 +1343,17 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   the only sign: a mark sits beside words that say the same, a badge holds them, a notice leads
   with the icon of its tone, and each status chip has its own icon. Orca's `Button` ignores a
   warning tone, so a state goes in a badge or an icon, not in a button's colour.
-- **Spacing:** a view is a `Stack gap="md"`: its header, then its sections (`gap="sm"` between
-  sections, as Orca's own folded sections sit); inside a section rows are `gap="xs"`. No `Card`
+- **Spacing:** one rhythm, from the widest to the narrowest (the constants of `ui.tsx`): a view
+  is a `Stack` of `VIEW_GAP` (`md`), its header, then its sections, which stand that far apart;
+  what a section holds stands `SECTION_PADDING` (`sm`) under its title and above the next one;
+  its rows and controls `SECTION_GAP` (`sm`) apart; a control's label `CONTROL_GAP` (`xs`) from
+  its control, so it reads as belonging to it rather than to the control before. No `Card`
   in a view and nothing nested in a card: the panel is already the frame. No `Heading` in a view
   (the header's title is a `Text`) and no `Separator` between sections.
 - **Words:** a label of 24 characters or fewer, a pill or a badge of one or two words, a section
-  title of three, a notice title of a few words, a note of about 12 characters (`uploading…`, `3×`); long
-  names are cut by `truncate`, never by code. Monospace (`Code`) only for code, paths and code
+  title of three, a notice title of a few words, a note of about 12 characters (`uploading…`, `3×`); a
+  row's title, its pills and a field's label wrap, never cut; other long names (a subtitle, a
+  header's title) are cut by `truncate`, never by code. Monospace (`Code`) only for code, paths and code
   versions, inside a `Text` so it wraps. Every text in English and Spanish in the piece's
   `i18n.ts`; the Spanish one is often longer, so check it wraps.
 - **Never** a host, a path, a credential or a value of `dw.json`, in any block (the names of its
