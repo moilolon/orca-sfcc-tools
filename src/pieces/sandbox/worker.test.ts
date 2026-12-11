@@ -209,6 +209,50 @@ test('the project in use: the owner’s; else that of the workspace the plugin i
   sandbox.dispose()
 })
 
+test('each workspace says whether its project has a configuration file: the view lists only those', async () => {
+  const { b2c, fake, host, sandbox, timers } = await start()
+  const DOCS = { id: 'w-docs', kind: 'worktree' as const, name: 'Docs', path: 'C:/work/docs', branch: 'main', hostId: 'local', projectId: 'p-docs' }
+  host.state.listed = [{ ...SHOP, projectId: 'p-shop' }, { ...FIX, projectId: 'p-shop' }, { ...REMOTE, projectId: 'p-shop' }, DOCS]
+  const configured = async () => (await fake.request('sandbox.status')).workspaces.map((w) => [w.id, w.configured])
+  // No project has a dw.json: none is.
+  assert.deepEqual(await configured(), [
+    [SHOP.id, false],
+    [FIX.id, false],
+    [REMOTE.id, false],
+    [DOCS.id, false]
+  ])
+  // One workspace of the shop has one: every workspace of the shop is, the one on another machine
+  // included (never asked itself); the docs project is not.
+  b2c.configured = new Set([FIX.path])
+  await timers.advance(31_000)
+  const shop = [
+    [SHOP.id, true],
+    [FIX.id, true],
+    [REMOTE.id, true],
+    [DOCS.id, false]
+  ]
+  assert.deepEqual(await configured(), shop)
+  // The focus on the docs changes nothing: it is a fact of each project, not of the focus.
+  host.state.focused = DOCS.id
+  assert.deepEqual(await configured(), shop)
+  // A workspace Orca names no project for counts only by its own folder.
+  host.state.listed = [{ ...SHOP, projectId: null }, { ...FIX, projectId: 'p-shop' }, REMOTE, DOCS]
+  assert.deepEqual(await configured(), [
+    [SHOP.id, false],
+    [FIX.id, true],
+    [REMOTE.id, false],
+    [DOCS.id, false]
+  ])
+  // The uploading workspace always is, whatever its file does after.
+  b2c.configured = new Set([SHOP.path, FIX.path])
+  await timers.advance(31_000)
+  await fake.request('sandbox.pick', { workspaceId: SHOP.id })
+  b2c.configured = new Set()
+  await timers.advance(31_000)
+  assert.equal((await fake.request('sandbox.status')).workspaces.find((w) => w.id === SHOP.id)?.configured, true)
+  sandbox.dispose()
+})
+
 test('a code version is named by its workspace’s branch or name, and nothing else: no setting is read', async () => {
   // As an earlier version left a prefix and ticket keys in storage, for the project of both.
   const projects = storedSettings(coreStorage({ 'core.settings': { 'project:shop': { codeVersionPrefix: 'shop_', ticketKeys: ['ABC'] } } }), () => 'project:shop')

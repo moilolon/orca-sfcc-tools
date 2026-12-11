@@ -9,14 +9,17 @@ const MINUTE = 60_000
 /** Fixed when the module loads: the view shows times relative to now. */
 const NOW = Date.now()
 
-/** Three workspaces of the project in use, one of it on another machine, and two of other projects. */
+/**
+ * Four workspaces of the project in use, one of them on another machine, and two of a project with
+ * no dw.json, which the view does not list.
+ */
 const WORKSPACES: SandboxStatus['workspaces'] = [
-  { id: 'w-main', name: 'storefront', branch: 'main', local: true, inProject: true, codeVersion: null, owner: false },
-  { id: 'w-checkout', name: 'checkout-fix', branch: 'bugfix/checkout-total', local: true, inProject: true, codeVersion: null, owner: false },
-  { id: 'w-search', name: 'search-filters', branch: 'feature/search-filters', local: true, inProject: true, codeVersion: 'ws-search-filters', owner: false },
-  { id: 'w-remote', name: 'storefront on build-01', branch: 'main', local: false, inProject: true, codeVersion: null, owner: false },
-  { id: 'w-docs', name: 'handbook', branch: 'main', local: true, inProject: false, codeVersion: null, owner: false },
-  { id: 'w-tools', name: 'release-tools', branch: 'chore/scripts', local: true, inProject: false, codeVersion: null, owner: false }
+  { id: 'w-main', name: 'storefront', branch: 'main', local: true, inProject: true, configured: true, codeVersion: null, owner: false },
+  { id: 'w-checkout', name: 'checkout-fix', branch: 'bugfix/checkout-total', local: true, inProject: true, configured: true, codeVersion: null, owner: false },
+  { id: 'w-search', name: 'search-filters', branch: 'feature/search-filters', local: true, inProject: true, configured: true, codeVersion: 'ws-search-filters', owner: false },
+  { id: 'w-remote', name: 'storefront on build-01', branch: 'main', local: false, inProject: true, configured: true, codeVersion: null, owner: false },
+  { id: 'w-docs', name: 'handbook', branch: 'main', local: true, inProject: false, configured: false, codeVersion: null, owner: false },
+  { id: 'w-tools', name: 'release-tools', branch: 'chore/scripts', local: true, inProject: false, configured: false, codeVersion: null, owner: false }
 ]
 
 /** Nobody uploads; the sandbox is started. */
@@ -98,6 +101,8 @@ export const scenarios: PieceScenarios = {
   sandboxDeleteConfigGone: status({ ...WATCHING, stuckDeletes: ['ws-old-checkout'] }),
   /** No workspace is listed. */
   sandboxNoWorkspaces: status({ ...IDLE, workspaces: [] }),
+  /** Workspaces are open, but no project of theirs has a dw.json: none is listed, and why. */
+  sandboxNoConfigured: status({ ...IDLE, workspaces: WORKSPACES.map((workspace) => ({ ...workspace, configured: false })) }),
   /** Watching again after a restart, with no deploy since: the hint that changes meanwhile wait. */
   sandboxRestored: status({ ...WATCHING, upload: { ...WATCHING.upload, restored: true, files: 0, lastUploadAt: null } }),
   /** A restart cut the last deploy short: the version is not watched or reloaded until deployed. */

@@ -7,7 +7,7 @@
 // style (`ViewHeader`, `RichRow`, `PlainRow`, `Section`, `Control`), which the shell and the setup
 // view use, and the old ones they replace (`Group`, `LabelledRow`, `ListRow`), which only the
 // pieces' views still use and which go with 12.2. The rest is shared by both.
-import { Badge, Box, Button, Callout, Code, Collapsible, EmptyState, IconButton, Input, Link, List, ListItem, Row, Spinner, Stack, Text, type Gap, type IconName, type OrcaNode, type Tone } from 'orca'
+import { Badge, Box, Button, Callout, Code, Collapsible, EmptyState, IconButton, Input, Link, List, ListItem, read, Row, Spinner, Stack, Text, update, type Atom, type Gap, type IconName, type OrcaNode, type Tone } from 'orca'
 
 /**
  * The plugin's tones, by what they mean rather than by colour: `ok` done or ready, `busy` working
@@ -634,6 +634,17 @@ export function Section({
       )}
     </Collapsible>
   )
+}
+
+/**
+ * Which sections of a view are folded away, by name, in a persisted atom of the view's own (so a
+ * scenario can fold one): every section is open until the person folds it.
+ */
+export type FoldedSections = Atom<Readonly<Record<string, boolean>>>
+
+/** The `open` and `onOpenChange` of the section `name` of a view, kept in its `folded` atom. */
+export function folding(folded: FoldedSections, name: string): { open: boolean; onOpenChange: (open: boolean) => void } {
+  return { open: read(folded)[name] !== true, onOpenChange: (open) => update(folded, (previous) => ({ ...previous, [name]: !open })) }
 }
 
 /** The room between two sections of a view, nested or not, the widest of the rhythm. */

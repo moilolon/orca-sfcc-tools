@@ -1,7 +1,8 @@
-// The sandbox view over stubbed requests: what each state draws; the workspaces of the project in
-// use listed first, the owner first among them, the others folded; picking one by hand (its *Use*
-// button, then the confirming one); a refused action as a compact notice with the one button that
-// helps; a role that is not ready in one line; and the changes the worker posts.
+// The sandbox view over stubbed requests: what each state draws; only the workspaces of projects
+// with a dw.json listed, the owner first; picking one by hand (its upload action, then the
+// confirming button); a refused action as a compact notice with the one button that helps; a role
+// that is not ready in one line; the versions left behind chosen by their row and then confirmed;
+// and the changes the worker posts.
 import { messages as pieceMessages } from './i18n'
 import { NOTICE_MAX_CHARS } from '../../panel/ui'
 import { afterEach, assert, mount, test, type TestPanel } from 'orca/testing'
@@ -43,48 +44,51 @@ async function show(status: SandboxStatus, requests: Record<string, unknown> = {
 }
 
 const button = (target: TestPanel, text: string) => target.find({ type: 'Button', text })
+const icon = (target: TestPanel, label: string | RegExp) => target.find({ type: 'IconButton', label })
+const icons = (target: TestPanel, label: string | RegExp) => target.findAll({ type: 'IconButton', label })
 
-/** The names of the workspace rows drawn, in order, and whether each sits in the folded group. */
+/** The names of the workspace rows drawn, in order. */
 function names(target: TestPanel): string[] {
   const wanted = ['checkout-fix', 'storefront', 'search-filters', 'storefront on build-01', 'handbook', 'release-tools']
   return target.findAll({ type: 'Text' }).map((item) => item.text).filter((text) => wanted.includes(text))
 }
 
-test('nothing uploads: one line says so, then the project’s workspaces with their branches, the others folded', async () => {
+test('nothing uploads: one line says so, then the workspaces of the project with a dw.json, with their branches', async () => {
   const { panel } = await show(IDLE)
   assert.deepEqual(panel.errors, [])
   assert.ok(panel.find({ text: 'Nothing uploads: pick a workspace' }))
-  assert.ok(panel.find({ text: 'Started' }))
+  assert.ok(panel.find({ type: 'Badge', text: 'Started' }))
   // Local ones by name, then the one on another machine; branches under each name.
-  assert.deepEqual(names(panel).slice(0, 4), ['checkout-fix', 'search-filters', 'storefront', 'storefront on build-01'])
+  assert.deepEqual(names(panel), ['checkout-fix', 'search-filters', 'storefront', 'storefront on build-01'])
   assert.ok(panel.find({ text: 'bugfix/checkout-total' }))
-  assert.ok(panel.find({ text: 'other machine' }))
-  // Each local workspace has its own *Use* button; the remote one has none; a row is not a link.
-  assert.equal(panel.findAll({ type: 'Button', text: 'Use' }).length, 3)
-  // Workspaces of other projects are folded away, counted, and listed when opened.
-  const others = panel.find({ type: 'Collapsible', label: 'Other projects (2)' })
-  assert.ok(others)
-  assert.equal(panel.find({ type: 'Text', text: 'handbook' }), null)
-  await panel.toggle(others)
-  assert.ok(panel.find({ type: 'Text', text: 'handbook' }))
-  assert.equal(panel.findAll({ type: 'Button', text: 'Use' }).length, 5)
+  assert.ok(panel.find({ type: 'Badge', text: 'Other machine' }))
+  // Each local workspace has its own upload action; the remote one has none; a row is not a link.
+  assert.equal(icons(panel, /^Upload from /).length, 3)
+  // A project with no dw.json is not listed at all, folded or not.
+  assert.equal(panel.find({ type: 'Collapsible', label: /Other projects/ }), null)
+  assert.ok(panel.find({ type: 'Collapsible', label: 'Workspaces (4)' }))
   assert.equal(panel.find({ type: 'Link', text: 'storefront' }), null)
   assert.equal(button(panel, 'Deploy and upload'), null, 'nothing is uploaded on one press')
 })
 
-test('a workspace is picked by hand: its Use button, then the confirming one; Cancel steps back', async () => {
+test('no project has a dw.json: the empty state says only those are listed', async () => {
+  const { panel } = await show({ ...IDLE, workspaces: IDLE.workspaces.map((workspace) => ({ ...workspace, configured: false })) })
+  assert.equal(panel.find({ type: 'EmptyState', label: 'No workspaces' })?.props.description, 'Only projects with a dw.json are listed.')
+  assert.equal(panel.find({ text: 'Nothing uploads: pick a workspace' }), null)
+  assert.deepEqual(names(panel), [])
+})
+
+test('a workspace is picked by hand: its upload action, then the confirming button; Cancel steps back', async () => {
   const { panel, picks } = await show(IDLE)
-  const uses = panel.findAll({ type: 'Button', text: 'Use' })
-  assert.equal(uses[0].props.tooltip, 'Upload from checkout-fix')
-  await panel.press(uses[0])
+  await panel.press(icon(panel, 'Upload from checkout-fix')!)
   assert.deepEqual(picks, [], 'the first press only asks')
   assert.ok(button(panel, 'Deploy and upload'))
-  await panel.press({ role: 'button', label: 'Cancel' })
+  await panel.press({ type: 'Button', text: 'Cancel' })
   assert.equal(button(panel, 'Deploy and upload'), null)
-  await panel.press(panel.findAll({ type: 'Button', text: 'Use' })[0])
+  await panel.press(icon(panel, 'Upload from checkout-fix')!)
   await panel.press({ type: 'Button', text: 'Deploy and upload' })
   assert.deepEqual(picks, [{ workspaceId: 'w-checkout' }])
-  assert.ok(panel.find({ text: 'deploying…' }), 'the answer is drawn')
+  assert.ok(panel.find({ type: 'Badge', text: 'Deploying' }), 'the answer is drawn')
   assert.equal(button(panel, 'Deploy and upload'), null)
 })
 
@@ -94,19 +98,19 @@ test('the owner comes first, set apart: its name, code version and upload state,
   const owner = panel.find({ type: 'Text', text: 'checkout-fix' })
   assert.equal(owner?.props.weight, 'semibold')
   assert.ok(panel.find({ type: 'Code', text: 'ws-checkout-fix' }))
-  assert.ok(panel.find({ text: 'uploads' }))
-  assert.ok(panel.find({ text: /^Last upload/ }))
+  assert.ok(panel.find({ type: 'Badge', text: 'Watching' }))
+  assert.ok(panel.find({ text: /Last upload/ }))
   assert.ok(panel.find({ text: /7 files/ }))
-  for (const name of ['Deploy all', 'Reload', 'Stop uploading']) assert.equal(button(panel, name)?.props.disabled, false, name)
-  // The owner has no *Use* of its own; the other local workspaces of its project do.
-  assert.equal(panel.findAll({ type: 'Button', text: 'Use' }).length, 2)
+  for (const name of ['Deploy all', 'Reload', 'Stop uploading']) assert.equal(icon(panel, name)?.props.disabled, false, name)
+  // The owner has no upload action of its own; the other local workspaces of its project do.
+  assert.equal(icons(panel, /^Upload from /).length, 2)
   assert.ok(button(panel, 'Stop'), 'a started sandbox can be stopped beside its state')
 })
 
 test('an upload in each state: what it shows and which actions it offers', async () => {
   let shown = await show(DEPLOYING)
-  assert.ok(shown.panel.find({ text: 'deploying…' }))
-  assert.equal(button(shown.panel, 'Deploy all')?.props.disabled, true)
+  assert.ok(shown.panel.find({ type: 'Badge', text: 'Deploying' }))
+  assert.equal(icon(shown.panel, 'Deploy all')?.props.disabled, true)
   shown.panel.unmount()
 
   shown = await show(FAILED)
@@ -114,6 +118,7 @@ test('an upload in each state: what it shows and which actions it offers', async
   assert.ok(shown.panel.find({ text: 'b2c ended with an error.' }))
   // One way to fix it, in the notice: deploy again.
   assert.equal(shown.panel.findAll({ type: 'Button', text: 'Deploy all' }).length, 1)
+  assert.equal(icon(shown.panel, 'Deploy all'), null)
   panel = shown.panel
 })
 
@@ -126,7 +131,7 @@ test('an action refused by the worker is a compact notice: what, why, and Retry'
       return refusedAnswer('sandbox_busy')
     }
   })
-  await panel.press({ type: 'Button', text: 'Reload' })
+  await panel.press(icon(panel, 'Reload')!)
   assert.match(panel.summary().join(' | '), /Reload failed/)
   assert.ok(panel.find({ text: 'The sandbox is busy with another operation.' }))
   await panel.press({ type: 'Button', text: 'Retry' })
@@ -140,7 +145,7 @@ test('a refusal whose fix is in the setup leads there; one that cannot change is
       return refusedAnswer('sandbox_not_ready')
     }
   })
-  await shown.panel.press({ type: 'Button', text: 'Reload' })
+  await shown.panel.press(icon(shown.panel, 'Reload')!)
   await shown.panel.press({ type: 'Button', text: 'Open setup' })
   assert.equal(shown.panel.persisted.plugin.view, 'setup')
   shown.panel.unmount()
@@ -162,7 +167,8 @@ test('a sandbox role that is not ready says so in one line, and nothing can be s
   assert.ok(panel.find({ text: 'Sandbox not set up' }))
   assert.equal(panel.find({ type: 'Callout' }), null, 'the status line says it already: no callout')
   assert.equal(button(panel, 'Start'), null)
-  assert.ok(panel.findAll({ type: 'Button', text: 'Use' }).every((use) => use.props.disabled === true))
+  const uses = icons(panel, /^Upload from /)
+  assert.ok(uses.length > 0 && uses.every((use) => use.props.disabled === true))
   await panel.press({ type: 'Button', text: 'Open setup' })
   assert.equal(panel.persisted.plugin.view, 'setup')
 })
@@ -170,39 +176,42 @@ test('a sandbox role that is not ready says so in one line, and nothing can be s
 test('what the worker posts is drawn', async () => {
   const { panel } = await show(IDLE)
   await panel.post('sandbox.changed', WATCHING)
-  assert.ok(panel.find({ text: 'uploads' }))
+  assert.ok(panel.find({ type: 'Badge', text: 'Watching' }))
   await panel.post('sandbox.changed', { ...WATCHING, sandbox: { ...WATCHING.sandbox, state: 'stopped' } })
   assert.ok(button(panel, 'Start'))
 })
 
 test('in Spanish', async () => {
   const { panel } = await show(WATCHING, {}, 'es')
-  assert.ok(panel.find({ text: 'sube' }))
-  for (const name of ['Desplegar todo', 'Recargar', 'Dejar de subir', 'Usar']) assert.ok(button(panel, name), name)
-  assert.ok(panel.find({ type: 'Collapsible', label: 'Otros proyectos (2)' }))
+  assert.ok(panel.find({ type: 'Badge', text: 'Vigilando' }))
+  for (const name of ['Desplegar todo', 'Recargar', 'Dejar de subir', 'Subir desde storefront']) assert.ok(icon(panel, name), name)
+  assert.ok(panel.find({ type: 'Collapsible', label: 'Workspaces (4)' }))
+  assert.ok(panel.find({ type: 'Collapsible', label: 'Instancia' }))
 })
 
 test('a full deploy is never a one-press main action', async () => {
   for (const status of [WATCHING, FAILED, { ...FAILED, upload: { ...FAILED.upload, reason: 'deploy_needed' } }]) {
     const shown = await show(status)
     const deploys = shown.panel.findAll({ type: 'Button', text: 'Deploy all' })
-    assert.ok(deploys.length > 0)
+    const quiet = icons(shown.panel, 'Deploy all')
+    assert.ok(deploys.length + quiet.length > 0)
     assert.ok(deploys.every((deploy) => deploy.props.variant === 'outline'), status.upload.state)
+    assert.ok(quiet.every((deploy) => deploy.props.variant === 'ghost'), status.upload.state)
     shown.panel.unmount()
   }
 })
 
-test('the owner’s row says what its upload is doing, a failure included', async () => {
-  const notes = async (status: SandboxStatus) => {
+test('the owner’s row says in a pill what its upload is doing, a failure included', async () => {
+  const pills = async (status: SandboxStatus) => {
     const shown = await show(status)
-    const found = ['uploads', 'deploying…', 'uploading…', 'failed'].filter((note) => shown.panel.find({ text: note }))
+    const found = ['Watching', 'Deploying', 'Uploading', 'Failed'].filter((pill) => shown.panel.find({ type: 'Badge', text: pill }))
     shown.panel.unmount()
     return found
   }
-  assert.deepEqual(await notes(WATCHING), ['uploads'])
-  assert.deepEqual(await notes(DEPLOYING), ['deploying…'])
-  assert.deepEqual(await notes(UPLOADING), ['uploading…'])
-  assert.deepEqual(await notes(FAILED), ['failed'])
+  assert.deepEqual(await pills(WATCHING), ['Watching'])
+  assert.deepEqual(await pills(DEPLOYING), ['Deploying'])
+  assert.deepEqual(await pills(UPLOADING), ['Uploading'])
+  assert.deepEqual(await pills(FAILED), ['Failed'])
 })
 
 test('the restart hint shows, in one line, only for a watcher restored without a deploy', async () => {
@@ -217,11 +226,11 @@ test('the restart hint shows, in one line, only for a watcher restored without a
 
 test('reload is offered only for a version whose last deploy ended, while it is watched', async () => {
   let shown = await show(WATCHING)
-  assert.equal(button(shown.panel, 'Reload')?.props.disabled, false)
+  assert.equal(icon(shown.panel, 'Reload')?.props.disabled, false)
   shown.panel.unmount()
   for (const status of [FAILED, DEPLOYING, { ...WATCHING, upload: { ...WATCHING.upload, deployed: false } }]) {
     shown = await show(status)
-    assert.equal(button(shown.panel, 'Reload'), null, status.upload.state)
+    assert.equal(icon(shown.panel, 'Reload'), null, status.upload.state)
     shown.panel.unmount()
   }
   shown = await show({ ...FAILED, upload: { ...FAILED.upload, reason: 'deploy_needed' } })
@@ -244,12 +253,14 @@ test('an owner Orca no longer lists is shown as not found, kept, and can be rele
   assert.match(panel.summary().join(' | '), /Not in Orca/)
   assert.ok(panel.find({ type: 'Text', text: 'checkout-fix' }), 'its name is kept from the upload')
   assert.equal(button(panel, 'Deploy all'), null)
+  assert.equal(icon(panel, 'Deploy all'), null)
+  assert.equal(icon(panel, 'Stop uploading'), null, 'the notice holds the release')
   assert.equal(panel.findAll({ type: 'Button', text: 'Stop uploading' }).length, 1)
   await panel.press({ type: 'Button', text: 'Stop uploading' })
   assert.equal(released, 1)
 })
 
-test('a version left behind is deleted only after its button and then the confirming one', async () => {
+test('a version left behind is deleted only after a press on its row and then the confirming button', async () => {
   const forgets: unknown[] = []
   const { panel } = await show({ ...WATCHING, leftovers: [{ workspaceId: 'w-old', codeVersion: 'ws-old-promo', checkable: true }] }, {
     'sandbox.forget': (input: { workspaceId: string }) => {
@@ -257,14 +268,18 @@ test('a version left behind is deleted only after its button and then the confir
       return WATCHING
     }
   })
+  assert.ok(panel.find({ type: 'Collapsible', label: 'Left behind (1)' }))
   assert.equal(button(panel, 'Delete version'), null)
-  await panel.press({ role: 'button', label: 'Delete version' })
+  await panel.press({ type: 'ListItem', label: 'ws-old-promo' })
   assert.deepEqual(forgets, [])
+  await panel.press({ type: 'Button', text: 'Cancel' })
+  assert.equal(button(panel, 'Delete version'), null)
+  await panel.press({ type: 'ListItem', label: 'ws-old-promo' })
   await panel.press({ type: 'Button', text: 'Delete version' })
   assert.deepEqual(forgets, [{ workspaceId: 'w-old' }])
 })
 
-test('a version whose dw.json is gone, or names another sandbox, is listed as not deletable, and only forgotten by its button and then the confirming one', async () => {
+test('a version whose dw.json is gone, or names another sandbox, is listed as not deletable, and only forgotten by its row and then the confirming button', async () => {
   const drops: unknown[] = []
   const { panel } = await show({ ...WATCHING, stuckDeletes: ['ws-old-checkout'] }, {
     'sandbox.dropDelete': (input: { codeVersion: string }) => {
@@ -272,23 +287,24 @@ test('a version whose dw.json is gone, or names another sandbox, is listed as no
       return WATCHING
     }
   })
-  assert.ok(panel.find({ text: 'Cannot delete' }))
-  assert.ok(panel.find({ text: 'ws-old-checkout' }))
-  assert.ok(panel.find({ text: 'not deletable' }))
+  assert.ok(panel.find({ type: 'Collapsible', label: 'Cannot delete (1)' }))
+  assert.ok(panel.find({ type: 'ListItem', label: 'ws-old-checkout' }))
+  assert.ok(panel.find({ type: 'Badge', text: 'Not deletable' }))
   assert.equal(button(panel, 'Forget version'), null, 'nothing on one press')
-  await panel.press({ role: 'button', label: 'Forget version' })
+  await panel.press({ type: 'ListItem', label: 'ws-old-checkout' })
   assert.deepEqual(drops, [])
   await panel.press({ type: 'Button', text: 'Forget version' })
   assert.deepEqual(drops, [{ codeVersion: 'ws-old-checkout' }])
-  assert.equal(panel.find({ text: 'Cannot delete' }), null, 'the answer is drawn')
+  assert.equal(panel.find({ type: 'Collapsible', label: 'Cannot delete (1)' }), null, 'the answer is drawn')
   assert.deepEqual(panel.errors, [])
 })
 
-test('a version left behind in a hidden project is shown, with no button', async () => {
+test('a version left behind in a hidden project is shown, and cannot be chosen', async () => {
   const { panel } = await show({ ...WATCHING, leftovers: [{ workspaceId: 'w-hidden', codeVersion: 'ws-archived-site', checkable: false }] })
-  assert.ok(panel.find({ text: 'ws-archived-site' }))
-  assert.ok(panel.find({ text: 'hidden project' }))
-  assert.equal(panel.find({ role: 'button', label: 'Delete version' }), null)
+  const row = panel.find({ type: 'ListItem', label: 'ws-archived-site' })
+  assert.equal(row?.disabled, true)
+  assert.ok(panel.find({ type: 'Badge', text: 'Hidden project' }))
+  assert.equal(button(panel, 'Delete version'), null)
 })
 
 test('every text the view draws fits two lines of a 300 px sidebar, in both languages', () => {
