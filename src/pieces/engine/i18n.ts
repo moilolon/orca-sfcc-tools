@@ -263,7 +263,7 @@ export const messages = defineMessages(
     unconfirmedGuidance: 'Los nombres sin confirmar tienen su propio filtro.',
     files: 'Ficheros',
     uncheckedTitle: 'Los nombres que faltan se listan sin confirmar',
-    uncheckedDetail: '{count} de {total} tiendas usan cartridges que no están en este checkout',
+    uncheckedDetail: '{count} de {total} tiendas usan cartuchos que no están en este checkout',
     noMatchTitle: 'Nada coincide',
     noMatchGuidance: 'Cambia la gravedad o la búsqueda.',
     failedTitle: 'Falló el análisis',

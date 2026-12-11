@@ -121,7 +121,7 @@ test('storefront paths naming cartridges the checkout lacks: one notice says why
   }
   for (const [locale, title, detail, clean] of [
     ['en', 'Missing names listed as not confirmed', '2 of 2 storefronts use cartridges not in this checkout', 'Nothing else found'],
-    ['es', 'Los nombres que faltan se listan sin confirmar', '2 de 2 tiendas usan cartridges que no están en este checkout', 'No se ha encontrado nada más']
+    ['es', 'Los nombres que faltan se listan sin confirmar', '2 de 2 tiendas usan cartuchos que no están en este checkout', 'No se ha encontrado nada más']
   ] as const) {
     const { panel } = await open('engineUnchecked', { locale })
     assert.deepEqual(panel.errors, [], locale)
@@ -317,30 +317,34 @@ test('names that cannot be confirmed: their filter with its count, chosen in a s
   const select = panel.find({ type: 'Select', label: 'Severity' })
   assert.ok(select)
   const options = (select.props.options as { value: string; label: string }[]).map((each) => each.label)
-  // All and the counts never hold them: 15 problems, as without them; their filter has its own count.
-  assert.deepEqual(options, ['All (15)', 'Errors (5)', 'Warnings (8)', 'Notes (2)', 'Not confirmed (5)'])
-  for (const badge of ['5 errors', '8 warnings', '2 notes']) assert.ok(panel.find({ type: 'Badge', text: badge }), badge)
-  assert.equal(panel.find({ type: 'Badge', text: '5 not confirmed' }), null)
+  // All and the counts never hold them: 16 problems, the form's own one beside them; their filter has its own count.
+  assert.deepEqual(options, ['All (16)', 'Errors (6)', 'Warnings (8)', 'Notes (2)', 'Not confirmed (4)'])
+  for (const badge of ['6 errors', '8 warnings', '2 notes']) assert.ok(panel.find({ type: 'Badge', text: badge }), badge)
+  assert.equal(panel.find({ type: 'Badge', text: '4 not confirmed' }), null)
   // The notice says such names are listed as not confirmed.
   assert.equal(panel.findAll({ type: 'Callout', label: 'Missing names listed as not confirmed' }).length, 1)
-  // The files with such names, two with nothing else; each counts them apart.
-  assert.ok(panel.find({ type: 'Collapsible', label: 'Files (3)' }))
+  // The outlet's files with such names, one with nothing else; each counts them apart. The base,
+  // on a complete path too, has none.
+  assert.ok(panel.find({ type: 'Collapsible', label: 'Files (2)' }))
+  assert.equal(panel.find(rowOf('priceHelper.js')), null)
   assert.ok(panel.find(rowOf('Cart.js')))
   assert.ok(panel.find(rowOf('billing.xml')))
   assert.ok(panel.find({ type: 'Badge', text: '3 not confirmed' }))
-  assert.equal(panel.find(rowOf('Template cart/miniCart not found in this checkout'))?.text.endsWith('Line 11 · may be in a cartridge not here'), true)
+  assert.equal(panel.find(rowOf('Template cart/miniCart not found in this checkout'))?.text.endsWith('Line 11 · may be in 2 cartridges not here'), true)
   assert.equal(panel.find(rowOf('Form walletCard not found in this checkout'))?.text.endsWith('Line 7 · may be in 2 cartridges not here'), true)
   assert.ok(panel.find(rowOf('Bundle payments not found in this checkout')))
   assert.ok(panel.find({ type: 'Badge', text: 'Not confirmed' }))
   for (const item of panel.findAll({ type: 'ListItem' })) assert.ok(!/\b(No template|No key|No resource bundle|No form definition)\b/.test(item.text), item.text)
-  // Under All, the files with nothing else are not listed, and no row of them is drawn.
+  // Under All, the file with nothing else is not listed; the form is, for its own problem, and no
+  // row of a name not confirmed is drawn.
   await panel.select({ type: 'Select', label: 'Severity' }, 'all')
   assert.ok(panel.find(rowOf('priceHelper.js')))
   assert.equal(panel.find(rowOf('Cart.js')), null)
-  assert.equal(panel.find(rowOf('billing.xml')), null)
-  assert.equal(panel.find(rowOf('Key label.outlet.price of product not found in this checkout')), null)
+  assert.ok(panel.find(rowOf('billing.xml')))
+  assert.ok(panel.find(rowOf('Form id cardNumber used twice in one group')))
+  assert.equal(panel.find(rowOf('Form walletCard not found in this checkout')), null)
   assert.equal(panel.find({ type: 'Badge', text: '1 not confirmed' }), null)
-  assert.ok(panel.find({ type: 'Collapsible', label: 'Files (6)' }))
+  assert.ok(panel.find({ type: 'Collapsible', label: 'Files (7)' }))
   panel.unmount()
   // A file's detail under their filter.
   const detail = await open('engineUnconfirmed', { plugin: { engineFile: CART } })
@@ -350,8 +354,8 @@ test('names that cannot be confirmed: their filter with its count, chosen in a s
 
 test('only names that cannot be confirmed: under All the empty state says nothing else was found, never that there is no problem, in both languages', async () => {
   for (const [locale, clean, guidance, filter, row] of [
-    ['en', 'Nothing else found', 'Names not confirmed are under their own filter.', 'Not confirmed (5)', 'Template cart/miniCart not found in this checkout'],
-    ['es', 'No se ha encontrado nada más', 'Los nombres sin confirmar tienen su propio filtro.', 'Sin confirmar (5)', 'La plantilla cart/miniCart no está en este checkout']
+    ['en', 'Nothing else found', 'Names not confirmed are under their own filter.', 'Not confirmed (4)', 'Template cart/miniCart not found in this checkout'],
+    ['es', 'No se ha encontrado nada más', 'Los nombres sin confirmar tienen su propio filtro.', 'Sin confirmar (4)', 'La plantilla cart/miniCart no está en este checkout']
   ] as const) {
     const { panel } = await open('engineUnconfirmedOnly', { locale })
     assert.deepEqual(panel.errors, [], locale)

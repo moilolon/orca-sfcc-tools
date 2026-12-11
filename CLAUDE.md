@@ -768,8 +768,11 @@ Changing it needs the owner's yes.
       apart (`isUnconfirmed`, `countUnconfirmed`): cut at `MAX_UNCONFIRMED_PROBLEMS` (100) a file,
       after its others, so they never push an error or a warning past `MAX_FILE_PROBLEMS`; never
       in a notification (`newProblems` leaves them out, alone or beside others), in *All*, in the
-      counts of errors and warnings, in a file's worst severity or in the number of files
-      (`fileCount`; `unconfirmedCount` and `unconfirmedFileCount` count them). Every other
+      counts of each severity (`countProblems`, `ProblemCounts`: error, warning and info, the
+      whole list's and a listed file's `counts`, one pill each) or in the number of files
+      (`fileCount`); a listed file counts them apart (`ListedFile.unconfirmed`), drawn as a pill
+      of their own only under their filter, and `unconfirmedCount` and `unconfirmedFileCount`
+      count the whole list's. Every other
       problem of the fixtures is committed as an expected list (`fixtures/problems-expected.json`,
       `problems/expected.test.ts`, the new codes aside), so no rule changes an existing code's
       meaning or severity unseen.
