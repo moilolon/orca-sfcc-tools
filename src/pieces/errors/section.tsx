@@ -329,9 +329,12 @@ function ErrorDetail({ row, role, locale, busy }: { row: ErrorRow; role: Role; l
           <ViewHeader title={text(locale, ROLE_KEYS[role])} actions={actions} />
         </Box>
       </Row>
-      <Section title={text(locale, 'message')} {...folding(folded, 'message')}>
-        <MaskedText text={rowTitle(row, locale)} />
-      </Section>
+      {/* A service entry with no pair found has no text: its logger is under *Where*, and no Message section is drawn. */}
+      {row.message === '' ? null : (
+        <Section title={text(locale, 'message')} {...folding(folded, 'message')}>
+          <MaskedText text={row.message} />
+        </Section>
+      )}
       <Section title={text(locale, 'stateGroup')} {...folding(folded, 'state')}>
         <Control label={text(locale, 'stateLabel')} beside>
           <StateBadge tone={isNew ? 'attention' : 'off'}>{text(locale, isNew ? 'stateNew' : 'stateSeen')}</StateBadge>

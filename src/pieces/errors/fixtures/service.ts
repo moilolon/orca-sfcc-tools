@@ -92,3 +92,30 @@ export function unknownShape(at: string): FixtureEntry {
 export function headInCustomError(at: string): FixtureEntry {
   return serviceHead({ at, file: CUSTOM_FILE })
 }
+
+/** A service id that is no token: a dotted name cannot hold its characters, so the generic reading finds no logger in it. */
+export const ODD_SERVICE = 'example.zahlung-ü:v2'
+
+/**
+ * Free text shaped like a system logger and its context (a dotted name, then `- - - - 1 -`): read
+ * on its own, the generic reading would take that name for the logger and what follows for the text.
+ */
+export function contextShaped(tail = ''): string {
+  return `gateway said: com.example.Gw - - - - 1 - ${MARKER} failed${tail}`
+}
+
+/** A `COMM` line of a service whose id is no token, its payload shaped like a logger's context. */
+export function oddComm(at: string, file = SERVICE_FILE): FixtureEntry {
+  return entry(file, at, 'ERROR', `${threadOf('request', 'Cart-Show')} custom.service.${ODD_SERVICE}.COMM [] Response: ${contextShaped()}`)
+}
+
+/** A service log's entry on a thread the reader does not know, whose body names a service's logger. */
+export function bodyNamesLogger(at: string, category: 'HEAD' | 'COMM', errorCode = '502'): FixtureEntry {
+  return entry(SERVICE_FILE, at, 'ERROR', `[worker 7] call failed status=ERROR errorCode=${errorCode} errorMessage=see custom.service.${MARKER}.${category} [] for details`)
+}
+
+/** An error file's entry with no logger whose text mentions a service's logger: an error of the log, as it always was. */
+export function mentionsService(at: string, brackets = false): FixtureEntry {
+  const text = `[worker 7] lookup of custom.service.example.payment.HEAD${brackets ? ' []' : ''} failed after retry`
+  return entry('error-blade0-1-appserver-20261126.log', at, 'ERROR', text)
+}

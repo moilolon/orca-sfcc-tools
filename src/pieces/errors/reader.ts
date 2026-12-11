@@ -301,14 +301,37 @@ export function isServiceFile(file: string): boolean {
 }
 
 /**
- * A service's logger in a first line the generic reading found no logger in (a service id with a
- * character a dotted name cannot hold): the first `custom.service.` word, and the text after it.
+ * Where parseMessage finds the logger of a first line (trimmed), or -1 when it finds none: right
+ * after plain pipe fields when one stands there, else the first of loggerOffset's shapes, else at
+ * the start of a line with no pipe fields. The same steps as parseMessage's, written apart so that
+ * parseMessage itself is not touched.
  */
-function serviceLoggerIn(line: string): { logger: string; text: string } | null {
-  const match = /(?:^|[\s|])(custom\.service\.\S+)/.exec(line)
+function loggerStart(line: string): number {
+  const match = FIELDS.exec(line)
+  if (match && startsWithLogger((match[3] ?? '').trim())) return line.length - (match[3] ?? '').length
+  const offset = loggerOffset(line)
+  if (offset !== -1) return offset
+  return !match && startsWithLogger(line) ? 0 : -1
+}
+
+/** A job's thread: `…JobThread`, its number, the job's name (which may hold spaces), then fields with none. */
+const JOB_THREAD = /^\S*JobThread\|\d+\|[^|]*(?:\|[^|\s]*)+$/
+
+/**
+ * A service's logger where a logger stands, in the head of a first line (what comes before its
+ * first `errorMessage=`): the first `custom.service.` word, when what stands before it is a
+ * thread (nothing, one word: pipe fields and their session or a plain thread name, or a job's
+ * thread) and no other logger parseMessage finds stands before it. With the text after it in the
+ * head. A name further on in a sentence, or anywhere in a failed call's body, is never one.
+ */
+function serviceLoggerIn(head: string, parsedAt: number): { logger: string; text: string } | null {
+  const match = /(?:^|[\s|])(custom\.service\.\S+)/.exec(head)
   if (!match) return null
-  const text = line.slice(match.index + match[0].length).replace(/^\s*\[[^\]\n]*\]/, '').trim().replace(LEVELS, '').replace(/^[-:]\s+/, '')
-  return { logger: match[1], text }
+  const at = match.index + match[0].length - match[1].length
+  if (parsedAt !== -1 && parsedAt < at) return null
+  const thread = head.slice(0, at).trim()
+  if (thread !== '' && /\s/.test(thread) && !JOB_THREAD.test(thread)) return null
+  return { logger: match[1], text: head.slice(at + match[1].length) }
 }
 
 /**
@@ -341,17 +364,19 @@ export function servicePairs(text: string): [string, string][] {
 /**
  * One entry as a read takes it. A service entry is one whose logger is `custom.service.<rest>`,
  * whatever its file, or any entry of a `service-` file, whatever logger was found for it or none;
- * of it only a `ServiceEntry` is handed on, read from its first line (never its later lines, which
- * a body of several lines spills into). One of category `COMM` is left out. Any other entry is
- * parsed as before, to the byte.
+ * of it only a `ServiceEntry` is handed on, read from the head of its first line, what comes
+ * before the first `errorMessage=` (never the body after it, nor its later lines, which a body of
+ * several lines spills into). Its logger is looked for only in that head, where a logger stands
+ * (`serviceLoggerIn`): a dotted name in a body or in a `LOG` line's text that parseMessage takes
+ * for a logger never hides it, and a `custom.service.` name in a sentence or a body is never
+ * one. One of category `COMM` is left out. Any other entry is parsed as before, to the byte.
  */
 export function readEntry(entry: Pick<LogEntry, 'file' | 'message'>): ReadEntry {
-  const parsed = parseMessage(entry.message)
-  let found: { logger: string; text: string } | null = null
-  if (parsed.logger !== null && parsed.logger.startsWith(SERVICE_LOGGER_PREFIX)) found = { logger: parsed.logger, text: parsed.text }
-  else if (parsed.logger === null) found = serviceLoggerIn((entry.message.replace(/\r\n?/g, '\n').split('\n')[0] ?? '').trim())
-  if (found === null && !isServiceFile(entry.file)) return { kind: 'error', parsed }
-  if (found === null) return { kind: 'service', service: { logger: null, service: null, category: null, pairs: servicePairs(parsed.text) } }
+  const line = (entry.message.replace(/\r\n?/g, '\n').split('\n')[0] ?? '').trim()
+  const head = line.includes(BODY_MARK) ? line.slice(0, line.indexOf(BODY_MARK)) : line
+  const found = serviceLoggerIn(head, loggerStart(line))
+  if (found === null && !isServiceFile(entry.file)) return { kind: 'error', parsed: parseMessage(entry.message) }
+  if (found === null) return { kind: 'service', service: { logger: null, service: null, category: null, pairs: servicePairs(head) } }
   const { service, category } = serviceParts(found.logger)
   if (category === PAYLOAD_CATEGORY) return { kind: 'payload' }
   return { kind: 'service', service: { logger: found.logger, service, category, pairs: servicePairs(found.text) } }

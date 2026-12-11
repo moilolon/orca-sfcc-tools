@@ -18,7 +18,9 @@ import { createWorkspaces, isLocal } from '../../core/workspaces'
 import { createActivate, deactivate } from '../../worker/worker'
 import { DATA_FOLDER_ENV, SEEN_FILE } from './data-folder'
 import { cartError, LOGS_GET, paymentError } from './fixtures/logs'
-import { BODIES, headInCustomError, MARKER, repeatNotice, serviceComm, serviceHead, serviceLog, SERVICE_FILE, unknownShape } from './fixtures/service'
+import { BODIES, bodyNamesLogger, contextShaped, headInCustomError, MARKER, mentionsService, ODD_SERVICE, oddComm, repeatNotice, serviceComm, serviceHead, serviceLog, SERVICE_FILE, unknownShape } from './fixtures/service'
+import { parseMessage } from './reader'
+import { identityOf, signatureOfIdentity } from './signature'
 import type { RoleErrors } from './protocol'
 import { createErrorsPiece, FIRST_READ_MS, FULL_WINDOW_BYTES, intervalOf, MAX_ENTRIES, OVERLAP_MS, readArguments, RESUME_MS, START_DELAY_MS, STATUS_ITEM, type ErrorsDeps } from './worker'
 
@@ -1463,4 +1465,45 @@ test('a service id holding token, ending in a country code, with dots or no toke
   }
   assert.equal(list.rows.find((row) => row.logger === 'custom.service.example.lookup')?.message, 'status=ERROR errorCode=500')
   assert.equal(new Set(list.rows.map((row) => row.signature)).size, ids.length + 1)
+})
+
+test('a body or a LOG line’s text shaped like a logger, or naming a service’s logger, reaches no row and nothing of seen.json', async () => {
+  const custom = 'customerror-blade0-1-appserver-20261126.log'
+  let i = 0
+  const at = () => serviceAt(i++)
+  const mention = mentionsService(serviceAt(50))
+  const entries = [
+    // A service whose id is no token, its body shaped like a logger's context: in a custom error
+    // file and in a service log, two bodies that differ only after errorMessage=.
+    ...[custom, SERVICE_FILE].flatMap((file) => [
+      serviceHead({ at: at(), service: ODD_SERVICE, body: contextShaped(), file }),
+      serviceHead({ at: at(), service: ODD_SERVICE, body: contextShaped(' status=FAKE errorCode=999'), file })
+    ]),
+    // Its LOG lines, their text shaped the same way, on a request's thread and a plain one; its payload.
+    serviceLog(at(), { service: ODD_SERVICE, text: contextShaped() }),
+    serviceLog(at(), { service: ODD_SERVICE, thread: 'plain', text: contextShaped() }),
+    oddComm(at(), custom),
+    oddComm(at()),
+    // A thread the reader does not know, the body naming a service's HEAD and COMM loggers.
+    bodyNamesLogger(at(), 'HEAD', '502'),
+    bodyNamesLogger(at(), 'COMM', '504'),
+    // An error file's entry with no logger that mentions one: an error of the log, as it was.
+    mention
+  ]
+  const { list, seenText } = await readServices(entries)
+  for (const text of [seenText, JSON.stringify(list)]) {
+    assert.ok(!text.includes(MARKER), 'no marker')
+    assert.ok(!text.includes('errorMessage=') && !text.includes('com.example.Gw') && !text.includes('FAKE'), 'nothing of a body')
+  }
+  const head = list.rows.find((row) => row.logger === `custom.service.${ODD_SERVICE}.HEAD`)
+  assert.equal(head?.message, 'status=ERROR errorCode=500')
+  assert.equal(head?.count, 4, 'one error in both files, whatever its body')
+  const log = list.rows.find((row) => row.logger === `custom.service.${ODD_SERVICE}.LOG`)
+  assert.equal(log?.message, '')
+  assert.equal(log?.count, 2)
+  assert.equal(list.rows.find((row) => row.logger === null && row.message === 'status=ERROR errorCode=502')?.count, 1, 'a HEAD named in a body is no logger')
+  assert.equal(list.rows.find((row) => row.logger === null && row.message === 'status=ERROR errorCode=504')?.count, 1, 'a COMM named in a body drops nothing')
+  // The mention keeps the signature it always had.
+  assert.ok(list.rows.some((row) => row.signature === signatureOfIdentity(identityOf(parseMessage(mention.message)))))
+  assert.equal(list.rows.length, 5, 'no row of a payload')
 })

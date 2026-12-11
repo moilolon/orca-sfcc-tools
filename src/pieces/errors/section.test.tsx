@@ -344,7 +344,7 @@ test('review round 4: a list the worker refuses reaches the view across Orca wit
   assert.equal(panel.find({ text: /could not be completed/ }), null, 'not a generic failure')
 })
 
-test('a row whose sample has no text is titled by its logger, or with none by the piece’s label, in its detail too', async () => {
+test('a row whose sample has no text is titled by its logger, or with none by the piece’s label; its detail has no Message section', async () => {
   const rows = [
     row('pairs', { message: 'status=ERROR errorCode=500', logger: 'custom.service.example.payment.HEAD', pipeline: null, frames: [] }),
     row('logged', { message: '', logger: 'custom.service.example.payment.LOG', pipeline: null, frames: [] }),
@@ -357,7 +357,9 @@ test('a row whose sample has no text is titled by its logger, or with none by th
   assert.ok(panel.find(rowOf('Service log entry')), 'with no logger, the label')
   await panel.press(rowOf('custom.service.example.payment.LOG'))
   assert.equal(panel.persisted.plugin.errorsDetail, 'logged')
-  assert.ok(panel.find({ type: 'Collapsible', label: /^Message/ }))
+  // The detail draws no Message section with no text; the logger is under Where.
+  assert.equal(panel.find({ type: 'Collapsible', label: /^Message/ }), null)
+  assert.ok(panel.find({ type: 'Collapsible', label: /^Where/ }))
   assert.ok(panel.find({ text: /custom\.service\.example\.payment\.LOG/ }))
 
   panel.unmount()

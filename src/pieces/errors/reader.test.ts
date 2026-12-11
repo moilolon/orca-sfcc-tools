@@ -4,7 +4,7 @@ import { assert, test } from 'orca/testing'
 import { cartError, importError, jobError, LOGS_GET, nullError, paymentError, templateError } from './fixtures/logs'
 import { DEFAULT_SETTINGS, LOG_FILES } from '../../core/settings'
 import { ERROR_LEVELS, filtersOf, isServiceFile, parseFrame, parseLogEntries, parseMessage, parseTimestamp, readEntry, serviceParts, servicePairs } from './reader'
-import { BODIES, MARKER, repeatNotice, serviceComm, serviceHead, serviceLog, SERVICE_FILE, unknownShape } from './fixtures/service'
+import { BODIES, bodyNamesLogger, contextShaped, MARKER, mentionsService, ODD_SERVICE, oddComm, repeatNotice, serviceComm, serviceHead, serviceLog, SERVICE_FILE, unknownShape } from './fixtures/service'
 
 test('parseTimestamp reads the GMT form b2c prints, and nothing else', () => {
   assert.equal(parseTimestamp('2026-11-26 10:15:02.123 GMT'), Date.UTC(2026, 10, 26, 10, 15, 2, 123))
@@ -239,4 +239,31 @@ test('a service logger’s id and category, and the pairs of its first line befo
   assert.deepEqual(servicePairs(`status=ERR"OR errorCode=${'9'.repeat(65)} unavailableReason=`), [])
   assert.deepEqual(servicePairs('status=ERROR status=OK xstatus=BAD myerrorCode=7'), [['status', 'ERROR']])
   assert.deepEqual(servicePairs('errorMessage= status=ERROR'), [], 'nothing from errorMessage= on')
+})
+
+test('a body or a LOG line’s text shaped like a logger’s context never hides a service logger whose id is no token', () => {
+  for (const file of ['customerror-blade0-1-appserver-20261126.log', SERVICE_FILE]) {
+    const head = readEntry(serviceHead({ at: SERVICE_AT, service: ODD_SERVICE, body: contextShaped(), file }))
+    assert.deepEqual(head, { kind: 'service', service: { logger: `custom.service.${ODD_SERVICE}.HEAD`, service: ODD_SERVICE, category: 'HEAD', pairs: [['status', 'ERROR'], ['errorCode', '500']] } }, file)
+    assert.deepEqual(readEntry(serviceHead({ at: SERVICE_AT, service: ODD_SERVICE, body: contextShaped(' status=FAKE errorCode=999'), file })), head, `${file}: nothing after errorMessage= counts`)
+    for (const thread of ['request', 'plain', 'job'] as const) {
+      const log = readEntry(serviceLog(SERVICE_AT, { service: ODD_SERVICE, thread, text: contextShaped(' status=ERROR') }))
+      assert.deepEqual(log, { kind: 'service', service: { logger: `custom.service.${ODD_SERVICE}.LOG`, service: ODD_SERVICE, category: 'LOG', pairs: [['status', 'ERROR']] } }, thread)
+    }
+    assert.deepEqual(readEntry(oddComm(SERVICE_AT, file)), { kind: 'payload' }, `${file}: a payload stays out`)
+  }
+})
+
+test('a service logger named in a body or in a sentence is never an entry’s logger', () => {
+  // In a service log, on a thread the reader does not know: its pairs alone, never the named logger; a COMM named is no payload.
+  for (const category of ['HEAD', 'COMM'] as const) {
+    const read = readEntry(bodyNamesLogger(SERVICE_AT, category))
+    assert.deepEqual(read, { kind: 'service', service: { logger: null, service: null, category: null, pairs: [['status', 'ERROR'], ['errorCode', '502']] } }, category)
+    assert.ok(!JSON.stringify(read).includes(MARKER))
+  }
+  // In an error file, an entry with no logger of its own that mentions one stays what it was, to the byte.
+  for (const brackets of [false, true]) {
+    const entry = mentionsService(SERVICE_AT, brackets)
+    assert.deepEqual(readEntry(entry), { kind: 'error', parsed: parseMessage(entry.message) }, `brackets: ${brackets}`)
+  }
 })

@@ -396,7 +396,12 @@ Changing it needs the owner's yes.
       pure over the mask it is given. **A service entry keeps only tokens** (phase 13, spike S14):
       one whose logger is `custom.service.<rest>`, in any file, or any entry of a `service-` file
       (`isServiceFile`), whatever logger the reader found for it or none (names matched as
-      written, case told apart). `readEntry` of `reader.ts` hands on of it only a `ServiceEntry`:
+      written, case told apart). Its logger is looked for only in the first line's head, before
+      the first `errorMessage=`, where a logger stands (after a thread: nothing, one word, or a
+      job's thread) and before any logger `parseMessage` finds: a dotted name in a body or a `LOG`
+      line's text never hides it, and a `custom.service.` name in a sentence or a body is never
+      one (an error file's entry that mentions one stays what it was). `readEntry` of `reader.ts`
+      hands on of it only a `ServiceEntry`:
       its service id and category from the logger (the category the last dotted part when it is
       upper-case ASCII letters, else none and the whole rest is the id; an entry of a `service-`
       file with no service logger has neither, and a logger found for it is neither signed nor
@@ -409,7 +414,8 @@ Changing it needs the owner's yes.
       the controller (one failing service from four controllers is one row; with no pairs, every
       message of one service at a level is one row); its sample is the pairs as `key=value`
       (`serviceText`), masked and not normalised, its service's logger, its level, no pipeline and
-      no frames, and a row with no text is titled by its logger, else *Service log entry*. Every
+      no frames, and a row with no text is titled by its logger, else *Service log entry*, its detail
+      with no *Message* section. Every
       other error is read, signed and sampled as before, to the byte: `baseline.test.ts` holds
       every fixture entry to `fixtures/signatures.json`, committed before this rule came in. A
       service error that also lands in an `error` file is one row counted twice; service text there
