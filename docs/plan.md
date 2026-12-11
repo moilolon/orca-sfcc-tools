@@ -831,9 +831,13 @@ which Orca gives a panel none of.
   *Read metadata ref*, *Metadata git ref*).
 - A path in a row is cut by `truncate`, with the file's name as the row's title, so a name is
   never broken in two.
-- The rich row (an icon, a link title, a subtitle, pills, actions) costs 16 nodes and the plain
-  one (`ListItem` with pills) 6: a view draws at most two lists of rich rows at once, and every
-  other list in it uses the plain one. Each view's part says which row each of its lists uses.
+- The rich row (an icon, a link title, a subtitle, pills, actions) costs 17 nodes as 12.1 built
+  it (S11 measured 16; one more puts the pills on the title's line) and the plain one
+  (`ListItem` with pills) 6. A view draws at most one list of rich rows at once, and every other
+  list in it uses the plain one, so a rich row has room to grow: it may cost up to 30 nodes
+  (`RICH_ROW_MAX_NODES`), with which a full list of them and a full plain one make 3,600 of
+  `VIEW_BUDGET`'s 4,500. A test holds the row under that ceiling and the two lists within the
+  budget. Each view's part says which row each of its lists uses.
 - Every text in both languages within `NOTICE_MAX_CHARS`.
 
 #### 12.1 The blocks, the shell and the setup view
