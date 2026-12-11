@@ -1779,15 +1779,18 @@ test('a view whose header has a refresh of its own: the status line leaves its r
       />
     )
   }
-  panel = await mount(panelOver([own, viewOf('errors', 'Errors', 'Errores')]), { host: hostAnswering(ALL_READY), locale: 'en', persisted: { plugin: { view: 'sandbox' } } })
-  assert.deepEqual(panel.errors, [])
-  assert.equal(panel.find({ role: 'button', label: 'Refresh' }), null, 'one refresh: the view’s')
-  const reads = () => panel.host.calls.filter((call) => call.method === 'plugin.request' && (call.params as { name?: string }).name === 'core.status').map((call) => (call.params as { input?: { recheck?: boolean } }).input?.recheck === true)
+  const shown = await mount(panelOver([own, viewOf('errors', 'Errors', 'Errores')]), { host: hostAnswering(ALL_READY), locale: 'en', persisted: { plugin: { view: 'sandbox' } } })
+  panel = shown
+  assert.deepEqual(shown.errors, [])
+  assert.equal(shown.find({ role: 'button', label: 'Refresh' }), null, 'one refresh: the view’s')
+  const reads = () => shown.host.calls.filter((call) => call.method === 'plugin.request' && (call.params as { name?: string }).name === 'core.status').map((call) => (call.params as { input?: { recheck?: boolean } }).input?.recheck === true)
   const before = reads().length
-  await panel.press({ role: 'button', label: 'Read again' })
+  await shown.press({ role: 'button', label: 'Read again' })
   assert.equal(pieceReads, 1)
   assert.deepEqual(reads().slice(before), [true], 'the setup read again, b2c’s version with it, as the status line’s refresh does')
   // A view with none keeps the status line's.
-  await panel.press({ role: 'tab', label: 'Errors' }).catch(() => panel.press({ type: 'Button', text: 'Errors' }))
-  assert.ok(panel.find({ role: 'button', label: 'Refresh' }))
+  const errors = barButtons(shown).find((button) => button.text === 'Errors')
+  assert.ok(errors)
+  await shown.press(errors)
+  assert.ok(shown.find({ role: 'button', label: 'Refresh' }))
 })
