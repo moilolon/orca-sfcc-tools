@@ -12,7 +12,7 @@ import { startFeatures } from './features/dom'
 import { startCommands } from './commands/dom'
 import { attachDebug } from './debug/attach'
 import { guessLanguage, languageOfPath, LEXERS } from './highlight/language'
-import { IdentityStore } from './identity'
+import { IdentityStore, notNamedNotice } from './identity'
 import { LocateClient } from './locate-client'
 import { messages } from './i18n'
 import { EditorModel } from './surface/model'
@@ -182,7 +182,8 @@ async function main(kind: EditorKind): Promise<void> {
         onChoose: (path) => void client.choose(model.text(), path)
       })
     } else if (current.state === 'unknown') {
-      showNotice(notice, { text: word('notIdentified') })
+      // A save names the file in a workspace (locate-client.ts): the notice says so there.
+      showNotice(notice, { text: word(notNamedNotice(workspaceId)) })
     }
   })
   async function locate(): Promise<void> {

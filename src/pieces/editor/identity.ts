@@ -12,6 +12,15 @@ export type Identity =
   /** No file holds this text (unsaved edits, a new file), or no workspace on this machine. */
   | { state: 'unknown' }
 
+/**
+ * The words of the notice for a file not named (`unknown`), by key of the editor's texts. A save
+ * names the file for the editor that saved it (`editor.saved`, locate-client.ts), so in a
+ * workspace the notice says so; with no workspace a save names nothing, and it does not.
+ */
+export function notNamedNotice(workspaceId: string | null): 'notIdentifiedSave' | 'notIdentified' {
+  return workspaceId === null ? 'notIdentified' : 'notIdentifiedSave'
+}
+
 export class IdentityStore {
   private current: Identity = { state: 'pending' }
   private readonly listeners: ((identity: Identity) => void)[] = []
