@@ -1,10 +1,15 @@
 // What one read of a log becomes: the arguments of a read, the occurrences of each signature, and
 // each signature's sample, masked and normalised.
 //
+// A service entry (reader.ts's `readEntry`) is signed by its tokens and the level it was read at,
+// and its sample is those tokens: its pairs as its text (`key=value`, masked but not normalised),
+// its service's logger, its level, no pipeline and no frames. A service call's payload (`COMM`) is
+// left out of a read whatever its level: not counted, not signed, not sampled.
+//
 // Pure over the `mask` it is given (the runner's own), with no Orca import.
-import { ERROR_LEVELS, parseMessage, type LogEntry, type ParsedMessage } from './reader.ts'
+import { ERROR_LEVELS, readEntry, type LogEntry, type ParsedMessage, type ServiceEntry } from './reader.ts'
 import type { Sample } from './seen.ts'
-import { identityOf, normalize, signatureOfIdentity } from './signature.ts'
+import { identityOf, normalize, signatureOfIdentity, signatureOfService } from './signature.ts'
 
 /** The most entries one read asks for. b2c also reads only the last 64 KB of each file. */
 export const MAX_ENTRIES = 200
@@ -51,16 +56,23 @@ export function windowFull(json: unknown, entries: readonly LogEntry[]): boolean
   return [...bytesPerFile.values()].some((bytes) => bytes >= FULL_WINDOW_BYTES)
 }
 
-/** Each entry's signature and time, oldest first, and the newest entry of each signature. */
-export function occurrencesOf(entries: readonly LogEntry[]): { occurrences: { signature: string; at: number }[]; newest: Map<string, { parsed: ParsedMessage; level: string }> } {
+/** The newest entry of a signature, as a read took it: an error with its parsed message, or a service entry's tokens. */
+export type NewestEntry = { level: string } & ({ parsed: ParsedMessage; service?: undefined } | { service: ServiceEntry; parsed?: undefined })
+
+/**
+ * Each entry's signature and time, oldest first, and the newest entry of each signature. A
+ * service call's payload (`COMM`) is in neither.
+ */
+export function occurrencesOf(entries: readonly LogEntry[]): { occurrences: { signature: string; at: number }[]; newest: Map<string, NewestEntry> } {
   const occurrences: { signature: string; at: number }[] = []
-  const newest = new Map<string, { parsed: ParsedMessage; level: string }>()
+  const newest = new Map<string, NewestEntry>()
   for (const entry of entries) {
-    const parsed = parseMessage(entry.message)
-    const signature = signatureOfIdentity(identityOf(parsed))
+    const read = readEntry(entry)
+    if (read.kind === 'payload') continue
+    const signature = read.kind === 'service' ? signatureOfService(read.service, entry.level) : signatureOfIdentity(identityOf(read.parsed))
     occurrences.push({ signature, at: entry.timestamp })
     // Entries come oldest first: the last one of a signature is its newest.
-    newest.set(signature, { parsed, level: entry.level })
+    newest.set(signature, read.kind === 'service' ? { service: read.service, level: entry.level } : { parsed: read.parsed, level: entry.level })
   }
   return { occurrences, newest }
 }
@@ -72,13 +84,19 @@ async function maskAll(texts: readonly string[], mask: (text: string) => Promise
   return texts.map((_, index) => masked[index] ?? '')
 }
 
+/** A service entry's text: its pairs, `key=value`, in the order the reader found them in (`SERVICE_PAIR_KEYS`). */
+export function serviceText(service: ServiceEntry): string {
+  return service.pairs.map(([key, value]) => `${key}=${value}`).join(' ')
+}
+
 /**
  * The samples of the newest entry of each signature. Masked, then normalised (a host in the text
  * is masked whole before its digits go, and a URL loses its host), then masked again. The level is
- * one of ERROR_LEVELS, never a text of the log; the site is not kept.
+ * one of ERROR_LEVELS, never a text of the log; the site is not kept. A service entry's sample is
+ * its tokens alone, masked and never normalised (`serviceText`).
  */
-export async function maskedSamples(newest: ReadonlyMap<string, { parsed: ParsedMessage; level: string }>, mask: (text: string) => Promise<string>): Promise<Map<string, Sample>> {
-  const plan = [...newest].map(([signature, { parsed, level }]) => ({ signature, parsed, level, identity: identityOf(parsed) }))
+export async function maskedSamples(newest: ReadonlyMap<string, NewestEntry>, mask: (text: string) => Promise<string>): Promise<Map<string, Sample>> {
+  const plan = [...newest].map(([signature, entry]) => ({ signature, entry }))
   // A sample as a list of texts, and back: message, logger, pipeline, then each frame's file and function.
   const flatten = (sample: Sample) => [sample.message, sample.logger ?? '', sample.pipeline ?? '', ...sample.frames.flatMap((frame) => [frame.file, frame.function ?? ''])]
   const rebuild = (sample: Sample, texts: string[]): Sample => {
@@ -107,14 +125,19 @@ export async function maskedSamples(newest: ReadonlyMap<string, { parsed: Parsed
       return rebuild(sample, masked.slice(offset, (offset += size)))
     })
   }
-  const raw: Sample[] = plan.map(({ parsed, level, identity }) => ({
-    message: parsed.text,
-    logger: identity.logger,
-    pipeline: parsed.pipeline,
-    level: ERROR_LEVELS.includes(level.toUpperCase()) ? level.toUpperCase() : null,
-    frames: identity.frames.map((frame) => ({ file: frame.file, function: frame.function, line: frame.line }))
-  }))
-  const normalised = (await maskEach(raw)).map((sample) => ({ ...sample, message: normalize(sample.message) }))
+  const levelOf = (level: string) => (ERROR_LEVELS.includes(level.toUpperCase()) ? level.toUpperCase() : null)
+  const raw: Sample[] = plan.map(({ entry }) => {
+    if (entry.service) return { message: serviceText(entry.service), logger: entry.service.logger, pipeline: null, level: levelOf(entry.level), frames: [] }
+    const identity = identityOf(entry.parsed)
+    return {
+      message: entry.parsed.text,
+      logger: identity.logger,
+      pipeline: entry.parsed.pipeline,
+      level: levelOf(entry.level),
+      frames: identity.frames.map((frame) => ({ file: frame.file, function: frame.function, line: frame.line }))
+    }
+  })
+  const normalised = (await maskEach(raw)).map((sample, index) => (plan[index].entry.service ? sample : { ...sample, message: normalize(sample.message) }))
   const twice = await maskEach(normalised)
   return new Map(twice.map((sample, index) => [plan[index].signature, sample]))
 }

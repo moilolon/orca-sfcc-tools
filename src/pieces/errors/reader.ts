@@ -26,6 +26,25 @@
 // The lines after the first are the rest of the entry: system and request information, and the
 // stack trace, one `at …` line per frame. `timestamp` is `YYYY-MM-DD HH:mm:ss.SSS GMT`, not ISO
 // 8601, and entries do not come in order: they are parsed and sorted here.
+//
+// The service framework's entries (the `service-<prefix>-…-<date>.log` files, spike S14) are a
+// custom logger's, `custom.service.<service id>.<CATEGORY>`, on any of the threads above:
+//
+//   PipelineCallServlet|1234|Sites-Example-Site|Cart-Show|PipelineCall|sessionid custom.service.example.payment.HEAD [] service=example.payment status=ERROR errorCode=500 errorMessage=<the response body>
+//   PipelineCallServlet|1234|Sites-Example-Site|Cart-Show|PipelineCall|sessionid custom.service.example.payment.HEAD [] service=example.payment status=OK
+//   PipelineCallServlet|1234|Sites-Example-Site|Cart-Show|PipelineCall|sessionid custom.service.example.payment.COMM [] <a request, a response or a call's URL>
+//   PipelineCallServlet|1234|Sites-Example-Site|Cart-Show|PipelineCall|sessionid custom.service.example.payment.LOG [] <the project's own text>
+//
+//   - `HEAD` says how a call ended: an error is told by its level, and after `errorMessage=` comes
+//     the failed call's whole response body, of any shape and on several lines.
+//   - `COMM` holds a call's payload (bodies, a URL with its query), mostly at INFO.
+//   - `LOG` is what the project's code writes through the service's logger.
+//
+// Of a service entry only tokens are read (`readEntry`): its service id and category, from the
+// logger, and the `status`, `errorCode` and `unavailableReason` pairs of its first line before the
+// first `errorMessage=`. Its free text, its later lines and its thread are never handed on, so
+// nothing of a call's payload reaches a signature, a sample or `seen.json`; a `COMM` entry is
+// left out whole.
 
 /**
  * One entry of the log, without its `raw` text. `timestamp` is milliseconds since the epoch;
@@ -247,4 +266,93 @@ export function filtersOf(setting: unknown): string[] {
   const words = Array.isArray(setting) ? setting.filter((word): word is string => typeof word === 'string') : typeof setting === 'string' ? setting.split(/[\s,]+/) : []
   const kept = words.filter((word) => /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(word))
   return kept.length > 0 ? [...new Set(kept)] : ['error', 'customerror']
+}
+
+/** The logger every service entry is written under: `custom.service.<service id>.<CATEGORY>`. */
+export const SERVICE_LOGGER_PREFIX = 'custom.service.'
+/** The category of a service entry that holds a call's payload: left out of a read whole. */
+export const PAYLOAD_CATEGORY = 'COMM'
+/** The file prefix of the service framework's logs, as `--filter` and the setting name it. */
+export const SERVICE_FILE_PREFIX = 'service-'
+/** The pairs of a service entry that are read, in the order a sample writes them. */
+export const SERVICE_PAIR_KEYS: readonly string[] = ['status', 'errorCode', 'unavailableReason']
+/** Where a failed call's response body starts: nothing from here on is read. */
+const BODY_MARK = 'errorMessage='
+/** A value that is a token, the only kind a pair keeps. */
+const TOKEN = /^[A-Za-z0-9._-]{1,64}$/
+
+/**
+ * What is read of a service entry: tokens only. `logger` is the service's logger as the entry
+ * names it (null when it names none: an entry of a `service-` file under another logger or none),
+ * `service` and `category` what it is made of, `pairs` the pairs found that are tokens, in the
+ * order of `SERVICE_PAIR_KEYS`.
+ */
+export type ServiceEntry = { logger: string | null; service: string | null; category: string | null; pairs: [string, string][] }
+
+/**
+ * One entry as a read takes it: an error of the log (`parsed`), a service entry with only its
+ * tokens, or one left out (a service call's payload, `COMM`).
+ */
+export type ReadEntry = { kind: 'error'; parsed: ParsedMessage } | { kind: 'service'; service: ServiceEntry } | { kind: 'payload' }
+
+/** Whether a file is one of the service framework's logs: its name starts with `service-`. */
+export function isServiceFile(file: string): boolean {
+  return (file.split(/[\\/]/).pop() ?? '').startsWith(SERVICE_FILE_PREFIX)
+}
+
+/**
+ * A service's logger in a first line the generic reading found no logger in (a service id with a
+ * character a dotted name cannot hold): the first `custom.service.` word, and the text after it.
+ */
+function serviceLoggerIn(line: string): { logger: string; text: string } | null {
+  const match = /(?:^|[\s|])(custom\.service\.\S+)/.exec(line)
+  if (!match) return null
+  const text = line.slice(match.index + match[0].length).replace(/^\s*\[[^\]\n]*\]/, '').trim().replace(LEVELS, '').replace(/^[-:]\s+/, '')
+  return { logger: match[1], text }
+}
+
+/**
+ * The service id and the category of a service's logger: the category is what follows the last
+ * dot when it is upper-case ASCII letters, the id what stands before it; else the whole rest is
+ * the id and there is no category.
+ */
+export function serviceParts(logger: string): { service: string; category: string | null } {
+  const rest = logger.slice(SERVICE_LOGGER_PREFIX.length)
+  const match = /^(.+)\.([A-Z]+)$/.exec(rest)
+  return match ? { service: match[1], category: match[2] } : { service: rest, category: null }
+}
+
+/**
+ * The pairs of a first line's text: the values of `SERVICE_PAIR_KEYS` before the first
+ * `errorMessage=`, each kept only when it is a token, the first of each key.
+ */
+export function servicePairs(text: string): [string, string][] {
+  const head = text.includes(BODY_MARK) ? text.slice(0, text.indexOf(BODY_MARK)) : text
+  const found = new Map<string, string>()
+  for (const [, key, value] of head.matchAll(/(?<![A-Za-z0-9_])(status|errorCode|unavailableReason)=([^\s,;]*)/g)) {
+    if (!found.has(key)) found.set(key, value)
+  }
+  return SERVICE_PAIR_KEYS.flatMap((key) => {
+    const value = found.get(key)
+    return value !== undefined && TOKEN.test(value) ? [[key, value] as [string, string]] : []
+  })
+}
+
+/**
+ * One entry as a read takes it. A service entry is one whose logger is `custom.service.<rest>`,
+ * whatever its file, or any entry of a `service-` file, whatever logger was found for it or none;
+ * of it only a `ServiceEntry` is handed on, read from its first line (never its later lines, which
+ * a body of several lines spills into). One of category `COMM` is left out. Any other entry is
+ * parsed as before, to the byte.
+ */
+export function readEntry(entry: Pick<LogEntry, 'file' | 'message'>): ReadEntry {
+  const parsed = parseMessage(entry.message)
+  let found: { logger: string; text: string } | null = null
+  if (parsed.logger !== null && parsed.logger.startsWith(SERVICE_LOGGER_PREFIX)) found = { logger: parsed.logger, text: parsed.text }
+  else if (parsed.logger === null) found = serviceLoggerIn((entry.message.replace(/\r\n?/g, '\n').split('\n')[0] ?? '').trim())
+  if (found === null && !isServiceFile(entry.file)) return { kind: 'error', parsed }
+  if (found === null) return { kind: 'service', service: { logger: null, service: null, category: null, pairs: servicePairs(parsed.text) } }
+  const { service, category } = serviceParts(found.logger)
+  if (category === PAYLOAD_CATEGORY) return { kind: 'payload' }
+  return { kind: 'service', service: { logger: found.logger, service, category, pairs: servicePairs(found.text) } }
 }

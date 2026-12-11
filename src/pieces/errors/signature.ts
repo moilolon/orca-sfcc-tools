@@ -89,8 +89,18 @@
 //
 // Too loose a rule hides a new error under an old one; too tight a rule repeats an old one. The
 // rules are tuned on the fixtures of signature.test.ts, near misses included.
+//
+// A service entry (reader.ts's `readEntry`) is signed apart, by tokens alone, never through
+// `normalize`, whose rules are for free text (a service id holding `token` would swallow the pair
+// after it, one ending in a country code would read as a host): its service id as the logger gives
+// it, its category, its level and its pairs (`status`, `errorCode`, `unavailableReason`), in that
+// order. Not its pipeline or controller: one failing service read from four controllers is one
+// error. One with no pairs is signed by its service, category and level alone, so every such
+// message of one service is one row; one of a `service-` file with no service logger, by its level
+// and pairs alone. The baseline of fixtures/signatures.json holds every other error to the
+// signature it had before this rule came in.
 import { createHash } from 'node:crypto'
-import { parseMessage, type Frame, type ParsedMessage } from './reader.ts'
+import { parseMessage, type Frame, type ParsedMessage, type ServiceEntry } from './reader.ts'
 
 /** How many frames, from the top, identify an error. */
 export const TOP_FRAMES = 3
@@ -405,4 +415,14 @@ export function signatureOfIdentity(identity: Identity): string {
 export function signatureOf(message: string): { signature: string; identity: Identity } {
   const identity = identityOf(parseMessage(message))
   return { signature: signatureOfIdentity(identity), identity }
+}
+
+/**
+ * The signature of a service entry, of the level its entry was read at: its service id, its
+ * category, its level and its pairs, hashed as they are, never normalised. Its key is of another
+ * shape than an identity's, so no service entry can share a signature with any other error.
+ */
+export function signatureOfService(service: ServiceEntry, level: string): string {
+  const key = JSON.stringify(['service', service.service, service.category, level.toUpperCase(), service.pairs])
+  return createHash('sha256').update(key).digest('hex').slice(0, 20)
 }

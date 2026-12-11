@@ -48,7 +48,8 @@ Changing it needs the owner's yes.
       `PieceContext.settings`: the key suffixes of development, staging and production, whether
       the engine reads the metadata ref (`readMetadataRef`) and which (`metadataRef`), how often
       the sandbox's errors are read (`errorsInterval`, one of `ERRORS_INTERVALS`: off, 5, 15, 30 or
-      60 minutes) and which log files (`errorsFilter`, some of `LOG_FILES`), and the b2c to run
+      60 minutes) and which log files (`errorsFilter`, some of `LOG_FILES`, `service-` among them),
+      and the b2c to run
       (`b2cPath`). No setting names a code version: a `codeVersionPrefix` or `ticketKeys` an earlier
       version kept is never read (`coerceValues` takes only `PROJECT_SETTING_KEYS`) and is refused
       as `setting_unknown`. The manifest declares none and
@@ -234,7 +235,8 @@ Changing it needs the owner's yes.
       as `~`), still editable, and emptied and saved, `b2c` on PATH again; the one place the
       panel shows a path, the one the person typed); *Errors* (*Read errors*, the interval, a
       `Select` on one line with its label, and *Log files*, `Checkbox`es under their label, the
-      system's `error` file named *System errors*); *Analysis* (*Read metadata*, a `Select` of
+      system's `error` file named *System errors*, the service framework's `service-` *Service
+      calls*); *Analysis* (*Read metadata*, a `Select` of
       *Read* or *Do not read*, and *Metadata location*, a text field that keeps the ref while it is
       not read, each on one line with its label); the pieces (`Pieces (n)`,
       rich rows of one line, each led by the piece's icon as its
@@ -391,7 +393,27 @@ Changing it needs the owner's yes.
       takes as the text, makes the errors it touches read as new once and drops their marks)
       and `seen.ts` (over a store it is given) are pure; `digest.ts` holds what
       one read becomes (its arguments, each entry's signature, the masked and normalised samples),
-      pure over the mask it is given; `frames.ts` finds which stack frames are files
+      pure over the mask it is given. **A service entry keeps only tokens** (phase 13, spike S14):
+      one whose logger is `custom.service.<rest>`, in any file, or any entry of a `service-` file
+      (`isServiceFile`), whatever logger the reader found for it or none (names matched as
+      written, case told apart). `readEntry` of `reader.ts` hands on of it only a `ServiceEntry`:
+      its service id and category from the logger (the category the last dotted part when it is
+      upper-case ASCII letters, else none and the whole rest is the id; an entry of a `service-`
+      file with no service logger has neither, and a logger found for it is neither signed nor
+      kept) and the `status`, `errorCode` and `unavailableReason` values of its first line before
+      the first `errorMessage=` (after it comes the failed call's body), each only when a token (1
+      to 64 ASCII letters, digits, `.`, `_`, `-`); never its free text, later lines, thread or
+      frames. An entry of category `COMM` (a call's payload) is left out of a read whatever its
+      level: not counted, signed or sampled. `signatureOfService` hashes the service id as the
+      logger gives it, the category, the level and the pairs, never through `normalize` and never
+      the controller (one failing service from four controllers is one row; with no pairs, every
+      message of one service at a level is one row); its sample is the pairs as `key=value`
+      (`serviceText`), masked and not normalised, its service's logger, its level, no pipeline and
+      no frames, and a row with no text is titled by its logger, else *Service log entry*. Every
+      other error is read, signed and sampled as before, to the byte: `baseline.test.ts` holds
+      every fixture entry to `fixtures/signatures.json`, committed before this rule came in. A
+      service error that also lands in an `error` file is one row counted twice; service text there
+      under a logger that is no service's is outside the rule; `frames.ts` finds which stack frames are files
       of a local cartridge (such a frame of a row carries its path in the workspace, for a
       breakpoint). **The seen list is not in Orca's storage** (spike S8: it is rewritten whole with
       no lock): it is `seen.json` in the plugin's data folder (`data-folder.ts`: `%APPDATA%`, that
@@ -430,8 +452,10 @@ Changing it needs the owner's yes.
       settings of its folder's project name (`errorsFilter`, as `--filter`; a project that cannot be
       told reads nothing, `settings_unavailable`), chosen in the setup view among `LOG_FILES` of
       `settings.ts`: `error`, `customerror`, `fatal` and `customfatal` (the files the platform
-      writes ERROR and FATAL entries to, the system's and the custom loggers') and `custom-` (every
-      named custom logger's file, which holds every level); a file of another level (`warn`,
+      writes ERROR and FATAL entries to, the system's and the custom loggers'), `custom-` (every
+      named custom logger's file, which holds every level) and `service-` (the service framework's
+      files, every level too, read by the rule above; large, so the missed-entries line shows on a
+      first read, after a long gap and in a burst); a file of another level (`warn`,
       `info`, `debug`) holds nothing a read keeps and is not offered. The sandbox is read on its
       own every `errorsInterval` minutes of the project worked on (0: only when asked), the last
       interval read kept while that project cannot be told. The first read comes `START_DELAY_MS`

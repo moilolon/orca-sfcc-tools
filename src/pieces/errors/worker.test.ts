@@ -18,6 +18,7 @@ import { createWorkspaces, isLocal } from '../../core/workspaces'
 import { createActivate, deactivate } from '../../worker/worker'
 import { DATA_FOLDER_ENV, SEEN_FILE } from './data-folder'
 import { cartError, LOGS_GET, paymentError } from './fixtures/logs'
+import { BODIES, headInCustomError, MARKER, repeatNotice, serviceComm, serviceHead, serviceLog, SERVICE_FILE, unknownShape } from './fixtures/service'
 import type { RoleErrors } from './protocol'
 import { createErrorsPiece, FIRST_READ_MS, FULL_WINDOW_BYTES, intervalOf, MAX_ENTRIES, OVERLAP_MS, readArguments, RESUME_MS, START_DELAY_MS, STATUS_ITEM, type ErrorsDeps } from './worker'
 
@@ -1352,4 +1353,114 @@ test('review: an interval changed while the start’s first read waits keeps tha
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+// ---------------------------------------------------------------------------------------------
+// The service logs (phase 13): a read over every shape spike S14 found, and a few it did not see.
+
+/** A minute of the read's window: every entry of the service tests at its own time. */
+function serviceAt(i: number): string {
+  return `2026-11-26 11:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}.000 GMT`
+}
+
+/** Reads `entries` once with the service calls' logs chosen: the view's rows and the text of `seen.json`. */
+async function readServices(entries: unknown[]): Promise<{ list: RoleErrors; seenText: string; args: readonly string[] }> {
+  const root = makeWorkspace()
+  try {
+    const host = hostFor(root, { errorsFilter: ['error', 'customerror', 'service-'] })
+    const { worker, logsCalls } = await mountPiece(host, b2cAnswering(() => ({ count: entries.length, entries })))
+    const list = await readNow(worker, { role: 'sandbox' })
+    const seenText = readFileSync(join(dataFolderOf(host), SEEN_FILE), 'utf8')
+    const args = logsCalls()[0].args
+    await worker.deactivate()
+    return { list, seenText, args }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+test('a read of the service calls’ logs keeps one row per service error, made of tokens only, and no payload anywhere', async () => {
+  let i = 0
+  const at = () => serviceAt(i++)
+  const entries = [
+    // One failing service, from several controllers, threads and bodies: one error.
+    ...Object.values(BODIES).map((body) => serviceHead({ at: at(), body })),
+    serviceHead({ at: at(), controller: 'Cart-Show' }),
+    serviceHead({ at: at(), controller: 'Account-Show' }),
+    serviceHead({ at: at(), thread: 'plain' }),
+    serviceHead({ at: at(), thread: 'job' }),
+    repeatNotice(at(), 'service'),
+    headInCustomError(at()),
+    // Another error code of the same service: another error.
+    serviceHead({ at: at(), errorCode: '503', unavailableReason: 'TIMEOUT' }),
+    // The OK line (at INFO, no error) and the payload, at INFO and at ERROR: in no count.
+    serviceHead({ at: at(), status: 'OK', level: 'INFO' }),
+    serviceComm(at()),
+    serviceComm(at(), { level: 'ERROR' }),
+    serviceComm(at(), { level: 'ERROR', thread: 'plain' }),
+    // The project's own LOG lines at ERROR, on a request's thread and a plain one: one row of the service.
+    serviceLog(at()),
+    serviceLog(at(), { thread: 'plain', text: `Lookup for ${MARKER} at shop.example.com failed` }),
+    // A service log's entries with no service logger: the notice under a system logger, a shape the
+    // reader does not know, and one with no pair at all.
+    repeatNotice(at(), 'system'),
+    unknownShape(at()),
+    { file: SERVICE_FILE, timestamp: at(), level: 'ERROR', message: `[worker 7] nothing but ${MARKER}`, raw: '' },
+    // An error of the log, read as before.
+    cartError({ at: at() })
+  ]
+  const { list, seenText, args } = await readServices(entries)
+  assert.ok(args.includes('--filter=service-') && args.includes('--level=ERROR') && args.includes('--level=FATAL'))
+
+  // Nothing of a payload, a body or a LOG line's text: not in the view, not in seen.json.
+  for (const text of [seenText, JSON.stringify(list)]) {
+    assert.ok(!text.includes(MARKER), 'no marker')
+    assert.ok(!text.includes('errorMessage='), 'nothing of errorMessage=')
+    assert.ok(!/card_declined|Bad Gateway|faultstring|example\.com\/v1|4111/.test(text), 'no body')
+  }
+  const byMessage = (message: string, logger: string | null) => list.rows.find((row) => row.message === message && row.logger === logger)
+  const head = byMessage('status=ERROR errorCode=500', 'custom.service.example.payment.HEAD')
+  assert.ok(head, 'the service error')
+  assert.equal(head.count, 12, 'six bodies, two controllers, two threads, the notice and the custom error file')
+  assert.equal(head.pipeline, null, 'no controller kept')
+  assert.deepEqual(head.frames, [])
+  assert.equal(head.level, 'ERROR')
+  assert.equal(byMessage('status=ERROR errorCode=503 unavailableReason=TIMEOUT', 'custom.service.example.payment.HEAD')?.count, 1)
+  assert.equal(byMessage('', 'custom.service.example.payment.LOG')?.count, 2, 'every LOG line of a service is one row')
+  assert.equal(byMessage('status=ERROR errorCode=500', null)?.count, 1, 'the system logger’s notice: its pairs alone')
+  assert.equal(byMessage('status=ERROR errorCode=503', null)?.count, 1, 'a shape the reader does not know: its pairs alone')
+  assert.equal(byMessage('', null)?.count, 1, 'no logger and no pair: a row with no text')
+  // The cart error keeps its signature of the baseline.
+  const baseline = JSON.parse(readFileSync(new URL('./fixtures/signatures.json', import.meta.url), 'utf8')) as Record<string, { signature: string }>
+  assert.equal(list.rows.find((row) => row.logger === 'system.core')?.signature, baseline.cartError.signature)
+  assert.equal(list.rows.length, 7, 'and no row of a payload')
+  assert.equal(list.rows.reduce((sum, row) => sum + row.count, 0), 19, 'the payload and the OK line in no count')
+
+  // seen.json: a service logger's sample holds no text but its pairs.
+  const seen = JSON.parse(seenText) as { roles: Record<string, Record<string, { sample: { message: string; logger: string | null; pipeline?: string | null; frames: unknown[] } }>> }
+  const samples = Object.values(seen.roles.sandbox).map((record) => record.sample)
+  for (const sample of samples.filter((each) => each.logger === null || each.logger.startsWith('custom.service.'))) {
+    assert.match(sample.message, /^(?:(?:status|errorCode|unavailableReason)=[A-Za-z0-9._-]+(?: |$))*$/, sample.message)
+    assert.equal(sample.pipeline ?? null, null)
+    assert.deepEqual(sample.frames, [])
+  }
+})
+
+test('a service id holding token, ending in a country code, with dots or no token keeps its pairs whole and a row of its own', async () => {
+  const ids = ['example.token.issue', 'example.tax.de', 'example.a.b.c', 'example.zahlung-ü:v2']
+  const entries = [
+    ...ids.flatMap((service, i) => [serviceHead({ at: serviceAt(2 * i), service, controller: 'Cart-Show' }), serviceHead({ at: serviceAt(2 * i + 1), service, controller: 'Checkout-Begin', body: BODIES.html })]),
+    // A logger with no category is read.
+    serviceHead({ at: serviceAt(20), logger: 'custom.service.example.lookup' })
+  ]
+  const { list, seenText } = await readServices(entries)
+  assert.ok(!seenText.includes(MARKER))
+  for (const service of ids) {
+    const row = list.rows.find((each) => each.logger === `custom.service.${service}.HEAD`)
+    assert.ok(row, service)
+    assert.equal(row.message, 'status=ERROR errorCode=500', service)
+    assert.equal(row.count, 2, `${service}: one row from two controllers`)
+  }
+  assert.equal(list.rows.find((row) => row.logger === 'custom.service.example.lookup')?.message, 'status=ERROR errorCode=500')
+  assert.equal(new Set(list.rows.map((row) => row.signature)).size, ids.length + 1)
 })

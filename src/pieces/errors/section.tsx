@@ -187,11 +187,19 @@ function topOpenable(row: ErrorRow): { frame: ErrorFrame; index: number } | null
 // ---------------------------------------------------------------------------------------------
 // The list
 
+/**
+ * A row's title: its first line; a service entry with no pair found has none, and is then named by
+ * its logger, or with neither by a fixed label.
+ */
+function rowTitle(row: Pick<ErrorRow, 'message' | 'logger'>, locale: string): string {
+  return row.message || row.logger || text(locale, 'serviceEntry')
+}
+
 /** A new error: its first line (the row opens its detail), when it was last seen and its count on that line, and *Mark seen*. */
 function NewErrorRow({ row, role, locale, busy }: { row: ErrorRow; role: Role; locale: string; busy: string | null }) {
   return (
     <RichRow
-      title={row.message}
+      title={rowTitle(row, locale)}
       at={row.lastSeen}
       pills={[{ label: text(locale, 'times', { count: row.count }), tone: 'attention' }]}
       actions={[{ icon: 'check', label: text(locale, 'mark'), disabled: busy !== null, onPress: () => mark(role, [row.signature], `mark:${row.signature}`) }]}
@@ -204,7 +212,7 @@ function NewErrorRow({ row, role, locale, busy }: { row: ErrorRow; role: Role; l
 function SeenErrorRow({ row, locale }: { row: ErrorRow; locale: string }) {
   return (
     <PlainRow
-      title={row.message}
+      title={rowTitle(row, locale)}
       at={row.lastSeen}
       pills={[{ label: text(locale, 'times', { count: row.count }), tone: 'off' }]}
       onPress={() => showError(row.signature)}
@@ -322,7 +330,7 @@ function ErrorDetail({ row, role, locale, busy }: { row: ErrorRow; role: Role; l
         </Box>
       </Row>
       <Section title={text(locale, 'message')} {...folding(folded, 'message')}>
-        <MaskedText text={row.message} />
+        <MaskedText text={rowTitle(row, locale)} />
       </Section>
       <Section title={text(locale, 'stateGroup')} {...folding(folded, 'state')}>
         <Control label={text(locale, 'stateLabel')} beside>

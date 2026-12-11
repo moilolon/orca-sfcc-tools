@@ -46,7 +46,7 @@ const CORE_SCENARIOS: PieceScenarios = {
   settings: {
     requests: { 'core.status': (): CoreStatus => ({ ...READY_STATUS, settings: DEFAULT_SETTINGS_STATUS }) }
   },
-  /** A stubbed answer: settings changed from their defaults, and the key suffixes unfolded. */
+  /** A stubbed answer: settings changed from their defaults (the service calls' logs read too), and the key suffixes unfolded. */
   settingsSuffixes: {
     persisted: { plugin: { [SUFFIXES_OPEN_KEY]: true } },
     requests: {
@@ -54,7 +54,7 @@ const CORE_SCENARIOS: PieceScenarios = {
         ...READY_STATUS,
         settings: {
           ...DEFAULT_SETTINGS_STATUS,
-          values: { ...DEFAULT_SETTINGS_STATUS.values, developmentSuffix: '.dev', errorsInterval: 15, errorsFilter: ['error', 'customerror', 'custom-'] }
+          values: { ...DEFAULT_SETTINGS_STATUS.values, developmentSuffix: '.dev', errorsInterval: 15, errorsFilter: ['error', 'customerror', 'custom-', 'service-'] }
         }
       })
     }

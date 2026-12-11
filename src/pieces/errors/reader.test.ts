@@ -3,7 +3,8 @@
 import { assert, test } from 'orca/testing'
 import { cartError, importError, jobError, LOGS_GET, nullError, paymentError, templateError } from './fixtures/logs'
 import { DEFAULT_SETTINGS, LOG_FILES } from '../../core/settings'
-import { ERROR_LEVELS, filtersOf, parseFrame, parseLogEntries, parseMessage, parseTimestamp } from './reader'
+import { ERROR_LEVELS, filtersOf, isServiceFile, parseFrame, parseLogEntries, parseMessage, parseTimestamp, readEntry, serviceParts, servicePairs } from './reader'
+import { BODIES, MARKER, repeatNotice, serviceComm, serviceHead, serviceLog, SERVICE_FILE, unknownShape } from './fixtures/service'
 
 test('parseTimestamp reads the GMT form b2c prints, and nothing else', () => {
   assert.equal(parseTimestamp('2026-11-26 10:15:02.123 GMT'), Date.UTC(2026, 10, 26, 10, 15, 2, 123))
@@ -194,4 +195,48 @@ test('filtersOf keeps plain prefixes and falls back to the error logs', () => {
   assert.deepEqual(filtersOf(' error , custom-cart  customerror,error'), ['error', 'custom-cart', 'customerror'])
   assert.deepEqual(filtersOf('error,--server,-x,a b&c'), ['error', 'a'])
   for (const nothing of ['', '  ', ',', '&&', 42, null]) assert.deepEqual(filtersOf(nothing), ['error', 'customerror'], String(nothing))
+})
+
+const SERVICE_AT = '2026-11-26 10:15:02.123 GMT'
+
+test('a service entry is told by its logger in any file, or by its file whatever its logger, and hands on only tokens', () => {
+  for (const thread of ['request', 'plain', 'job'] as const) {
+    const read = readEntry(serviceHead({ at: SERVICE_AT, thread }))
+    assert.deepEqual(read, { kind: 'service', service: { logger: 'custom.service.example.payment.HEAD', service: 'example.payment', category: 'HEAD', pairs: [['status', 'ERROR'], ['errorCode', '500']] } }, thread)
+  }
+  // Its logger makes it one in a custom error file too.
+  assert.equal(readEntry(serviceHead({ at: SERVICE_AT, file: 'customerror-blade0-1-appserver-20261126.log' })).kind, 'service')
+  // A service log's entry whose logger cannot be found, or is a system logger's: its pairs alone.
+  assert.deepEqual(readEntry(unknownShape(SERVICE_AT)), { kind: 'service', service: { logger: null, service: null, category: null, pairs: [['status', 'ERROR'], ['errorCode', '503']] } })
+  assert.deepEqual(readEntry(repeatNotice(SERVICE_AT, 'system')), { kind: 'service', service: { logger: null, service: null, category: null, pairs: [['status', 'ERROR'], ['errorCode', '500']] } })
+  // The same notice in an error file is an error of the log, read as before.
+  assert.equal(readEntry(repeatNotice(SERVICE_AT, 'system', 'error-blade0-1-appserver-20261126.log')).kind, 'error')
+  assert.equal(readEntry(repeatNotice(SERVICE_AT, 'service')).kind, 'service')
+  // A payload is left out whatever its level; a LOG line keeps no word of its text.
+  for (const level of ['INFO', 'ERROR']) assert.deepEqual(readEntry(serviceComm(SERVICE_AT, { level })), { kind: 'payload' })
+  assert.deepEqual(readEntry(serviceLog(SERVICE_AT)), { kind: 'service', service: { logger: 'custom.service.example.payment.LOG', service: 'example.payment', category: 'LOG', pairs: [] } })
+  // Names are matched as written: `custom.Service` and `custom.services` are no service's.
+  assert.equal(readEntry({ file: 'customerror-x.log', message: 'PipelineCallServlet|1|Sites-A-Site|Cart-Show|PipelineCall|s custom.Service [] status=ERROR errorMessage=x' }).kind, 'error')
+  assert.equal(readEntry({ file: 'customerror-x.log', message: 'PipelineCallServlet|1|Sites-A-Site|Cart-Show|PipelineCall|s custom.services.Tax [] status=ERROR errorMessage=x' }).kind, 'error')
+  assert.equal(readEntry({ file: SERVICE_FILE, message: 'PipelineCallServlet|1|Sites-A-Site|Cart-Show|PipelineCall|s custom.service.x.comm [] body' }).kind, 'service', 'a lower-case comm is no category')
+  assert.ok(isServiceFile(SERVICE_FILE) && isServiceFile(`logs/${SERVICE_FILE}`) && !isServiceFile('customerror-service-x.log'))
+  for (const body of Object.values(BODIES)) {
+    const read = readEntry(serviceHead({ at: SERVICE_AT, body }))
+    assert.ok(!JSON.stringify(read).includes(MARKER), body)
+    assert.deepEqual(read.kind === 'service' && read.service.pairs, [['status', 'ERROR'], ['errorCode', '500']], body)
+  }
+})
+
+test('a service logger’s id and category, and the pairs of its first line before errorMessage=', () => {
+  assert.deepEqual(serviceParts('custom.service.example.payment.HEAD'), { service: 'example.payment', category: 'HEAD' })
+  assert.deepEqual(serviceParts('custom.service.example.lookup'), { service: 'example.lookup', category: null }, 'no category')
+  assert.deepEqual(serviceParts('custom.service.HEAD'), { service: 'HEAD', category: null })
+  assert.deepEqual(serviceParts('custom.service.a.b.c.LOG'), { service: 'a.b.c', category: 'LOG' })
+  assert.deepEqual(serviceParts('custom.service.zahlung-ü:v2.HEAD'), { service: 'zahlung-ü:v2', category: 'HEAD' })
+  assert.deepEqual(servicePairs('service=x status=ERROR errorCode=E-12.a unavailableReason=RATE_LIMITED errorMessage=status=OK errorCode=1'), [['status', 'ERROR'], ['errorCode', 'E-12.a'], ['unavailableReason', 'RATE_LIMITED']])
+  assert.deepEqual(servicePairs('unavailableReason=TIMEOUT errorCode=1 status=SERVICE_UNAVAILABLE'), [['status', 'SERVICE_UNAVAILABLE'], ['errorCode', '1'], ['unavailableReason', 'TIMEOUT']], 'in their order, whatever the line’s')
+  // Only tokens: a value with another character, too long, or empty is dropped; the first of a key counts.
+  assert.deepEqual(servicePairs(`status=ERR"OR errorCode=${'9'.repeat(65)} unavailableReason=`), [])
+  assert.deepEqual(servicePairs('status=ERROR status=OK xstatus=BAD myerrorCode=7'), [['status', 'ERROR']])
+  assert.deepEqual(servicePairs('errorMessage= status=ERROR'), [], 'nothing from errorMessage= on')
 })

@@ -53,11 +53,12 @@ export const ERRORS_INTERVALS: readonly number[] = [0, 5, 15, 30, 60]
 /**
  * The log files the errors piece can read, by the prefix `b2c logs get --filter` takes: those the
  * platform writes ERROR and FATAL entries to (the system's and the custom loggers' error and fatal
- * files), and every named custom logger's file (`custom-`, which holds all levels). A read keeps
- * only ERROR and FATAL entries, so a file of another level (`warn`, `info`, `debug`) would bring
- * nothing and is not offered.
+ * files), every named custom logger's file (`custom-`, which holds all levels) and the service
+ * framework's (`service-`, the calls to outside services, all levels too; of an entry of them only
+ * tokens are kept, see the errors piece's `reader.ts`). A read keeps only ERROR and FATAL entries,
+ * so a file of another level (`warn`, `info`, `debug`) would bring nothing and is not offered.
  */
-export const LOG_FILES: readonly string[] = ['error', 'customerror', 'fatal', 'customfatal', 'custom-']
+export const LOG_FILES: readonly string[] = ['error', 'customerror', 'fatal', 'customfatal', 'custom-', 'service-']
 
 /** The defaults, the values the manifest declared before the settings moved here. */
 export const DEFAULT_SETTINGS: Readonly<SettingsValues> = {
