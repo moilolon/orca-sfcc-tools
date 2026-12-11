@@ -916,8 +916,9 @@ may show for the service files while the error files were read whole).
 **Files.** `src/core/settings.ts` (`LOG_FILES`) and `settings.test.ts`, `src/core/i18n.ts` (the
 file's name in the setup view) and core's scenarios; `src/pieces/errors/reader.ts` (which
 entries are a service's, the cut, and the shapes listed at its top), `signature.ts` (what a
-service entry is signed by) and `digest.ts` (the sample of a service entry, and the entries left
-out of a read), `section.tsx` and the piece's `i18n.ts` (the title of a row whose sample has no
+service entry is signed by) and `digest.ts` (the sample of a service entry, the entries left
+out of a read, and the arguments of each call of a read), `worker.ts` (a read's calls, one per
+file chosen), `section.tsx` and the piece's `i18n.ts` (the title of a row whose sample has no
 text), their fixtures, tests beside each and the read-level tests in the piece's
 `worker.test.ts`; `README.md` (the log files of its *Configuration*), `CLAUDE.md`.
 
@@ -955,6 +956,19 @@ call's payload, in a signature, a sample or `seen.json`. S14 found where a paylo
   service id is kept, in `seen.json` too), its level, no pipeline and no frames.
 - **An entry of category `COMM`** (a request, a response, a call's URL) is left out of a read
   whatever its level: not counted, not signed, not sampled.
+- **One call per log file chosen.** `b2c logs get` with a level reads the files newest first
+  and stops at five times `--count` entries of any level (1,000 here) before it filters by
+  level and date (read in b2c 2.11.0's code), so in one call for every file a file that holds
+  every level (`service-`, `custom-`) can fill that fetch and leave the error files unread,
+  with nothing said. A read so makes one `logs get` per entry of `LOG_FILES` chosen, one after
+  the other, each with the same levels, `--count`, `--since`, folder and sandbox id, and takes
+  their entries together (an entry two calls return counted once). The read is whole or
+  nothing: when a call fails, nothing is recorded, the cursor stays and the read says why, as
+  today. Each call is looked at for missed entries on its own (the count returned and the bytes
+  of error entries, per call; the growth `logs list` shows, per file as today), so the line on
+  missed entries shows when any call may have missed some. Inside the files of one kind the
+  fetch's limit stays: a burst of INFO lines in the `service-` files can still hide an error of
+  theirs, never one of the error files.
 - **Every other error keeps its signature.** What is not a service entry is read, signed and
   sampled as today, to the byte: no seen error reads as new because of this phase.
 
@@ -985,12 +999,11 @@ read-level tests stand in and the report says it was not seen live.
 
 **Risks.** These files hold every level and are large: a read sees only their last 64 KB, so
 "some entries may have been missed" shows on a first read, after a long gap and in a burst
-(S14: one read of eight). How `b2c` applies `--count` with `--level` is not known (a read with
-no level returned more entries than it asked for): a count per file could say a read was cut
-when it was not, and a count taken before the levels are filtered could leave out errors of a
-file full of INFO lines with nothing said; the live read above, made with and without a level,
-tells which: a count taken before the levels stops the phase before it is merged, for the
-owner to decide (errors would be missed with nothing said). A service error that also lands in an `error` file has the same signature there
+(S14: one read of eight). `b2c` cuts to `--count` after the levels, but fetches at most five times
+`--count` entries of any level first (b2c 2.11.0's code, read when the sandbox could not be):
+the owner chose one call per file chosen, written in the contract, which also ends the same
+loss with `custom-` chosen; a later b2c may fetch another way, and the read-level tests hold
+only what the plugin asks, not what b2c answers. A service error that also lands in an `error` file has the same signature there
 (the rule goes by logger), so it is one row counted twice; service text found there under a logger that is no service's
 is outside this rule, and is reported, not handled here. What is lost by keeping no text:
 a new kind of failure behind the same error code, on a service already marked as seen, no

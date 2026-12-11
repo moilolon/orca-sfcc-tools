@@ -343,3 +343,26 @@ test('review round 4: a list the worker refuses reaches the view across Orca wit
   assert.ok(panel.find({ text: 'The seen list in the data folder is damaged.' }), panel.summary().join(' | '))
   assert.equal(panel.find({ text: /could not be completed/ }), null, 'not a generic failure')
 })
+
+test('a row whose sample has no text is titled by its logger, or with none by the piece’s label; its detail has no Message section', async () => {
+  const rows = [
+    row('pairs', { message: 'status=ERROR errorCode=500', logger: 'custom.service.example.payment.HEAD', pipeline: null, frames: [] }),
+    row('logged', { message: '', logger: 'custom.service.example.payment.LOG', pipeline: null, frames: [] }),
+    row('bare', { message: '', logger: null, pipeline: null, frames: [] })
+  ]
+  const { panel } = await open((role) => answer(role, { rows }))
+  assert.deepEqual(panel.errors, [])
+  assert.ok(panel.find(rowOf('status=ERROR errorCode=500')))
+  assert.ok(panel.find(rowOf('custom.service.example.payment.LOG')), 'the logger stands in for the text')
+  assert.ok(panel.find(rowOf('Service log entry')), 'with no logger, the label')
+  await panel.press(rowOf('custom.service.example.payment.LOG'))
+  assert.equal(panel.persisted.plugin.errorsDetail, 'logged')
+  // The detail draws no Message section with no text; the logger is under Where.
+  assert.equal(panel.find({ type: 'Collapsible', label: /^Message/ }), null)
+  assert.ok(panel.find({ type: 'Collapsible', label: /^Where/ }))
+  assert.ok(panel.find({ text: /custom\.service\.example\.payment\.LOG/ }))
+
+  panel.unmount()
+  const spanish = await open((role) => answer(role, { rows }), { locale: 'es' })
+  assert.ok(spanish.panel.find(rowOf('Entrada del log de servicios')))
+})

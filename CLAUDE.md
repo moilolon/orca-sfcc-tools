@@ -48,7 +48,8 @@ Changing it needs the owner's yes.
       `PieceContext.settings`: the key suffixes of development, staging and production, whether
       the engine reads the metadata ref (`readMetadataRef`) and which (`metadataRef`), how often
       the sandbox's errors are read (`errorsInterval`, one of `ERRORS_INTERVALS`: off, 5, 15, 30 or
-      60 minutes) and which log files (`errorsFilter`, some of `LOG_FILES`), and the b2c to run
+      60 minutes) and which log files (`errorsFilter`, some of `LOG_FILES`, `service-` among them),
+      and the b2c to run
       (`b2cPath`). No setting names a code version: a `codeVersionPrefix` or `ticketKeys` an earlier
       version kept is never read (`coerceValues` takes only `PROJECT_SETTING_KEYS`) and is refused
       as `setting_unknown`. The manifest declares none and
@@ -234,7 +235,8 @@ Changing it needs the owner's yes.
       as `~`), still editable, and emptied and saved, `b2c` on PATH again; the one place the
       panel shows a path, the one the person typed); *Errors* (*Read errors*, the interval, a
       `Select` on one line with its label, and *Log files*, `Checkbox`es under their label, the
-      system's `error` file named *System errors*); *Analysis* (*Read metadata*, a `Select` of
+      system's `error` file named *System errors*, the service framework's `service-` *Service
+      calls*); *Analysis* (*Read metadata*, a `Select` of
       *Read* or *Do not read*, and *Metadata location*, a text field that keeps the ref while it is
       not read, each on one line with its label); the pieces (`Pieces (n)`,
       rich rows of one line, each led by the piece's icon as its
@@ -391,7 +393,35 @@ Changing it needs the owner's yes.
       takes as the text, makes the errors it touches read as new once and drops their marks)
       and `seen.ts` (over a store it is given) are pure; `digest.ts` holds what
       one read becomes (its arguments, each entry's signature, the masked and normalised samples),
-      pure over the mask it is given; `frames.ts` finds which stack frames are files
+      pure over the mask it is given. **A service entry keeps only tokens** (phase 13, spike S14):
+      one whose logger is `custom.service.<rest>`, in any file, or any entry of a `service-` file
+      (`isServiceFile`), whatever logger the reader found for it or none (names matched as
+      written, case told apart). Its logger is looked for only in the first line's head, before
+      the first `errorMessage=`, as the table over `readEntry` says (one test per row): the
+      logger `parseMessage` reads when it is a service's and stands in the head, whatever its
+      thread; else a `custom.service.` word where a logger stands (after nothing, one word or a
+      job's thread) with no logger `parseMessage` reads before it, so a dotted name in a body or a
+      `LOG` line's text never hides it; a name in a body, or after a stray word, is never one,
+      and an error file's entry that has no service logger so stays what it was. `readEntry` of `reader.ts`
+      hands on of it only a `ServiceEntry`:
+      its service id and category from the logger (the category the last dotted part when it is
+      upper-case ASCII letters, else none and the whole rest is the id; an entry of a `service-`
+      file with no service logger has neither, and a logger found for it is neither signed nor
+      kept) and the `status`, `errorCode` and `unavailableReason` values of its first line before
+      the first `errorMessage=` (after it comes the failed call's body), each only when a token (1
+      to 64 ASCII letters, digits, `.`, `_`, `-`); never its free text, later lines, thread or
+      frames. An entry of category `COMM` (a call's payload) is left out of a read whatever its
+      level: not counted, signed or sampled. `signatureOfService` hashes the service id as the
+      logger gives it, the category, the level and the pairs, never through `normalize` and never
+      the controller (one failing service from four controllers is one row; with no pairs, every
+      message of one service at a level is one row); its sample is the pairs as `key=value`
+      (`serviceText`), masked and not normalised, its service's logger, its level, no pipeline and
+      no frames, and a row with no text is titled by its logger, else *Service log entry*, its detail
+      with no *Message* section. Every
+      other error is read, signed and sampled as before, to the byte: `baseline.test.ts` holds
+      every fixture entry to `fixtures/signatures.json`, committed before this rule came in. A
+      service error that also lands in an `error` file is one row counted twice; service text there
+      under a logger that is no service's is outside the rule; `frames.ts` finds which stack frames are files
       of a local cartridge (such a frame of a row carries its path in the workspace, for a
       breakpoint). **The seen list is not in Orca's storage** (spike S8: it is rewritten whole with
       no lock): it is `seen.json` in the plugin's data folder (`data-folder.ts`: `%APPDATA%`, that
@@ -430,8 +460,10 @@ Changing it needs the owner's yes.
       settings of its folder's project name (`errorsFilter`, as `--filter`; a project that cannot be
       told reads nothing, `settings_unavailable`), chosen in the setup view among `LOG_FILES` of
       `settings.ts`: `error`, `customerror`, `fatal` and `customfatal` (the files the platform
-      writes ERROR and FATAL entries to, the system's and the custom loggers') and `custom-` (every
-      named custom logger's file, which holds every level); a file of another level (`warn`,
+      writes ERROR and FATAL entries to, the system's and the custom loggers'), `custom-` (every
+      named custom logger's file, which holds every level) and `service-` (the service framework's
+      files, every level too, read by the rule above; large, so the missed-entries line shows on a
+      first read, after a long gap and in a burst); a file of another level (`warn`,
       `info`, `debug`) holds nothing a read keeps and is not offered. The sandbox is read on its
       own every `errorsInterval` minutes of the project worked on (0: only when asked), the last
       interval read kept while that project cannot be told. The first read comes `START_DELAY_MS`
@@ -448,19 +480,34 @@ Changing it needs the owner's yes.
       cannot run with the `dw.json` read now (the role is not ready there) answers at once with
       why, keeps the time of the last read and starts nothing. A read is marked as asked in
       storage until it ends, so one a worker restart cut short runs again when the worker
-      starts (within ten minutes of being asked; such a read may notify with nobody there, and
+      starts (within `RESUME_MS`, fifteen minutes, of being asked, longer than the most a read's
+      calls may take; such a read may notify with nobody there, and
       may count again what the cut one recorded before its cursor was written). Every answer
       carries its version (the worker, and a number raised on each change of the role), and the
       view keeps only the newest, since two answers can cross. Numbers become `#`, but
       an HTTP status after `status`, `statusCode` or `HTTP` and an error code after `error code`:
       an order, a gift card, a product or a one-time code is never kept, and a `LETTERS-digits`
       token becomes `<code>`. **The limit of `b2c logs get`:**
-      it reads only the last 64 KB of each log file (not a flag) and keeps at most `--count`
-      entries (200 here), so a busy log can hold entries no read sees. The piece cannot fix
-      that; it detects it (200 entries returned, 48 KB of error entries from one file, or a file
-      that `logs list`, run before each read, shows grew by more than 64 KB, whatever the level
-      of its lines) and the view says "some entries may have been missed since <time>", never a
-      notification.
+      with a level, b2c 2.11.0 reads the files matched newest first, each file's last 64 KB (not
+      a flag), and stops once it holds five times `--count` entries of any level (1,000 here);
+      only then it filters by level and date and keeps the newest `--count` (200). In one call
+      for every file, a file that holds every level (`service-`, `custom-`) could so fill that
+      fetch and leave the error files unread, with nothing said: **a read is one call per log
+      file chosen** (`readCalls` of `digest.ts`), one after the other, each with the same
+      levels, `--count`, `--since`, `configRoot` and `sandboxId` (the sandbox the read began
+      on, `sandbox_changed` otherwise), their entries taken together (`mergeEntries`: an entry
+      two calls return counted once; two alike that one call returns count twice). Whole or
+      nothing: a call that fails records nothing, the cursor stays and the read says why; a
+      sandbox chosen, or a refusal `sandbox_changed`, before or between the calls, and a piece
+      disposed, drop the read: no further call, nothing recorded, nothing said in the view (the
+      reason goes to the worker's log). Inside the
+      files of one kind the fetch's limit stays (a burst of INFO lines in the `service-` files
+      can still hide an error of theirs, never one of the error files), and a busy log can hold
+      entries no read sees. The piece cannot fix that; it detects it per call (200 entries
+      returned by a call, 48 KB of error entries from one file in a call, or a file that `logs
+      list`, run before each read, shows grew by more than 64 KB, whatever the level of its
+      lines) and the view says "some entries may have been missed since <time>" when any call may
+      have, never a notification.
     - **The weekly report is not the plugin's.** The bot `sfcc-tools` writes it each Monday from
       an MCP server of the owner's, given to the bot as a tool of its own and no part of this
       repository; `docs/bot-prompt.md` is its prompt, which names that server's tools and no

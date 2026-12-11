@@ -149,6 +149,10 @@ test('a value is kept as the setting takes it: trimmed, the log files in their o
   assert.deepEqual(checkSetting('developmentSuffix', ''), { ok: true, value: '' }, 'an empty suffix turns the environment off, as before')
   for (const minutes of ERRORS_INTERVALS) assert.deepEqual(checkSetting('errorsInterval', minutes), { ok: true, value: minutes })
   for (const file of LOG_FILES) assert.ok(checkSetting('errorsFilter', [file]).ok, file)
+  // The service framework's logs are offered, last; a file of another level never is.
+  assert.deepEqual(LOG_FILES, ['error', 'customerror', 'fatal', 'customfatal', 'custom-', 'service-'])
+  assert.deepEqual(checkSetting('errorsFilter', ['service-', 'error']), { ok: true, value: ['error', 'service-'] })
+  for (const file of ['warn', 'info', 'debug', 'service']) assert.deepEqual(checkSetting('errorsFilter', [file]), { ok: false, code: 'log_files_invalid' }, file)
   // What a stored value cannot be is read as the default.
   assert.deepEqual(coerceValues({ stagingSuffix: 'a b', errorsInterval: 7, metadataRef: 3, readMetadataRef: false }), { ...coerceValues(null), readMetadataRef: false })
   assert.deepEqual(PROJECT_SETTING_KEYS.slice().sort(), Object.keys(DEFAULT_SETTINGS).filter((key) => key !== 'b2cPath').sort())
