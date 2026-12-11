@@ -4,7 +4,9 @@ import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { cartError, importError, jobError, nullError, paymentError, templateError } from './fixtures/logs'
-import { normalize, signatureOf, topFrames, TOP_FRAMES } from './signature'
+import { normalize, signatureOf, signatureOfService, topFrames, TOP_FRAMES } from './signature'
+import { readEntry } from './reader'
+import { BODIES, serviceHead, serviceLog } from './fixtures/service'
 
 const AT = '2026-11-26 10:15:02.123 GMT'
 
@@ -557,4 +559,42 @@ test('after a word of the password family, a plain lowercase word is masked unle
   ]) {
     assert.equal(normalize(text), text, text)
   }
+})
+
+/** The signature a read gives a service entry. */
+function serviceSignature(entry: { file: string; message: string; level: string }): string {
+  const read = readEntry(entry)
+  assert.equal(read.kind, 'service')
+  return read.kind === 'service' ? signatureOfService(read.service, entry.level) : ''
+}
+
+test('a service entry is signed by its service, category, level and pairs: never its body, its controller or its thread', () => {
+  const base = serviceSignature(serviceHead({ at: AT }))
+  for (const body of Object.values(BODIES)) assert.equal(serviceSignature(serviceHead({ at: AT, body })), base, body)
+  for (const controller of ['Cart-Show', 'Checkout-Begin', 'Account-Show']) assert.equal(serviceSignature(serviceHead({ at: AT, controller })), base, controller)
+  for (const thread of ['plain', 'job'] as const) assert.equal(serviceSignature(serviceHead({ at: AT, thread })), base, thread)
+  assert.notEqual(serviceSignature(serviceHead({ at: AT, errorCode: '503' })), base, 'another error code is another error')
+  assert.notEqual(serviceSignature(serviceHead({ at: AT, level: 'FATAL' })), base, 'another level too')
+  assert.notEqual(serviceSignature(serviceHead({ at: AT, service: 'example.tax' })), base, 'another service too')
+  assert.notEqual(serviceSignature(serviceHead({ at: AT, unavailableReason: 'TIMEOUT' })), base)
+  // A LOG line at ERROR: one row per service, whatever it says.
+  assert.equal(serviceSignature(serviceLog(AT, { text: 'one thing' })), serviceSignature(serviceLog(AT, { text: 'another thing entirely' })))
+  assert.notEqual(serviceSignature(serviceLog(AT)), base)
+})
+
+test('a service id holding token, ending in a country code, with dots or no token keeps its pairs whole and a signature of its own', () => {
+  const ids = ['example.token.issue', 'example.tax.de', 'example.a.b.c', 'example.zahlung-ü:v2', 'example.lookup']
+  const signatures = ids.map((service) => {
+    const read = readEntry(serviceHead({ at: AT, service }))
+    assert.ok(read.kind === 'service', service)
+    assert.equal(read.service.service, service)
+    assert.equal(read.service.category, 'HEAD')
+    assert.deepEqual(read.service.pairs, [['status', 'ERROR'], ['errorCode', '500']], service)
+    return signatureOfService(read.service, 'ERROR')
+  })
+  assert.equal(new Set(signatures).size, ids.length)
+  // A logger with no category is read: the whole rest is its id.
+  const plain = readEntry(serviceHead({ at: AT, logger: 'custom.service.example.lookup' }))
+  assert.deepEqual(plain.kind === 'service' && plain.service, { logger: 'custom.service.example.lookup', service: 'example.lookup', category: null, pairs: [['status', 'ERROR'], ['errorCode', '500']] })
+  assert.notEqual(signatureOfService(plain.kind === 'service' ? plain.service : (null as never), 'ERROR'), signatures[4], 'no category is not HEAD')
 })

@@ -103,7 +103,7 @@ per project (all its worktrees share them).
 |---|---|---|
 | Key suffixes | `-dev`, `-stg`, `-prd` | Suffix of the keys of the development, staging and production instances in `dw.json` (folded away) |
 | Error reads | only when asked | How often the sandbox's log is read on its own: every 5, 15, 30 or 60 minutes |
-| Log files read | `error`, `customerror` | Which log files are read for errors: also `fatal`, `customfatal` and the named loggers' `custom-` |
+| Log files read | `error`, `customerror` | Which log files are read for errors: also `fatal`, `customfatal`, the named loggers' `custom-` and the service calls' `service-` (of which only the service, its status and its error code are kept, never a call's content) |
 | Metadata git ref | on, `origin/data/metadata` | A git ref the analysis reads while on: its metadata merged with the checkout's, and its site archives when the checkout has none; the default is read only when it exists |
 | Orca | `>=1.4.259` | The host the plugin runs in |
 | `b2c` | on `PATH` | Salesforce's CLI; when it is not found, the setup view takes its path, for this machine |

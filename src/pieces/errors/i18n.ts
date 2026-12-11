@@ -43,6 +43,8 @@ export const messages = defineMessages(
     logger: 'Logger',
     level: 'Level',
     message: 'Message',
+    // The title of a row whose sample has no text and no logger: an entry of a service log with neither.
+    serviceEntry: 'Service log entry',
     where: 'Where',
     stack: 'Stack trace',
     noFrames: 'No stack trace in the entry.',
@@ -111,6 +113,7 @@ export const messages = defineMessages(
     logger: 'Logger',
     level: 'Nivel',
     message: 'Mensaje',
+    serviceEntry: 'Entrada del log de servicios',
     where: 'Dónde',
     stack: 'Traza de pila',
     noFrames: 'La entrada no trae traza de pila.',
