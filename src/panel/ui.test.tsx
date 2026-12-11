@@ -1,6 +1,6 @@
 // The building blocks of the panel: what each one draws, with Orca's own components only, and
 // that Orca would drop none of their props.
-import { atom, Button, Code, derived, read, RelativeTime, Select, set, Stack, Text, type OrcaNode } from 'orca'
+import { atom, Button, Code, derived, read, RelativeTime, Select, set, Stack, Text, type Gap, type OrcaNode } from 'orca'
 import { afterEach, assert, mount, test, type TestPanel } from 'orca/testing'
 import { LABEL_MAX_CHARS, treeCost, VIEW_BUDGET } from './panel'
 import {
@@ -10,6 +10,10 @@ import {
   Empty,
   ErrorState,
   FIELD_MIN_WIDTH,
+  LABEL_CHAR_PX,
+  LABEL_GAP_PX,
+  LABEL_TEXT_MAX_PX,
+  labelColumnWidth,
   Group,
   LabelledRow,
   ListRow,
@@ -548,7 +552,15 @@ test('TextField: its label, the field and Save on one line; the field and Save g
   assert.ok(line && typeof line === 'object' && line.type === 'Row' && line.props?.wrap === true, 'one line that wraps')
   // As close to its label as any control is, also once the field and Save wrap under it.
   assert.equal(line.props?.gap, CONTROL_GAP)
-  assert.deepEqual(line.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Text', 'Box'])
+  assert.deepEqual(line.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Box', 'Box'])
+  // The label stands in its own column: as wide as its label needs, kept from shrinking, the text
+  // held LABEL_GAP_PX short of it so the input beside it stands clear.
+  const column = line.children?.[0]
+  assert.ok(column && typeof column === 'object')
+  assert.deepEqual([column.props?.width, column.props?.shrink], [labelColumnWidth(['Metadata location']), false])
+  const inner = column.children?.[0]
+  assert.ok(inner && typeof inner === 'object' && inner.type === 'Box')
+  assert.equal(inner.props?.maxWidth, (column.props?.width as number) - LABEL_GAP_PX)
   // The field and its button are one box, which keeps a width of its own: when the line cannot
   // hold it beside the label, it goes under the label whole.
   const group = line.children?.[1]
@@ -568,6 +580,52 @@ test('TextField: its label, the field and Save on one line; the field and Save g
   assert.deepEqual(stack.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Row', 'Text'])
   assert.equal(shown.find({ type: 'Text', text: 'Not a git ref.' })?.props.tone, 'danger')
   assert.equal(shown.find({ type: 'Input' })?.props.invalid, true)
+})
+
+test('labelColumnWidth: the longest label of a group, on the wide side, with room after it', () => {
+  // Wider for a longer label, whatever the order, counted in characters (an accent is one).
+  assert.equal(labelColumnWidth(['Staging', 'Development', 'Production']), labelColumnWidth(['Development']))
+  assert.equal(labelColumnWidth(['Producción']), labelColumnWidth(['Production']))
+  assert.ok(labelColumnWidth(['Development']) > labelColumnWidth(['Staging']))
+  assert.equal(labelColumnWidth(['Development']), Math.ceil(11 * LABEL_CHAR_PX) + LABEL_GAP_PX)
+  // A whole number of pixels, as a Box takes; a long label is held to the widest, and wraps in it.
+  assert.ok(Number.isInteger(labelColumnWidth(['Ubicación de metadatos'])))
+  assert.equal(labelColumnWidth(['W'.repeat(LABEL_MAX_CHARS * 2)]), LABEL_TEXT_MAX_PX + LABEL_GAP_PX)
+  assert.equal(labelColumnWidth([]), LABEL_GAP_PX)
+})
+
+test('TextField: a group shares one label column; beside the input the label has more room than under it', async () => {
+  const fields = ['Development', 'Staging', 'Production']
+  const column = labelColumnWidth(fields)
+  const shown = await draw(() => (
+    <Stack>
+      {fields.map((label) => (
+        <TextField key={label} label={label} value="" dirty={false} saveLabel="Save" labelColumn={column} onChange={noop} onSave={noop} />
+      ))}
+    </Stack>
+  ))
+  const stack = shown.tree()
+  assert.ok(stack && typeof stack === 'object')
+  const lines = (stack.children ?? []).filter((child) => typeof child === 'object' && child !== null && child.type === 'Row')
+  assert.equal(lines.length, 3)
+  for (const line of lines) {
+    assert.ok(typeof line === 'object' && line !== null)
+    // Every input starts at the same place: each label's column is the group's one width.
+    const first = line.children?.[0]
+    assert.ok(first && typeof first === 'object')
+    assert.equal(first.props?.width, column)
+    // Beside the input, the column keeps room after its label's text; under it, the input and Save
+    // are parted from the label by the line's gap alone, narrower than between two controls.
+    const inner = first.children?.[0]
+    assert.ok(inner && typeof inner === 'object')
+    assert.equal(inner.props?.maxWidth, column - LABEL_GAP_PX)
+    assert.equal(line.props?.gap, CONTROL_GAP)
+  }
+  const scale: readonly Gap[] = ['none', 'xs', 'sm', 'md', 'lg']
+  assert.ok(scale.indexOf(CONTROL_GAP) < scale.indexOf(SECTION_GAP), 'under its label, the input is nearer to it than to the control before')
+  // The room kept after the text is a clear one, about the scale's sm: a gap of the line alone would be xs.
+  assert.ok(LABEL_GAP_PX >= 8)
+  shown.unmount()
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -664,8 +722,8 @@ test('each new block, with its longest texts, costs what it is held to: a rich r
   ))
   const field = await costOf(() => <TextField label={LONGEST_LABEL} value={LONGEST} error={LONGEST} dirty saveLabel={LONGEST_LABEL} onChange={noop} onSave={noop} />)
   // Their own cost, whatever they hold: a header 9 nodes, a section 2, a control 8 beside and 5
-  // above (its label and its refusal), a text field 11 with its refusal.
-  assert.deepEqual([header.nodes, section.nodes, beside.nodes, above.nodes, field.nodes], [9, 2, 8, 5, 11])
+  // above (its label and its refusal), a text field 13 with its refusal (its label in a column of two boxes).
+  assert.deepEqual([header.nodes, section.nodes, beside.nodes, above.nodes, field.nodes], [9, 2, 8, 5, 13])
   for (const [name, cost] of Object.entries({ rich, list, header, section, beside, above, field })) assert.ok(cost.bytes < 2048, `${name}: ${cost.bytes} bytes`)
 })
 

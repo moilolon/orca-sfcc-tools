@@ -16,7 +16,7 @@ import { createPanel, LABEL_MAX_CHARS, ORCA_LIMITS, SLOW_VIEW_MS, treeCost, VIEW
 import { CHECKS } from './checks'
 import { mergeScenarios, opensOwnView, READY_STATUS, viewOf as namedView } from './scenarios'
 import { SECTIONS } from './sections'
-import { Actions, Group, ListRow, NOTICE_MAX_CHARS, StateBadge } from './ui'
+import { Actions, Group, LABEL_GAP_PX, labelColumnWidth, ListRow, NOTICE_MAX_CHARS, StateBadge } from './ui'
 import { BAR_KEY, SETUP_VIEW, viewBoxKey } from './views'
 import { orcaHost } from '../core/test-support'
 
@@ -131,14 +131,20 @@ function pillsBeside(target: TestPanel, name: string): string[] {
     .map((badge) => badge.text ?? '')
 }
 
+/** The line of a text field, from its label's path: the label stands in a column of two boxes. */
+function fieldLine(labelPath: string): string {
+  return parentPath(parentPath(parentPath(labelPath)))
+}
+
 /** The refusal said under a control, found by the label it shows; undefined with none. */
 function refusalUnder(target: TestPanel, label: string): string | undefined {
   const shown = target.find({ type: 'Text', text: label })
   assert.ok(shown, `the label ${label} is drawn`)
   const refusals = target.findAll({ type: 'Text' }).filter((item) => item.props.tone === 'danger')
-  // Under a control above, a field on one line, or a value beside: one or two levels up.
+  // Under a control above, a value beside, or a field on one line (its label in a column of two
+  // boxes): one, two or four levels up.
   let holder = shown.path
-  for (let up = 0; up < 2; up++) {
+  for (let up = 0; up < 4; up++) {
     holder = parentPath(holder)
     const under = refusals.find((item) => parentPath(item.path) === holder)
     if (under) return under.text
@@ -1455,7 +1461,7 @@ test('the setup view reads plainly: its sections, and one label per control, in 
     // and Save.
     assert.ok(panel.find({ type: 'Switch', label: readLabel }), locale)
     const input = panel.find({ type: 'Input', label: where })
-    const line = parentPath(panel.find({ type: 'Text', text: where })!.path)
+    const line = fieldLine(panel.find({ type: 'Text', text: where })!.path)
     assert.ok(input?.path.startsWith(`${line}/`), `${locale}: the field beside its label`)
     assert.ok(panel.findAll({ type: 'Button' }).some((button) => button.path.startsWith(`${line}/`)), `${locale}: Save beside it`)
     assert.deepEqual(panel.errors, [])
@@ -1496,11 +1502,32 @@ test('a row’s name and state, and a field’s label, wrap when narrow and are 
     for (const label of labels) {
       const input = panel.find({ type: 'Input', label })
       assert.ok(input, `${locale}: the field ${label}`)
-      const shown = panel.findAll({ type: 'Text', text: label }).find((item) => input.path.startsWith(`${parentPath(item.path)}/`))
+      const shown = panel.findAll({ type: 'Text', text: label }).find((item) => input.path.startsWith(`${fieldLine(item.path)}/`))
       assert.ok(shown, `${locale}: ${label} beside its field`)
       assert.notEqual(shown.props.truncate, true, `${locale}: ${label} is never cut`)
     }
     assert.deepEqual(panel.refusals, [])
+    panel.unmount()
+  }
+  panel = undefined
+})
+
+test('the key suffixes share one label column, as wide as their longest label in the language drawn; a field alone keeps its own', async () => {
+  for (const locale of ['en', 'es'] as const) {
+    panel = await mount(CORE, { host: hostSetting({ ...ALL_READY, settings: SETTINGS }).host, locale, persisted: { plugin: { view: 'setup', setupSuffixesOpen: true } } })
+    const suffixes = locale === 'es' ? ['Desarrollo', 'Staging', 'Producción'] : ['Development', 'Staging', 'Production']
+    const alone = locale === 'es' ? 'Ubicación de metadatos' : 'Metadata location'
+    const columnOf = (label: string) => {
+      const shown = panel!.findAll({ type: 'Text', text: label }).find((item) => panel!.find({ type: 'Input', label })?.path.startsWith(`${fieldLine(item.path)}/`))
+      assert.ok(shown, `${locale}: ${label}`)
+      // The test kit finds the innermost of nested boxes: the one the label's text is held in, as
+      // wide as its column less the room kept beside the input.
+      const text = panel!.findAll({ type: 'Box' }).find((box) => box.path === parentPath(shown.path))
+      return (text?.props.maxWidth as number) + LABEL_GAP_PX
+    }
+    const shared = labelColumnWidth(suffixes)
+    for (const label of suffixes) assert.equal(columnOf(label), shared, `${locale}: ${label} in the group's column`)
+    assert.equal(columnOf(alone), labelColumnWidth([alone]), `${locale}: ${alone} in its own`)
     panel.unmount()
   }
   panel = undefined

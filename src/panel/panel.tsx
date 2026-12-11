@@ -18,7 +18,7 @@ import type { CoreStatus } from '../protocol'
 import { plugin } from './bridge'
 import { lastView } from './navigation'
 import { SECTIONS } from './sections'
-import { Control, ErrorState, Notice, NoticeLine, NOTICE_MAX_CHARS, RichRow, Section, StateBadge, TextField, TONES, ViewHeader, VIEW_GAP, type IconAction, type StateTone } from './ui'
+import { Control, ErrorState, labelColumnWidth, Notice, NoticeLine, NOTICE_MAX_CHARS, RichRow, Section, StateBadge, TextField, TONES, ViewHeader, VIEW_GAP, type IconAction, type StateTone } from './ui'
 import { BAR_KEY, FAILED_VIEW_KEY, SETUP_FOLDED_KEY, SETUP_VIEW, SUFFIXES_OPEN_KEY, viewBoxKey } from './views'
 
 const status = atom<CoreStatus | null>(null)
@@ -335,7 +335,21 @@ type TextSettingKey = 'developmentSuffix' | 'stagingSuffix' | 'productionSuffix'
  * A setting typed in a field: what is typed is kept only on Enter or *Save*, never on each key; the
  * value kept shows again once it is saved or refused, and a refusal is said under the field.
  */
-function SettingText({ name, label, kept, maxLength, disabled }: { name: TextSettingKey; label: string; kept: string; maxLength: number; disabled: boolean }) {
+function SettingText({
+  name,
+  label,
+  kept,
+  maxLength,
+  disabled,
+  labelColumn
+}: {
+  name: TextSettingKey
+  label: string
+  kept: string
+  maxLength: number
+  disabled: boolean
+  labelColumn?: number
+}) {
   const draft = read(drafts)[name]
   const error = read(settingErrors)[name]
   const save = (typed: string) => {
@@ -351,6 +365,7 @@ function SettingText({ name, label, kept, maxLength, disabled }: { name: TextSet
       disabled={disabled}
       dirty={draft !== undefined && draft.trim() !== kept}
       saveLabel={text('save')}
+      labelColumn={labelColumn}
       onChange={(typed) => set(drafts, { ...read(drafts), [name]: typed })}
       onSave={save}
     />
@@ -384,10 +399,13 @@ function Suffixes({ current, busy }: { current: CoreStatus; busy: boolean }) {
     ['stagingSuffix', 'roleStaging'],
     ['productionSuffix', 'roleProduction']
   ]
+  // One label column for the three, as wide as their longest label in the language drawn, so their
+  // inputs start at one place and end at one Save.
+  const column = labelColumnWidth(suffixes.map(([, label]) => text(label)))
   return (
     <Section title={text('suffixesTitle')} open={read(suffixesOpen)} onOpenChange={(open) => set(suffixesOpen, open)}>
       {suffixes.map(([name, label]) => (
-        <SettingText key={name} name={name} label={text(label)} kept={String(own.values[name])} maxLength={MAX_SUFFIX} disabled={disabled} />
+        <SettingText key={name} name={name} label={text(label)} kept={String(own.values[name])} maxLength={MAX_SUFFIX} disabled={disabled} labelColumn={column} />
       ))}
     </Section>
   )
