@@ -16,7 +16,7 @@ import { createPanel, LABEL_MAX_CHARS, ORCA_LIMITS, SLOW_VIEW_MS, treeCost, VIEW
 import { CHECKS } from './checks'
 import { mergeScenarios, opensOwnView, READY_STATUS, viewOf as namedView } from './scenarios'
 import { SECTIONS } from './sections'
-import { Actions, Group, LABEL_GAP_PX, labelColumnWidth, labelTextWidth, ListRow, longestWord, NOTICE_MAX_CHARS, StateBadge } from './ui'
+import { Actions, Group, LABEL_COLUMN_MAX_PX, LABEL_GAP_PX, labelColumnWidth, labelTextWidth, ListRow, longestWord, NOTICE_MAX_CHARS, StateBadge } from './ui'
 import { BAR_KEY, SETUP_VIEW, viewBoxKey } from './views'
 import { orcaHost } from '../core/test-support'
 
@@ -1549,7 +1549,7 @@ test('a row’s name and state, and a field’s label, wrap when narrow and are 
   panel = undefined
 })
 
-test('the controls of a section are one shape and share one label column, as wide as their longest label in the language drawn', async () => {
+test('every control on one line of the setup view shares one label column, as wide as the longest of their labels in the language drawn', async () => {
   const status: CoreStatus = { ...ALL_READY, b2c: { found: false, version: null, reason: 'b2c_not_found' }, settings: SETTINGS }
   const words = {
     en: { suffixes: ['Development', 'Staging', 'Production'], every: 'Read errors', files: 'Log files', read: 'Read metadata', where: 'Metadata location', path: 'b2c path' },
@@ -1567,26 +1567,28 @@ test('the controls of a section are one shape and share one label column, as wid
       return shown
     }
     const columnOfControl = (label: string, type: 'Input' | 'Select') => columnOf(panel!, labelOf(label, type))
-    // The key suffixes: one column, the longest of their labels.
-    for (const label of suffixes) assert.equal(columnOfControl(label, 'Input'), labelColumnWidth(suffixes), `${locale}: ${label}`)
-    // Analysis: the choice and the field on one line each, in one column, so they start at one place.
-    const analysis = labelColumnWidth([readLabel, where])
-    assert.deepEqual([columnOfControl(readLabel, 'Select'), columnOfControl(where, 'Input')], [analysis, analysis], locale)
-    // Errors: Read errors on one line; Log files keeps its label above its checkboxes.
-    assert.equal(columnOfControl(every, 'Select'), labelColumnWidth([every]), locale)
+    // One column down the whole view: the suffixes, Read errors, Read metadata, Metadata location
+    // and the b2c path all start at one place, the longest label's (at the cap, in both languages).
+    const one = labelColumnWidth([...suffixes, every, readLabel, where, path])
+    assert.equal(one, LABEL_COLUMN_MAX_PX, locale)
+    const columns = [...suffixes.map((label) => columnOfControl(label, 'Input')), columnOfControl(every, 'Select'), columnOfControl(readLabel, 'Select'), columnOfControl(where, 'Input'), columnOfControl(path, 'Input')]
+    assert.deepEqual(columns, columns.map(() => one), locale)
+    // Log files keeps its label above its checkboxes.
     const filesLabel = panel.find({ type: 'Text', text: files })
     assert.ok(filesLabel)
     assert.equal(columnOf(panel, filesLabel), undefined, `${locale}: ${files} above its checkboxes`)
-    // b2c CLI: the path, a field alone in its section, in its own label's column.
-    assert.equal(columnOfControl(path, 'Input'), labelColumnWidth([path]), locale)
-    // Every label in a column fits it on its estimate, its longest word first: none is forced to
-    // wrap by its column, and no word can break.
+    // The column's box grows no wider than the cap, so a label past it wraps at its spaces.
+    const boxes = panel.findAll({ type: 'Box' }).filter((box) => box.props.minWidth === one)
+    assert.equal(boxes.length, 7, locale)
+    for (const box of boxes) assert.equal(box.props.maxWidth, LABEL_COLUMN_MAX_PX, locale)
+    // Every label in the column fits it on its estimate, or is one of several words past the cap,
+    // which wraps at its spaces: either way its longest word fits, so no word can break.
     const columned = panel.findAll({ type: 'Text' }).filter((item) => columnOf(panel!, item) !== undefined)
     assert.equal(columned.length, 7, locale)
     for (const label of columned) {
       const room = (columnOf(panel, label) as number) - LABEL_GAP_PX
       assert.ok(labelTextWidth(longestWord(label.text)) <= room, `${locale}: the longest word of ${label.text} fits`)
-      assert.ok(labelTextWidth([...label.text].length) <= room, `${locale}: ${label.text} fits on one line`)
+      assert.ok(labelTextWidth([...label.text].length) <= room || /\s/.test(label.text), `${locale}: ${label.text} fits, or wraps at a space`)
     }
     assert.deepEqual(panel.warnings, [])
     panel.unmount()

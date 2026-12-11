@@ -313,9 +313,9 @@ function SetupPart({ name, title, count, sections, children }: { name: SetupSect
  * when it is not ready, why in a few words under it; then the suffix of its keys, a section of its
  * own, folded away. Checking again is the header's refresh.
  */
-function Environments({ current, busy }: { current: CoreStatus; busy: boolean }) {
+function Environments({ current, busy, column }: { current: CoreStatus; busy: boolean; column: number }) {
   return (
-    <SetupPart name="environments" title={text('instances')} count={ROLES.length} sections={<Suffixes current={current} busy={busy} />}>
+    <SetupPart name="environments" title={text('instances')} count={ROLES.length} sections={<Suffixes current={current} busy={busy} column={column} />}>
       {ROLES.map((role) => {
         const state = ROLE_STATES[current.instances[role]]
         // Without a file, every environment is absent for the same reason, said once above.
@@ -382,22 +382,39 @@ function settingsDisabled(current: CoreStatus, busy: boolean): boolean {
   return busy || read(saving) !== null || !current.settings?.kept || current.settings.token === null
 }
 
+/** The suffix settings, each with the environment that names its label. */
+const SUFFIXES: readonly [TextSettingKey & keyof ProjectValues, CoreMessageKey][] = [
+  ['developmentSuffix', 'roleDevelopment'],
+  ['stagingSuffix', 'roleStaging'],
+  ['productionSuffix', 'roleProduction']
+]
+
+/** Whether the setup view draws the b2c path's field: while b2c is not found, or a path is set. */
+function b2cPathShown(current: CoreStatus): boolean {
+  const path = current.settings?.b2cPath ?? null
+  return path !== null && (b2cShown(current.b2c) === 'missing' || path !== '')
+}
+
+/**
+ * The one label column of the setup view: as wide as the longest label of every control on one
+ * line the view draws, in the language drawn (the suffixes, Read errors, Read metadata, Metadata
+ * location, and the b2c path when it shows), so every one starts at the same place down the view.
+ */
+function setupColumn(current: CoreStatus): number {
+  const labels: string[] = []
+  if (current.settings) labels.push(...SUFFIXES.map(([, label]) => text(label)), text('errorsInterval'), text('readMetadataRef'), text('metadataRef'))
+  if (b2cPathShown(current)) labels.push(text('b2cPath'))
+  return labelColumnWidth(labels)
+}
+
 /** The suffix of each environment's keys of dw.json, folded away: rarely changed. */
-function Suffixes({ current, busy }: { current: CoreStatus; busy: boolean }) {
+function Suffixes({ current, busy, column }: { current: CoreStatus; busy: boolean; column: number }) {
   const own = current.settings
   if (!own) return null
   const disabled = settingsDisabled(current, busy)
-  const suffixes: [TextSettingKey & keyof ProjectValues, CoreMessageKey][] = [
-    ['developmentSuffix', 'roleDevelopment'],
-    ['stagingSuffix', 'roleStaging'],
-    ['productionSuffix', 'roleProduction']
-  ]
-  // One label column for the three, as wide as their longest label in the language drawn, so their
-  // inputs start at one place and end at one Save.
-  const column = labelColumnWidth(suffixes.map(([, label]) => text(label)))
   return (
     <Section title={text('suffixesTitle')} open={read(suffixesOpen)} onOpenChange={(open) => set(suffixesOpen, open)}>
-      {suffixes.map(([name, label]) => (
+      {SUFFIXES.map(([name, label]) => (
         <SettingText key={name} name={name} label={text(label)} kept={String(own.values[name])} maxLength={MAX_SUFFIX} disabled={disabled} labelColumn={column} />
       ))}
     </Section>
@@ -405,7 +422,7 @@ function Suffixes({ current, busy }: { current: CoreStatus; busy: boolean }) {
 }
 
 /** How often the sandbox's log is read on its own, and which of its files. */
-function ErrorReads({ current, busy }: { current: CoreStatus; busy: boolean }) {
+function ErrorReads({ current, busy, column }: { current: CoreStatus; busy: boolean; column: number }) {
   const own = current.settings
   if (!own) return null
   const disabled = settingsDisabled(current, busy)
@@ -413,7 +430,7 @@ function ErrorReads({ current, busy }: { current: CoreStatus; busy: boolean }) {
   const options = ERRORS_INTERVALS.map((minutes) => ({ value: String(minutes), label: minutes === 0 ? text('errorsIntervalOff') : text('errorsIntervalEvery', { minutes }) }))
   return (
     <SetupPart name="errors" title={text('errorsGroup')}>
-      <Control label={text('errorsInterval')} column={labelColumnWidth([text('errorsInterval')])} error={refusalOf('errorsInterval')}>
+      <Control label={text('errorsInterval')} column={column} error={refusalOf('errorsInterval')}>
         <Select
           label={text('errorsInterval')}
           labelHidden
@@ -444,14 +461,12 @@ function ErrorReads({ current, busy }: { current: CoreStatus; busy: boolean }) {
 /**
  * Whether the engine reads the metadata ref, a choice (Orca's switch always draws its own label,
  * heavy and bright), and where: the field keeps it while it is not read. Both on one line with their
- * labels, in one label column.
+ * labels, in the view's label column.
  */
-function Metadata({ current, busy }: { current: CoreStatus; busy: boolean }) {
+function Metadata({ current, busy, column }: { current: CoreStatus; busy: boolean; column: number }) {
   const own = current.settings
   if (!own) return null
   const disabled = settingsDisabled(current, busy)
-  // One label column for the two, so the choice and the field start at one place.
-  const column = labelColumnWidth([text('readMetadataRef'), text('metadataRef')])
   return (
     <SetupPart name="analysis" title={text('metadataGroup')}>
       <Control label={text('readMetadataRef')} column={column} error={refusalOf('readMetadataRef')}>
@@ -608,7 +623,9 @@ const B2C_BADGES: Record<B2cShown, { key: CoreMessageKey; tone: StateTone }> = {
  * field shows while b2c is not found, or while a path is set, so it can be cleared; b2c slow to
  * answer is no reason to show it.
  */
-function B2cState({ value, busy, path }: { value: CoreStatus['b2c']; busy: boolean; path: string | null }) {
+function B2cState({ current, busy, column }: { current: CoreStatus; busy: boolean; column: number }) {
+  const value = current.b2c
+  const path = current.settings?.b2cPath ?? null
   const shown = b2cShown(value)
   const badge = B2C_BADGES[shown]
   const state = shown === 'found' && value.version ? text('b2cFound', { version: value.version }) : text(badge.key)
@@ -623,7 +640,7 @@ function B2cState({ value, busy, path }: { value: CoreStatus['b2c']; busy: boole
       ) : shown === 'slow' ? (
         <Notice tone="attention" title={text('b2cSlowTitle')} detail={text('b2cSlowFix')} action={recheck} />
       ) : null}
-      {path !== null && (shown === 'missing' || path !== '') ? <SettingText name="b2cPath" label={text('b2cPath')} kept={path} maxLength={MAX_B2C_PATH} disabled={busy || read(saving) !== null} /> : null}
+      {path !== null && b2cPathShown(current) ? <SettingText name="b2cPath" label={text('b2cPath')} kept={path} maxLength={MAX_B2C_PATH} disabled={busy || read(saving) !== null} labelColumn={column} /> : null}
     </SetupPart>
   )
 }
@@ -659,6 +676,8 @@ function SetupView({ sections, failed, locale, busy }: { sections: readonly Pane
   const current = read(status)
   const failure = read(problem)
   const workspace = current?.workspace
+  // One label column for every control on one line, so they all start at one place down the view.
+  const column = current ? setupColumn(current) : 0
   return (
     <Stack gap={VIEW_GAP}>
       <ViewHeader title={text('setup')} subtitle={workspace === undefined ? undefined : workspace ? workspace.name : text('activeNone')} actions={[refreshAction(busy)]} />
@@ -671,11 +690,11 @@ function SetupView({ sections, failed, locale, busy }: { sections: readonly Pane
       {current ? (
         <Stack gap={VIEW_GAP}>
           <WorkspacePart config={current.config} busy={busy} workspace={current.workspace} kept={current.settings?.kept ?? true} unknown={current.settings?.unknown === true} stale={current.settings?.stale === true} />
-          <Environments current={current} busy={busy} />
+          <Environments current={current} busy={busy} column={column} />
           <SandboxChoice current={current} busy={busy} />
-          <B2cState value={current.b2c} busy={busy} path={current.settings?.b2cPath ?? null} />
-          <ErrorReads current={current} busy={busy} />
-          <Metadata current={current} busy={busy} />
+          <B2cState current={current} busy={busy} column={column} />
+          <ErrorReads current={current} busy={busy} column={column} />
+          <Metadata current={current} busy={busy} column={column} />
           <Pieces sections={sections} failed={failed} locale={locale} />
         </Stack>
       ) : failure ? null : (

@@ -12,6 +12,7 @@ import {
   FIELD_MIN_WIDTH,
   LABEL_CHAR_PX,
   LABEL_GAP_PX,
+  LABEL_COLUMN_MAX_PX,
   LABEL_SLACK_PX,
   labelColumnWidth,
   labelTextWidth,
@@ -646,7 +647,7 @@ test('TextField: its label, the field and Save on one line; the field and Save g
   // rather than break a word.
   const column = line.children?.[0]
   assert.ok(column && typeof column === 'object')
-  assert.deepEqual([column.props?.minWidth, column.props?.width, column.props?.maxWidth], [labelColumnWidth(['Metadata location']), undefined, undefined])
+  assert.deepEqual([column.props?.minWidth, column.props?.width, column.props?.maxWidth], [labelColumnWidth(['Metadata location']), undefined, LABEL_COLUMN_MAX_PX])
   assert.deepEqual(column.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Text'])
   // The field and its button are one box, which keeps a width of its own: when the line cannot
   // hold it beside the label, it goes under the label whole.
@@ -679,11 +680,35 @@ test('labelColumnWidth: the longest label of a group, an upper estimate with sla
   // Development in particular, which broke inside the word at 7.5 px a character.
   assert.ok(LABEL_CHAR_PX >= 9.5 && LABEL_SLACK_PX > 0)
   assert.ok(labelTextWidth(11) >= 11 * 8.5 + 6)
-  // A whole number of pixels, as a Box takes; no cap: a long label gets its whole estimate.
-  assert.ok(Number.isInteger(labelColumnWidth(['Ubicación de metadatos'])))
-  assert.equal(labelColumnWidth(['Ubicación de metadatos']), labelTextWidth(22) + LABEL_GAP_PX)
+  // A whole number of pixels, as a Box takes, held to the cap: a longer label wraps at its spaces in
+  // the column, its longest word well within it; a column is never narrower than a word needs.
+  assert.ok(Number.isInteger(labelColumnWidth(['Staging'])))
+  assert.ok(labelTextWidth(22) + LABEL_GAP_PX > LABEL_COLUMN_MAX_PX)
+  assert.equal(labelColumnWidth(['Ubicación de metadatos', 'Staging']), LABEL_COLUMN_MAX_PX)
+  assert.ok(labelTextWidth(longestWord('Ubicación de metadatos')) + LABEL_GAP_PX <= LABEL_COLUMN_MAX_PX)
+  assert.equal(labelColumnWidth(['W'.repeat(20)]), labelTextWidth(20) + LABEL_GAP_PX, 'one word past the cap widens the column')
   assert.equal(labelColumnWidth([]), LABEL_GAP_PX)
+  // With the column at its cap, a line fits Orca's default right sidebar (350 px) with room for its
+  // own padding; the control keeps room for a suffix and its Save.
+  assert.ok(LABEL_COLUMN_MAX_PX + 4 + FIELD_MIN_WIDTH <= 320)
+  assert.ok(FIELD_MIN_WIDTH >= 144)
   assert.deepEqual([longestWord('Ubicación de metadatos'), longestWord('b2c path'), longestWord('')], [9, 4, 0])
+})
+
+test('TextField: a label past the cap wraps at its spaces inside its column, never past it, its longest word whole', async () => {
+  const label = 'Ubicación de metadatos'
+  const shown = await draw(() => <TextField label={label} value="" dirty={false} saveLabel="Guardar" labelColumn={labelColumnWidth([label])} onChange={noop} onSave={noop} />)
+  const line = shown.tree()
+  assert.ok(line && typeof line === 'object')
+  const column = line.children?.[0]
+  assert.ok(column && typeof column === 'object')
+  // The column's least width is the cap and so is its most: the label wraps inside it, at a space
+  // (it is several words), and a narrow line never overflows sideways past cap plus field.
+  assert.deepEqual([column.props?.minWidth, column.props?.maxWidth], [LABEL_COLUMN_MAX_PX, LABEL_COLUMN_MAX_PX])
+  const text = shown.find({ type: 'Text', text: label })
+  assert.equal(text?.props.truncate, undefined, 'never cut')
+  assert.ok(label.includes(' '))
+  assert.ok(labelTextWidth(longestWord(label)) <= LABEL_COLUMN_MAX_PX - LABEL_GAP_PX, 'its longest word fits')
 })
 
 test('TextField: a group shares one label column; beside the input the label has more room than under it', async () => {

@@ -220,7 +220,7 @@ Changing it needs the owner's yes.
       dw.json, a notice to fix it, the line on settings that cannot be kept or set now); the
       environments (`Environments (4)`, rich rows of one line led by nothing: the name and the
       state as a pill beside it, said once, why it is not ready under them; then the key suffixes
-      as three text fields sharing one label column in a `Section` nested in it, folded away, its
+      as three text fields in a `Section` nested in it, folded away, its
       state a persisted atom, `SUFFIXES_OPEN_KEY`); *Sandbox* when the
       file lists other sandboxes under `configs`, a `Select` of *dw.json keys* or one name (its
       label hidden: the section's title names it), and a
@@ -236,7 +236,7 @@ Changing it needs the owner's yes.
       `Select` on one line with its label, and *Log files*, `Checkbox`es under their label, the
       system's `error` file named *System errors*); *Analysis* (*Read metadata*, a `Select` of
       *Read* or *Do not read*, and *Metadata location*, a text field that keeps the ref while it is
-      not read, each on one line with its label in one shared column); the pieces (`Pieces (n)`,
+      not read, each on one line with its label); the pieces (`Pieces (n)`,
       rich rows of one line, each led by the piece's icon as its
       bar button, which opens its view the same way (named *Open <piece>*; disabled for a piece
       with no view), the state beside the name). A control has one label (`Control`). A text field
@@ -1280,17 +1280,21 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   `TextField` for a value typed and kept only on Enter or its *Save* button (Orca's `Input`
   reports every key and has no blur): its label, the field and *Save* on one line, which wraps so
   the field and *Save* go under the label together, never apart (`FIELD_MIN_WIDTH`), its refusal
-  under them. The label stands in a column of its own (`labelColumn`): the controls on one line
-  of a section (the key suffixes; *Read metadata* and *Metadata location*) share one,
-  `labelColumnWidth` of their labels in the language drawn, so their controls start at one place
-  and end at one right edge; a control alone takes its own label's. Orca measures no text for a
-  panel, and a `Box` takes a width only in pixels or a percent, so the width is estimated from the
-  characters, an upper estimate (`LABEL_CHAR_PX`, 9.5 px where Orca's small text measured about
-  8.5, plus `LABEL_SLACK_PX` a label; at 7.5 a label broke inside a word). The column is a least
-  width (`minWidth`), never a limit on the label's text, and has no cap: a label wider than its
-  estimate pushes its control rather than break, a label wraps only at its spaces and only when the
-  line is too narrow for it, and a test holds every label of both languages, its longest word
-  first, to the column it gets. A `Row` has one gap for both directions and a `Box` pads only all
+  under them. The label stands in a column of its own (`labelColumn`): every control on one line
+  of a view shares one (in the setup view the suffixes, *Read errors*, *Read metadata*, *Metadata
+  location* and the b2c path when it shows; `setupColumn`), `labelColumnWidth` of their labels in
+  the language drawn, so every control starts at one place down the view and ends at one right
+  edge. Orca measures no text for a panel, and a `Box` takes a width only in pixels or a percent,
+  so the width is estimated from the characters, an upper estimate (`LABEL_CHAR_PX`, 9.5 px where
+  Orca's small text measured about 8.5, plus `LABEL_SLACK_PX` a label; at 7.5 a label broke inside
+  a word). The column is a least width (`minWidth`), held to `LABEL_COLUMN_MAX_PX` (160 px, both
+  its least and its most for a label past it): a label wider than its estimate but under the cap
+  pushes its control rather than break a word, a label past the cap wraps at its spaces inside the
+  column (*Metadata location*, *Ubicación de metadatos*), no label's longest word comes near the
+  cap, and a test holds every label of both languages, its longest word first, to the column it
+  gets. Both languages reach the cap, so a line needs 160 + 4 + `FIELD_MIN_WIDTH` (152) = 316 px
+  of the panel's width, which Orca's default right sidebar (350 px) holds; narrower, every
+  control goes under its label alike, and nothing overflows sideways. A `Row` has one gap for both directions and a `Box` pads only all
   sides or both of an axis, so the room beside the control is the column's own (`LABEL_GAP_PX`
   past the label's estimate), and the line's gap, `CONTROL_GAP`, is what parts the label from the
   control gone under it.

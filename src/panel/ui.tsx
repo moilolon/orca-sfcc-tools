@@ -645,8 +645,13 @@ export const SECTION_GAP: Gap = 'sm'
 /** The room between a control's label and the control, the narrowest. */
 export const CONTROL_GAP: Gap = 'xs'
 
-/** The narrowest a text field and its *Save* take beside their label; narrower, both go under it. */
-export const FIELD_MIN_WIDTH = 176
+/**
+ * The narrowest a control on one line takes beside its label (a text field and its *Save*, a
+ * `Select`); narrower, it goes under the label. With the column at its cap a line needs
+ * `LABEL_COLUMN_MAX_PX` + 4 + this, 316 px, which Orca's default right sidebar (350 px) holds; a
+ * suffix shows whole in what is left to its field, and the ref scrolls in it.
+ */
+export const FIELD_MIN_WIDTH = 152
 
 /**
  * The width a small label's character is taken to need, in pixels: an upper estimate. Orca measures
@@ -671,14 +676,23 @@ export function longestWord(label: string): number {
 }
 
 /**
- * The label column of the controls of one section: the longest of `labels` in the language drawn,
- * by `labelTextWidth`, plus `LABEL_GAP_PX`. It is a least width, never a limit: a label wider than
- * its estimate pushes its control to the right rather than wrap, so no word is ever broken, and the
- * controls line up whenever the estimate is wide enough, which it is meant to be. No cap: a label is
- * never made to wrap by its column, only by a line too narrow for it.
+ * The widest a label column is, `LABEL_GAP_PX` included: a label past it wraps at its spaces inside
+ * the column. No label's longest word comes near it (the longest, *Development*, is estimated at
+ * 111 px), so no word can break, and a line never needs more than the cap and `FIELD_MIN_WIDTH`.
+ */
+export const LABEL_COLUMN_MAX_PX = 160
+
+/**
+ * The label column of the controls on one line of a view: the longest of `labels` in the language
+ * drawn, by `labelTextWidth`, plus `LABEL_GAP_PX`, at most `LABEL_COLUMN_MAX_PX` (never narrower
+ * than any label's longest word needs). It is a least width: a label under the cap but wider than
+ * its estimate pushes its control to the right rather than break a word, and the controls line up
+ * whenever the estimate is wide enough, which it is meant to be.
  */
 export function labelColumnWidth(labels: readonly string[]): number {
-  return labels.reduce((most, label) => Math.max(most, labelTextWidth([...label].length)), 0) + LABEL_GAP_PX
+  const whole = labels.reduce((most, label) => Math.max(most, labelTextWidth([...label].length)), 0) + LABEL_GAP_PX
+  const word = labels.reduce((most, label) => Math.max(most, labelTextWidth(longestWord(label))), 0) + LABEL_GAP_PX
+  return Math.max(Math.min(whole, LABEL_COLUMN_MAX_PX), word)
 }
 
 /**
@@ -688,13 +702,13 @@ export function labelColumnWidth(labels: readonly string[]): number {
  * or both of an axis, so the room beside the control is the column's own (`LABEL_GAP_PX` past the
  * label's estimate), and the line's gap, `CONTROL_GAP`, is only what parts the label from the
  * control gone under it when the line cannot hold both (`FIELD_MIN_WIDTH`). The column may grow
- * past `column` to its label's width, and shrink back to it when a line too narrow for the label
- * alone makes it wrap at its spaces.
+ * past `column` to its label's width up to `LABEL_COLUMN_MAX_PX`, past which the label wraps at its
+ * spaces; its least width is never past the cap, so a narrow line never overflows sideways.
  */
 function fieldLine(label: string, column: number, control: OrcaNode): OrcaNode {
   return (
     <Row align="center" gap={CONTROL_GAP} wrap>
-      <Box minWidth={column}>
+      <Box minWidth={column} maxWidth={Math.max(column, LABEL_COLUMN_MAX_PX)}>
         {controlLabel(label)}
       </Box>
       <Box direction="row" align="center" gap="xs" grow minWidth={FIELD_MIN_WIDTH}>
