@@ -792,11 +792,25 @@ Changing it needs the owner's yes.
       `OPEN_WINDOW_MS` that holds this text now, with its line, given to the first editor that
       asks and then forgotten, (b) the SHA-256 of every `.isml`, `.js`, `.xml` and `.properties`
       of the workspace (`locate.ts`, built in the background, refreshed by file time on a miss),
-      which answers only once a walk of the whole workspace has ended (`whole`): a file read on
+      which answers only once a walk of the whole workspace has ended (`walked`): a file read on
       its own before that (a save's `refreshFile`, or a walk still running) never makes one of
       several identical copies the answer. Reads of one file that overlap (a save's and the
       walk's) keep the one started last, and a walk drops only the files it could have listed, so
-      a file saved in a folder it had already passed stays.
+      a file saved in a folder it had already passed stays. A walk cut at `MAX_FILES` or
+      `MAX_DEPTH`, or that could not list a folder (one gone, `ENOENT`, holds nothing and is no
+      failure), did not see everything (`whole` false): it names no file as the only copy (one
+      found is answered null, the editor's notice of a file not named; several are still the
+      candidates found), and it is walked again only once its walk is `RETRY_PARTIAL_MS` (a
+      minute) old, never on every call. Before a whole index answers, it looks again (`look()`):
+      it reads the time of every folder its walks listed (a folder's time changes when an entry
+      is added, removed or renamed in it) and lists only a folder whose time changed, reading its
+      files by time and walking a folder new in it whole; so a file copied after the walk (an
+      override made by copying a base cartridge's file) is offered with its original, and a copy
+      removed goes. A look costs one time per folder (about 25 ms for 2,300 folders and 10,000
+      files on Windows, where a walk took 560 ms); walks and looks run one after another, and a
+      look not started yet is shared, never one already running. The window left: a file
+      overwritten in place outside Orca's saves changes no folder's time, and is seen by the next
+      walk, which a miss runs once the index is `FRESH_MS` old.
       A save names a file only for the editor that saved it: the worker posts every
       `editor.save.before` (observed only, never refused) as `editor.saved { path, hash }`, and an
       editor takes the path only when Orca flushed it (`editor.flush`) within `OWN_SAVE_MS` with
