@@ -170,14 +170,13 @@ thrown away; an answered spike moves to the second table with what follows from 
 
 ### Open
 
-| Id | Question | Before | If no |
-| --- | --- | --- | --- |
-| S14 | What does an entry of a `service-` log look like through `b2c logs get`, does it carry a call's payload, and how often does a read of one hit the 64 KB limit? Read on the sandbox, nothing copied: the fixture is invented in the shape found. | Phase 13 | "No" is any of: an entry carries a call's payload that a masked, bounded sample cannot leave out; its errors cannot be told from its other lines; or most reads hit the 64 KB limit. Then the service logs are not offered, and the phase is dropped. |
+None.
 
 ### Answered
 
 | Id | Question | Answer | What follows |
 | --- | --- | --- | --- |
+| S14 | What does an entry of a `service-` log look like through `b2c logs get`, does it carry a call's payload, and how often does a read of one hit the 64 KB limit? | Yes, with a condition (b2c 2.11, two sandboxes, eight reads with the piece's arguments, read only, nothing copied). The files are `service-<prefix>-…-<date>.log`, one per prefix per day, all matched by `--filter service-`. Every entry is a custom logger `custom.service.<service id>.<CATEGORY>`, which `reader.ts` parses as it is (every entry of both sandboxes). A call's payload (bodies, a URL with its query) is in the INFO entries of category `COMM`, which `--level ERROR --level FATAL` leaves out. An error is one line of category `HEAD`, told by its level: `service=… status=ERROR errorCode=… errorMessage=…`, and after `errorMessage=` comes the failed call's whole response body, which today's sample would keep in part when it is not JSON. One read of eight hit a limit, a first read; a file grew by at most a few KB between reads five minutes apart, and past 64 KB only in a burst. Not seen: a FATAL, a status other than ERROR and OK, an entry of a job. | Phase 13 goes on, and cuts a service `HEAD` line to its known pairs before anything is made of it (its Contract). The missed-entries line shows on a first read, after a long gap and in a burst. |
 | S13 | Do `Ctrl+F`, `Ctrl+H`, `Ctrl+G`, `Ctrl+/`, `Alt+Up`, `Alt+Down` and `Shift+Alt+Down` reach an isolated editor frame, and is any of them one of Orca's shortcuts or AltGr text on a Spanish layout? | Yes for the seven (Orca 1.4.300, a probe frame, the owner typing on a Spanish layout): each reaches the frame, which keeps the focus, and Orca does nothing with it there. Orca binds only `Ctrl+F` and `Ctrl+H`, for its own editor. `Ctrl+/` arrives as the key `/` on `Digit7` with Ctrl and Shift. None is AltGr text. `Ctrl+P` and `Ctrl+K` are Orca's and never reach a frame. | 11.2 binds the usual keys, matching `Ctrl+/` by its key with Shift allowed and by the keypad's `/`. |
 | S11 | Which of Orca's own panel components can a plugin's components panel use (segmented tabs, a header with a subtitle and icon actions, sections with a count that fold, pills), and how close can it come to Orca's own tabs (sessions, files, source control)? | Partly (Orca 1.4.287). Pills yes: `Badge`. Tabs only as an underline strip (`Tabs`), not the segmented control of Orca's own tabs. No header component: a title, a subtitle and icon actions are built from `Row`, `Stack`, `Text` and `IconButton`. `Collapsible` folds a section, its title a string (the count is written in it) and with no place for actions. `ListItem` is the nearest to Orca's rows, with its pills under the title and no actions of its own. 55 icons, with no chevron down or right, no git-status letters and no file-type icons. Nodes are what runs out first: a rich row (an icon, a link title, a subtitle, two pills, two actions) costs 16, a `ListItem` with two pills 6. | Phase 12 draws modes with the underline `Tabs`, builds the header and the rich row once in `src/panel/ui.tsx`, writes a section's count in its title and puts its actions in the header above it, and holds a view to two lists of rich rows drawn at once. What cannot be matched (the segmented control, actions in a folded section's title, the missing icons) is listed in the phase's report. |
 | S12 | Can an editor frame read the colours Orca's own editor gives each kind of token, for the light and the dark theme? | No (Orca 1.4.287, host API 1.10). A frame gets the chrome's variables and the colour scheme; `appearance.*` is the worker's and needs `appearance:write`, which the access list does not hold. Orca's editor is Monaco with its default themes (`vs`, `vs-dark`), or colours taken from the terminal's when the person turns that on, which a frame cannot tell. | Phase 11 writes the palette here, the owner's choice: Monaco's default colours per token, `vs` for the light scheme and `vs-dark` for the dark one; plain text in `var(--orca-foreground)`; a new `type` class for a capitalised identifier; `true`, `false`, `null`, `this` and `undefined` coloured as keywords; comments not italic. A person whose Orca takes the editor's colours from the terminal sees the default ones here: said in the phase's report, not matched. |
@@ -907,20 +906,37 @@ log files a read can take (`LOG_FILES`), offered in the setup view with the othe
 
 **Files.** `src/core/settings.ts` (`LOG_FILES`), `src/core/i18n.ts` (the file's name in the setup
 view) and core's scenarios,
-`src/pieces/errors/reader.ts` and its fixtures where a `service-` entry's first line differs,
-tests beside each, `CLAUDE.md`.
+`src/pieces/errors/reader.ts` and its fixtures for a `service-` entry's text, `signature.ts` for
+what a service error is signed by (the errors it touches read as new once, as any change of its
+rules), tests beside each, `CLAUDE.md`.
 
 **Contract.** A sample stays what a sample is today: masked, bounded, never a raw entry, so
-nothing of a call's payload is kept.
+nothing of a call's payload is kept. S14 found where one would be: the text of an entry whose
+logger is `custom.service.<service id>.HEAD` is `service=… status=… errorCode=…
+errorMessage=<the failed call's response body>`. The reader keeps of such a line only its known
+pairs (`service`, `status`, `errorCode`, and `unavailableReason` where there is one), each
+value a plain token; everything from `errorMessage=` on is dropped before the text is
+normalised, signed or sampled, whatever the body is (JSON, HTML, XML, plain text, with spaces
+and `=` in it). An entry of category `COMM` (a request, a response, a call's URL) is never
+sampled, whatever its level. Such an error has no frames, so its signature is its service, its
+status and its error code, not the pipeline or controller that made the call: one failing
+service read from four controllers is one error. The service id stays in the sample's logger,
+as a custom logger's name does today.
 
-**Accepted when.** The reader's tests on invented entries of the shapes S14 found; a capture of
+**Accepted when.** The reader's tests on invented entries of the shapes S14 found (the `HEAD`
+error and its OK line, the `COMM` lines, the two `LOG` lines, each with the request thread and
+with a plain thread, under `example.com`), a test that no character after `errorMessage=`
+reaches a signature or a sample for a JSON, an HTML, an XML and a plain-text body, and one that
+the same service error from several controllers is one signature; a capture of
 the setup view's scenario with the file offered, opened and looked at; a read of
 the sandbox with the file chosen, with the plugin loaded, shows its errors and no payload.
 
-**Spikes.** S14. **Depends on** phase 12 (it runs after 12.2; phase 14 may run beside it).
+**Spikes.** S14, answered. **Depends on** phase 12 (it runs after 12.2; phase 14 may run beside it).
 
 **Risks.** These files hold every level and are large: a read sees only their last 64 KB, so
-"some entries may have been missed" could show on nearly every read (S14 says how often).
+"some entries may have been missed" shows on a first read, after a long gap and in a burst
+(S14: one read of eight). A body in a shape S14 did not see: the reader drops everything after
+`errorMessage=`, so no shape of it is kept.
 
 ### Phase 14. Names that cannot be confirmed
 
@@ -1042,10 +1058,8 @@ approves, live check, merge, report.
 
 | Wave | In parallel (at most four workers) | Waits for the owner |
 | --- | --- | --- |
-| Done | 0, 1, 2, 3, 4, 5, 6.1 to 6.5, 7.1 to 7.3, 8, 9, the live run of phase 7, 10, S11, S12, S13 | |
-| Next | 11.1, 11.2 | looking at 11.1's colours and a hover; then typing 11.2's keys. Live checks take turns (section 4) |
-| Then | 11.3 | the owner folding |
-| Then | 12.1, S14 | the owner checking the setup view |
+| Done | 0, 1, 2, 3, 4, 5, 6.1 to 6.5, 7.1 to 7.3, 8, 9, the live run of phase 7, 10, 11.1 to 11.3, S11, S12, S13, S14 | |
+| Next | 12.1 | the owner checking the setup view |
 | Then | 12.2 | the owner checking each view |
 | Last | 13, 14 | the owner reading the sandbox's service log; the owner's yes to 14's numbers, then looking at the unconfirmed names in the view and the editor. The second to finish brings `main` in (`CLAUDE.md`) |
 
