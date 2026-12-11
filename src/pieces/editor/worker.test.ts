@@ -1,7 +1,7 @@
 // The editor piece's worker over a mock host and an invented workspace on disk: `editor.locate`'s
 // three sources in order (a file the plugin opened, the last save, the workspace's files), the
 // ambiguous case and the choice kept, the save hook (observed, never refusing), and the command.
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, utimesSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, mockHost, mountWorker, test, type MockHost } from 'orca/testing'
@@ -149,6 +149,22 @@ test('(c) a file changed on disk is found by its new text: the index is refreshe
   }
 })
 
+test('(c) a file copied on disk after the workspace was walked whole is offered with its original at once, with no wait', async () => {
+  const root = workspace()
+  try {
+    const { worker, locate } = await mount(root)
+    const home = 'cartridges/app_one/cartridge/templates/default/home.isml'
+    const copy = 'cartridges/app_two/cartridge/templates/default/home.isml'
+    assert.deepEqual(await locate({ text: HOME }), { path: home })
+    // An override made by copying the base cartridge's file (a copy keeps the file's time on Windows).
+    copyFileSync(join(root, ...home.split('/')), join(root, ...copy.split('/')))
+    assert.deepEqual(await locate({ text: HOME }), { candidates: [home, copy], more: 0 })
+    await worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('(a) a file the plugin just opened in its editor goes, with its line, to the first editor holding its text, and only to it', async () => {
   const root = workspace()
   try {
@@ -201,7 +217,7 @@ test('a save whose read of the file ends before the workspace was ever walked: a
     await until(() => worker.posts.length > 0, 'the save posted')
     // The save's own read of the file has ended: the index holds that copy alone, and was never walked.
     await until(() => locator.index(root).lookup(hashText(TILE)).length === 1, 'the save’s read of the file')
-    assert.notEqual(locator.index(root).whole, true, 'never walked whole')
+    assert.equal(locator.index(root).walked, false, 'never walked')
     assert.deepEqual(await locate({ text: TILE }), { candidates: both, more: 0 })
     await worker.deactivate()
   } finally {
