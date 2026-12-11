@@ -4,7 +4,9 @@
 //       line to show) in the last `OPEN_WINDOW_MS`, when that file holds this text now: given to
 //       the first editor that asks and then forgotten, so a copy opened later is never taken for it;
 //   (b) the workspace's `.isml`, `.js`, `.xml` and `.properties` files whose text hashes the same:
-//       an index of every one, built in the background and refreshed by file time.
+//       an index of every one, built in the background and refreshed by file time. It answers only
+//       once a walk of the whole workspace has ended (`whole`): before that, a file read on its own
+//       (the save's `refreshFile`) would make one path of several identical copies the answer.
 // Several files with one text: the candidates, unless the person chose one for this workspace and
 // text before. A save names a file only for the editor that saved it: the frame knows it was the
 // one flushed before the save (locate-client.ts), so a save never names any other editor with
@@ -67,14 +69,22 @@ export const nodeFs: IndexFs = {
   read: (file) => readFile(file, 'utf8')
 }
 
-type Entry = { mtimeMs: number; size: number; hash: string | null }
+/** `ticket`: the read that kept it, so a walk drops only what it could have seen. */
+type Entry = { mtimeMs: number; size: number; hash: string | null; ticket: number }
+/** What one read of a file found: gone (or too large), unchanged since its entry, or its hash now. */
+type Read = { kind: 'gone' } | { kind: 'same'; hash: string } | { kind: 'read'; mtimeMs: number; size: number; hash: string | null }
 
 /** The hashes of one workspace's files, by relative path (`/` between parts). */
 export class FileIndex {
   readonly files = new Map<string, Entry>()
   private readonly byHash = new Map<string, Set<string>>()
   builtAt = -Infinity
+  /** Whether a walk of the whole workspace has ended: until then the index knows only some files. */
+  whole = false
   private running: Promise<void> | null = null
+  /** The newest read of each file still running: an older read that ends after it keeps nothing. */
+  private readonly reading = new Map<string, { ticket: number; run: Promise<string | null> }>()
+  private tickets = 0
   /** Files hashed by the last refresh, and how long it took: what the background costs. */
   lastRefresh = { files: 0, hashed: 0, ms: 0 }
 
@@ -109,31 +119,64 @@ export class FileIndex {
     }
   }
 
-  /** One file read again now (after a save, or to check a recorded open). */
-  async refreshFile(path: string): Promise<string | null> {
+  /**
+   * One file read again now (after a save, by the walk, or to check a recorded open). Reads of one
+   * file may overlap (a save's and the walk's): only the one started last is kept, since it looked
+   * at the disk last, and an older one that ends after it answers what it found.
+   */
+  refreshFile(path: string): Promise<string | null> {
+    const ticket = ++this.tickets
+    const run = this.readFile(path).then(
+      (read) => {
+        const newest = this.reading.get(path)
+        if (newest?.ticket !== ticket) return newest ? newest.run : (this.files.get(path)?.hash ?? null)
+        this.reading.delete(path)
+        return this.keep(path, read, ticket)
+      },
+      (error: unknown) => {
+        if (this.reading.get(path)?.ticket === ticket) this.reading.delete(path)
+        throw error
+      }
+    )
+    this.reading.set(path, { ticket, run })
+    return run
+  }
+
+  private async readFile(path: string): Promise<Read> {
     const file = this.api.join(this.root, ...path.split('/'))
     const info = await this.fs.stat(file)
+    if (!info || info.size > MAX_FILE_BYTES) return { kind: 'gone' }
     const old = this.files.get(path)
-    if (!info || info.size > MAX_FILE_BYTES) {
-      if (old) {
-        this.setHash(path, old, null)
-        this.files.delete(path)
-      }
-      return null
-    }
-    if (old && old.mtimeMs === info.mtimeMs && old.size === info.size && old.hash) return old.hash
+    if (old && old.mtimeMs === info.mtimeMs && old.size === info.size && old.hash) return { kind: 'same', hash: old.hash }
     let hash: string | null = null
     try {
       hash = hashText(await this.fs.read(file))
     } catch {
       hash = null
     }
-    const entry = old ?? { mtimeMs: info.mtimeMs, size: info.size, hash: null }
-    entry.mtimeMs = info.mtimeMs
-    entry.size = info.size
+    return { kind: 'read', mtimeMs: info.mtimeMs, size: info.size, hash }
+  }
+
+  private keep(path: string, read: Read, ticket: number): string | null {
+    const old = this.files.get(path)
+    if (read.kind === 'gone') {
+      if (old) {
+        this.setHash(path, old, null)
+        this.files.delete(path)
+      }
+      return null
+    }
+    if (read.kind === 'same') {
+      if (old) old.ticket = ticket
+      return read.hash
+    }
+    const entry = old ?? { mtimeMs: read.mtimeMs, size: read.size, hash: null, ticket }
+    entry.mtimeMs = read.mtimeMs
+    entry.size = read.size
+    entry.ticket = ticket
     this.files.set(path, entry)
-    this.setHash(path, entry, hash)
-    return hash
+    this.setHash(path, entry, read.hash)
+    return read.hash
   }
 
   /** Walks the workspace again: new files hashed, changed ones (by time or size) hashed again, gone ones dropped. One at a time. */
@@ -148,6 +191,7 @@ export class FileIndex {
 
   private async walk(): Promise<void> {
     const started = this.now()
+    const firstTicket = this.tickets
     const seen = new Set<string>()
     let hashed = 0
     const folders: { dir: string; rel: string; depth: number }[] = [{ dir: this.root, rel: '', depth: 0 }]
@@ -178,13 +222,16 @@ export class FileIndex {
         for (let k = 0; k < batch.length; k++) if (after[k] !== null && after[k] !== before[k]) hashed++
       }
     }
+    // A file the walk did not list is gone, unless a read that started after the walk did (a file
+    // saved in a folder the walk had already listed) found it.
     for (const [path, entry] of [...this.files]) {
-      if (!seen.has(path)) {
+      if (!seen.has(path) && entry.ticket <= firstTicket) {
         this.setHash(path, entry, null)
         this.files.delete(path)
       }
     }
     this.builtAt = this.now()
+    this.whole = true
     this.lastRefresh = { files: seen.size, hashed, ms: this.builtAt - started }
   }
 
@@ -289,8 +336,10 @@ export class Locator {
       if ((await index.refreshFile(rel)) !== hash) continue
       return this.taken(rel, open)
     }
-    // (b) The workspace's files: refreshed by time on a miss, unless just refreshed.
-    if (!index.fresh && index.lookup(hash).length === 0) await index.refresh()
+    // (b) The workspace's files: walked whole once before any answer (a file a save read on its own
+    // may have an identical copy the index has not seen yet), then refreshed by time on a miss,
+    // unless just refreshed.
+    if (!index.whole || (!index.fresh && index.lookup(hash).length === 0)) await index.refresh()
     const found = index.lookup(hash)
     if (found.length === 0) return null
     if (found.length === 1) return { path: found[0] }
