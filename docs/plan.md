@@ -910,7 +910,8 @@ may show for the service files while the error files were read whole).
 file's name in the setup view) and core's scenarios; `src/pieces/errors/reader.ts` (which
 entries are a service's, the cut, and the shapes listed at its top), `signature.ts` (what a
 service entry is signed by) and `digest.ts` (the sample of a service entry, and the entries left
-out of a read), their fixtures, tests beside each and the read-level tests in the piece's
+out of a read), `section.tsx` and the piece's `i18n.ts` (the title of a row whose sample has no
+text), their fixtures, tests beside each and the read-level tests in the piece's
 `worker.test.ts`; `README.md` (the log files of its *Configuration*), `CLAUDE.md`.
 
 **Contract.** Of a service entry nothing is kept but tokens: no free text, so nothing of a
@@ -924,7 +925,8 @@ call's payload, in a signature, a sample or `seen.json`. S14 found where a paylo
 - **Its service id and category** come from the logger: the category is what follows the last
   dot of `<rest>` when that is upper-case ASCII letters, the service id what stands before it;
   with no such last part the whole `<rest>` is the id and there is no category. An entry of a
-  `service-` file with no service logger has neither.
+  `service-` file with no service logger has neither, and a logger the reader found for it is
+  neither signed nor kept: it is signed by its level and pairs alone.
 - **Its pairs** are the values of `status`, `errorCode` and `unavailableReason` found in the
   first line of its text before the first `errorMessage=`, each kept only when it is a token: 1
   to 64 ASCII letters, digits, `.`, `_` or `-`. Nothing from the first `errorMessage=` on is
@@ -941,7 +943,8 @@ call's payload, in a signature, a sample or `seen.json`. S14 found where a paylo
   signed by its service, category and level alone, so every such message of one service is one
   row.
 - **Its sample** has as its text the pairs found, written `key=value` in the order above (none:
-  an empty text, and the row shows the logger), masked but not normalised; its logger (so the
+  an empty text, and the row's title is then the logger, or a fixed label of the piece's words
+  when it has none), masked but not normalised; its logger when it is a service's (so the
   service id is kept, in `seen.json` too), its level, no pipeline and no frames.
 - **An entry of category `COMM`** (a request, a response, a call's URL) is left out of a read
   whatever its level: not counted, not signed, not sampled.
@@ -962,8 +965,8 @@ repeated-message notice quoting a `HEAD` error under the service's logger and un
 logger, and an entry of a `service-` file whose logger the reader cannot find; the same service
 error from several controllers is one signature, and two error codes of one service are two; a
 service id holding `token`, one ending in a country code, one with dots and one that is no token
-keep their pairs whole and their own signatures; a logger with no category is read; a `COMM`
-entry at ERROR is in no count. A capture of the setup view's scenario with the file offered,
+keep their pairs whole and their own signatures; a logger with no category is read; a row whose sample has no
+text draws its logger, or the label, as its title; a `COMM` entry at ERROR is in no count. A capture of the setup view's scenario with the file offered,
 opened and looked at. With the plugin loaded, a read of a sandbox whose service log holds errors
 (chosen in the setup view's sandbox choice), with the file chosen: its rows show only pairs, and
 `seen.json` holds no `errorMessage=` and, for a service logger, no text but pairs; the same
@@ -979,8 +982,10 @@ read-level tests stand in and the report says it was not seen live.
 no level returned more entries than it asked for): a count per file could say a read was cut
 when it was not, and a count taken before the levels are filtered could leave out errors of a
 file full of INFO lines with nothing said; the live read above, made with and without a level,
-tells which. A service error that also lands in an `error` file has the same signature there
-(the rule goes by logger), so it is one row counted twice. What is lost by keeping no text:
+tells which: a count taken before the levels stops the phase before it is merged, for the
+owner to decide (errors would be missed with nothing said). A service error that also lands in an `error` file has the same signature there
+(the rule goes by logger), so it is one row counted twice; service text found there under a logger that is no service's
+is outside this rule, and is reported, not handled here. What is lost by keeping no text:
 a new kind of failure behind the same error code, on a service already marked as seen, no
 longer reads as new, and every message a project's code logs at ERROR through one service's
 logger is one row. The weekly report's own server reads the logs outside this repository: this
