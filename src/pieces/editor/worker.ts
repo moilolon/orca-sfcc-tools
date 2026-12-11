@@ -67,7 +67,7 @@ export function createEditorPiece(deps: EditorDeps = {}): WorkerPiece {
     id: 'editor',
     activate(ctx: PieceContext): Disposable {
       const platform = deps.platform ?? process.platform
-      const locator = deps.locator ?? new Locator({ store: ctx.store, platform })
+      const locator = deps.locator ?? new Locator({ store: ctx.store, platform, log: ctx.log })
       const open = deps.openFile ?? createOpenFile({ log: ctx.log })
       const setTimer = deps.setTimer ?? ((run, ms) => setTimeout(run, ms))
       const clearTimer = deps.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>))
