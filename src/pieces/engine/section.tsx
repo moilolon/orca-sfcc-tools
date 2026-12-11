@@ -1,17 +1,37 @@
-// The engine piece's half of the panel, listed in src/panel/sections.ts: the Problems view. At the
-// top, how many problems of each severity the checkout has and when it was analysed; then a
-// severity filter and a search; then the files with problems, a page at a time, each with its
-// first problems as rows (the message, its line, and a button that opens the file there). A file
-// with more opens its detail in place of the list, with a way back.
+// The engine piece's half of the panel, listed in src/panel/sections.ts: the Problems view. Under
+// its header, how many problems of each severity the checkout has and when it was analysed; then a
+// severity filter and a search; then the files with problems, a page at a time, each a row with its
+// name, its path under it and its counts, then its first problems as rows (the message, its line;
+// pressing one opens the file there). A file pressed opens its detail in place of the list, with a
+// way back.
 //
 // What it shows comes from the worker, masked: a file's path in the workspace and the names a
 // problem's message is made of (an attribute, a template, a key). Never a host or a value of
 // dw.json. The words are this piece's (`i18n.ts`), from each problem's code.
-import { atom, Box, Button, Code, env, IconButton, Input, read, RelativeTime, Row, Select, Skeleton, Stack, Text, update, type OrcaNode, type PanelContext } from 'orca'
+import { atom, Box, Button, env, IconButton, Input, read, RelativeTime, Row, Select, Skeleton, Stack, Text, update, type OrcaNode, type PanelContext } from 'orca'
 import { plugin } from '../../panel/bridge'
 import { t } from '../../core/i18n'
 import type { PanelSection } from '../../core/piece'
-import { Empty, ErrorState, ListRow, Notice, NoticeLine, PAGE_SIZE, ShowMore, StateBadge, StateMark, MAX_ROWS, type StateTone } from '../../panel/ui'
+import {
+  Empty,
+  ErrorState,
+  folding,
+  MAX_ROWS,
+  Notice,
+  NoticeLine,
+  PAGE_SIZE,
+  PlainList,
+  PlainRow,
+  RichRow,
+  Section,
+  ShowMore,
+  StateBadge,
+  ViewHeader,
+  VIEW_GAP,
+  type FoldedSections,
+  type Pill,
+  type StateTone
+} from '../../panel/ui'
 import { messages, openFailureKey, problemMessage, type EngineMessageKey } from './i18n'
 import type { Problem, ProblemCounts, ProblemFile, ProblemsList, ProblemsOfFile, Severity, SeverityFilter } from './protocol'
 
@@ -31,6 +51,8 @@ const fileAnswer = atom<ProblemsOfFile | null>('engineFileAnswer', null)
 const failure = atom<string | null>('engineFailure', null)
 /** Why the last file pressed did not open. */
 const openProblem = atom<string | null>('engineOpenProblem', null)
+/** The sections folded away, by name; kept, so a scenario can fold one. */
+const folded: FoldedSections = atom<Readonly<Record<string, boolean>>>('engineFolded', {}, { persist: 'plugin' })
 
 /** Each request gets a number: an answer to an older one, which can arrive late, is dropped. */
 let asked = 0
@@ -162,11 +184,6 @@ async function openAt(path: string, problem: Problem): Promise<void> {
   }
 }
 
-/** The severity of a file's worst problem. */
-function worst(counts: ProblemCounts): Severity {
-  return counts.error > 0 ? 'error' : counts.warning > 0 ? 'warning' : 'info'
-}
-
 function total(counts: ProblemCounts): number {
   return counts.error + counts.warning + counts.info
 }
@@ -174,73 +191,56 @@ function total(counts: ProblemCounts): number {
 // ---------------------------------------------------------------------------------------------
 // Blocks
 
-/** One badge per severity that has problems, each saying how many. */
-function CountBadges({ counts, locale }: { counts: ProblemCounts; locale: string }) {
-  const badges: OrcaNode[] = []
+/** One pill per severity that has problems, each saying how many. */
+function countPills(counts: ProblemCounts, locale: string): Pill[] {
+  const pills: Pill[] = []
   const add = (severity: Severity, one: EngineMessageKey, many: EngineMessageKey) => {
     const count = counts[severity]
-    if (count > 0) badges.push(<StateBadge key={severity} tone={TONE[severity]}>{count === 1 ? text(locale, one) : text(locale, many, { count })}</StateBadge>)
+    if (count > 0) pills.push({ label: count === 1 ? text(locale, one) : text(locale, many, { count }), tone: TONE[severity] })
   }
   add('error', 'countErrorOne', 'countError')
   add('warning', 'countWarningOne', 'countWarning')
   add('info', 'countInfoOne', 'countInfo')
+  return pills
+}
+
+/** The checkout's counts, one badge per severity that has problems. */
+function CountBadges({ counts, locale }: { counts: ProblemCounts; locale: string }) {
   return (
     <Row gap="xs" wrap>
-      {badges}
+      {countPills(counts, locale).map((pill) => (
+        <StateBadge key={pill.label} tone={pill.tone}>
+          {pill.label}
+        </StateBadge>
+      ))}
     </Row>
   )
 }
 
-/** One problem: its mark, its message (wrapping), its line, and a button that opens the file there. */
+/** One problem: its message (wrapping), its line, its severity; pressing it opens the file there. */
 function ProblemRow({ path, problem, locale }: { path: string; problem: Problem; locale: string }) {
   const where = problem.args.storefronts ? text(locale, 'lineOn', { line: problem.line, storefronts: problem.args.storefronts }) : text(locale, 'line', { line: problem.line })
   const severity = text(locale, problem.severity === 'error' ? 'severityError' : problem.severity === 'warning' ? 'severityWarning' : 'severityInfo')
-  return (
-    <Row justify="between" align="start" gap="sm">
-      <Row align="start" gap="sm">
-        <StateMark tone={TONE[problem.severity]} label={severity} />
-        <Stack gap="none">
-          <Text size="sm">{problemMessage(locale, problem)}</Text>
-          <Text size="sm" muted>
-            {where}
-          </Text>
-        </Stack>
-      </Row>
-      <IconButton icon="open-external" size="xs" variant="ghost" label={text(locale, 'openAt', { line: problem.line })} onPress={() => openAt(path, problem)} />
-    </Row>
-  )
+  return <PlainRow title={problemMessage(locale, problem)} description={where} pills={[{ label: severity, tone: TONE[problem.severity] }]} onPress={() => void openAt(path, problem)} />
 }
 
-/** A file of the list: its name (pressing it opens its detail), its path, how many problems; then its first problems. */
+/** A file of the list: its name (pressing it opens its detail), its path under it, its counts; then its first problems. */
 function FileBlock({ file, locale }: { file: ProblemFile; locale: string }) {
   return (
     <Stack gap="xs">
-      <ListRow
-        tone={TONE[worst(file.counts)]}
-        title={fileName(file.path)}
-        detail={
-          <Text size="sm" muted>
-            <Code>{file.path}</Code>
-          </Text>
-        }
-        note={String(total(file.counts))}
-        noteTone={TONE[worst(file.counts)]}
-        onPress={() => showFile(file.path)}
-      />
-      <Box paddingX="md">
-        <Stack gap="xs">
-          {file.problems.map((problem, index) => (
-            <ProblemRow key={`${problem.start}-${problem.code}-${index}`} path={file.path} problem={problem} locale={locale} />
-          ))}
-          {file.more > 0 ? (
-            <Row>
-              <Button size="xs" variant="ghost" icon="next" onPress={() => showFile(file.path)}>
-                {text(locale, 'moreInFile', { count: file.more })}
-              </Button>
-            </Row>
-          ) : null}
-        </Stack>
-      </Box>
+      <RichRow title={fileName(file.path)} subtitle={file.path} pills={countPills(file.counts, locale)} onPress={() => showFile(file.path)} />
+      <PlainList label={fileName(file.path)}>
+        {file.problems.map((problem, index) => (
+          <ProblemRow key={`${problem.start}-${problem.code}-${index}`} path={file.path} problem={problem} locale={locale} />
+        ))}
+      </PlainList>
+      {file.more > 0 ? (
+        <Row>
+          <Button size="xs" variant="ghost" icon="next" onPress={() => showFile(file.path)}>
+            {text(locale, 'moreInFile', { count: file.more })}
+          </Button>
+        </Row>
+      ) : null}
     </Stack>
   )
 }
@@ -287,32 +287,31 @@ function OpenNotice({ locale }: { locale: string }) {
 // ---------------------------------------------------------------------------------------------
 // The view
 
+/** A file's detail in place of the list: a way back, its name and path, every problem of it that matches. */
 function FileDetail({ path, locale }: { path: string; locale: string }) {
   const answer = read(fileAnswer)
   const header = (
     <Row key="back" align="center" gap="xs">
       <IconButton icon="collapse" size="sm" variant="ghost" label={text(locale, 'back')} onPress={() => showFile(null)} />
-      <Stack gap="none">
-        <Text weight="semibold" truncate>
-          {fileName(path)}
-        </Text>
-        <Text size="sm" muted>
-          <Code>{path}</Code>
-        </Text>
-      </Stack>
+      <Box grow minWidth={0}>
+        <ViewHeader title={fileName(path)} subtitle={path} />
+      </Box>
     </Row>
   )
-  if (!answer || answer.path !== path) return <Stack gap="md">{[header, <Skeleton key="loading" lines={3} label={text(locale, 'fileProblems')} />]}</Stack>
+  if (!answer || answer.path !== path) return <Stack gap={VIEW_GAP}>{[header, <Skeleton key="loading" lines={3} label={text(locale, 'fileProblems')} />]}</Stack>
   const blocks: OrcaNode[] = [header, <OpenNotice key="open" locale={locale} />]
   if (answer.total === 0) {
-    blocks.push(<Empty key="clean" icon="check" title={text(locale, read(searchText) || currentSeverity() !== 'all' ? 'noMatchTitle' : 'cleanTitle')} guidance={text(locale, read(searchText) || currentSeverity() !== 'all' ? 'noMatchGuidance' : 'cleanGuidance')} />)
-    return <Stack gap="md">{blocks}</Stack>
+    const filtered = Boolean(read(searchText)) || currentSeverity() !== 'all'
+    blocks.push(<Empty key="clean" icon="check" title={text(locale, filtered ? 'noMatchTitle' : 'cleanTitle')} guidance={text(locale, filtered ? 'noMatchGuidance' : 'cleanGuidance')} />)
+    return <Stack gap={VIEW_GAP}>{blocks}</Stack>
   }
   blocks.push(
-    <Stack key="problems" gap="xs">
-      {answer.problems.map((problem, index) => (
-        <ProblemRow key={`${problem.start}-${problem.code}-${index}`} path={answer.path} problem={problem} locale={locale} />
-      ))}
+    <Section key="problems" title={text(locale, 'fileProblems')} count={answer.total} {...folding(folded, 'file')}>
+      <PlainList label={text(locale, 'fileProblems')}>
+        {answer.problems.map((problem, index) => (
+          <ProblemRow key={`${problem.start}-${problem.code}-${index}`} path={answer.path} problem={problem} locale={locale} />
+        ))}
+      </PlainList>
       <ShowMore
         shown={answer.problems.length}
         total={answer.total}
@@ -323,29 +322,37 @@ function FileDetail({ path, locale }: { path: string; locale: string }) {
           void loadFile()
         }}
       />
-    </Stack>
+    </Section>
   )
-  return <Stack gap="md">{blocks}</Stack>
+  return <Stack gap={VIEW_GAP}>{blocks}</Stack>
 }
 
 /**
  * Why names may go unchecked: storefront paths that name cartridges the checkout does not hold,
  * along which no name is told missing. A fact of the checkout, never a problem: in no count, with
- * no button (nothing here changes it), and the clean state stays true under it.
+ * no button (nothing here changes it); the empty state under it says only that nothing else was
+ * found, so the two never contradict each other.
  */
 function UncheckedNotice({ answer, locale }: { answer: ProblemsList; locale: string }) {
   return <Notice tone="off" title={text(locale, 'uncheckedTitle')} detail={text(locale, 'uncheckedDetail', { count: answer.unchecked.affected, total: answer.unchecked.storefronts })} />
 }
 
 function ProblemsView({ answer, locale }: { answer: ProblemsList; locale: string }) {
+  const header = <ViewHeader key="header" title={text(locale, 'title')} />
   if (answer.state === 'none') return <Empty icon="search" title={text(locale, 'noneTitle')} guidance={text(locale, 'noneGuidance')} />
   if (answer.state === 'failed') {
     const reason = answer.error === 'index_failed' ? 'index_failed' : 'analysis_failed'
-    return <ErrorState title={text(locale, 'failedTitle')} message={text(locale, reason)} retryLabel={text(locale, 'retry')} onRetry={retry} />
+    return (
+      <Stack gap={VIEW_GAP}>
+        {header}
+        <ErrorState title={text(locale, 'failedTitle')} message={text(locale, reason)} retryLabel={text(locale, 'retry')} onRetry={retry} />
+      </Stack>
+    )
   }
   if (answer.state === 'indexing' || answer.state === 'analysing') {
     return (
-      <Stack gap="md">
+      <Stack gap={VIEW_GAP}>
+        {header}
         <NoticeLine tone="busy" text={text(locale, answer.state === 'indexing' ? 'stateIndexing' : 'stateAnalysing')} />
         <Skeleton lines={4} label={text(locale, answer.state === 'indexing' ? 'stateIndexing' : 'stateAnalysing')} />
       </Stack>
@@ -353,20 +360,27 @@ function ProblemsView({ answer, locale }: { answer: ProblemsList; locale: string
   }
   const open = read(openFile)
   if (open !== null) return <FileDetail path={open} locale={locale} />
-  const blocks: OrcaNode[] = [<CountBadges key="counts" counts={answer.counts} locale={locale} />, <AnalysedLine key="analysed" answer={answer} locale={locale} />]
-  if (answer.unchecked.affected > 0) blocks.push(<UncheckedNotice key="unchecked" answer={answer} locale={locale} />)
+  const unchecked = answer.unchecked.affected > 0
+  const blocks: OrcaNode[] = [
+    header,
+    <Stack key="summary" gap="xs">
+      <CountBadges counts={answer.counts} locale={locale} />
+      <AnalysedLine answer={answer} locale={locale} />
+    </Stack>
+  ]
+  if (unchecked) blocks.push(<UncheckedNotice key="unchecked" answer={answer} locale={locale} />)
   if (total(answer.counts) === 0) {
-    blocks.push(<Empty key="clean" icon="check" title={text(locale, 'cleanTitle')} guidance={text(locale, 'cleanGuidance')} />)
-    return <Stack gap="md">{blocks}</Stack>
+    blocks.push(<Empty key="clean" icon="check" title={text(locale, unchecked ? 'nothingElseTitle' : 'cleanTitle')} guidance={text(locale, 'cleanGuidance')} />)
+    return <Stack gap={VIEW_GAP}>{blocks}</Stack>
   }
   blocks.push(<Filters key="filters" answer={answer} locale={locale} />, <OpenNotice key="open" locale={locale} />)
   if (answer.matching.problems === 0) {
     blocks.push(<Empty key="none" icon="filter" title={text(locale, 'noMatchTitle')} guidance={text(locale, 'noMatchGuidance')} />)
-    return <Stack gap="md">{blocks}</Stack>
+    return <Stack gap={VIEW_GAP}>{blocks}</Stack>
   }
   const listed = answer.page.reduce((sum, file) => sum + file.problems.length, 0)
   blocks.push(
-    <Stack key="files" gap="sm">
+    <Section key="files" title={text(locale, 'files')} count={answer.matching.files} {...folding(folded, 'files')}>
       {answer.page.map((file) => (
         <FileBlock key={file.path} file={file} locale={locale} />
       ))}
@@ -380,9 +394,9 @@ function ProblemsView({ answer, locale }: { answer: ProblemsList; locale: string
           void loadList()
         }}
       />
-    </Stack>
+    </Section>
   )
-  return <Stack gap="md">{blocks}</Stack>
+  return <Stack gap={VIEW_GAP}>{blocks}</Stack>
 }
 
 export const section: PanelSection = {
