@@ -4,7 +4,7 @@
 // order is made by holding a call until the test lets it go.
 import { assert, test } from 'orca/testing'
 import { EditorOpens } from '../../core/open-file'
-import { FRESH_MS, hashText, Locator, RETRY_PARTIAL_MS, type IndexFs, type IndexLimits } from './locate'
+import { FRESH_MS, hashText, Locator, RACY_MS, RETRY_PARTIAL_MS, type IndexFs, type IndexLimits } from './locate'
 
 const ROOT = '/ws'
 const TILE = '<isinclude template="product/components/price"/>\n<div class="tile">${product.name}</div>\n'
@@ -55,12 +55,13 @@ class MemoryFs implements IndexFs {
     return [ROOT, ...parts.map((_, i) => `${ROOT}/${parts.slice(0, i + 1).join('/')}`)]
   }
 
-  write(path: string, text: string): void {
+  /** `sameTick`: made in the same tick as the folder's time, which so does not move. */
+  write(path: string, text: string, options: { sameTick?: boolean } = {}): void {
     const file = `${ROOT}/${path}`
     const created = !this.files.has(file)
     const before = this.folders(file).map((dir) => this.exists(dir))
     this.files.set(file, { text, mtimeMs: this.clock++ })
-    if (!created) return
+    if (!created || options.sameTick) return
     // The file's folder changes; so does the parent of each folder the write created.
     const folders = this.folders(file)
     const stamp = this.clock++
@@ -75,6 +76,11 @@ class MemoryFs implements IndexFs {
     const stamp = this.clock++
     this.times.set(folders[folders.length - 1], stamp)
     for (let i = 1; i < folders.length; i++) if (!this.exists(folders[i])) this.times.set(folders[i - 1], stamp)
+  }
+
+  /** Sets a folder's time, as the disk's clock gave it. */
+  setTime(dir: string, time: number): void {
+    this.times.set(dir, time)
   }
 
   /** The next listing of `dir` waits for `release()`. */
@@ -163,14 +169,14 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve))
 }
 
-function setup(limits?: Partial<IndexLimits>) {
+function setup(limits?: Partial<IndexLimits>, log?: (message: string) => void) {
   const fs = new MemoryFs()
   fs.write(ONE, TILE)
   fs.write(TWO, TILE)
   fs.write(HOME_ONE, HOME)
   let clock = 1_000_000
-  const locator = new Locator({ fs, platform: 'linux', now: () => clock, opens: new EditorOpens(), limits })
-  return { fs, locator, index: locator.index(ROOT), tick: (ms: number) => (clock += ms) }
+  const locator = new Locator({ fs, platform: 'linux', now: () => clock, opens: new EditorOpens(), limits, log })
+  return { fs, locator, index: locator.index(ROOT), tick: (ms: number) => (clock += ms), now: () => clock }
 }
 
 test('a save read on its own before the workspace was ever walked: its identical copy is still offered', async () => {
@@ -345,4 +351,42 @@ test('a folder removed while the walk runs is gone, not a failure: the walk stay
   await index.refresh()
   assert.equal(index.whole, true)
   assert.deepEqual(await locator.locate(ROOT, 'ws-1', hashText(HOME)), { path: HOME_ONE })
+})
+
+test('a folder whose time is as new as its listing is listed again at every look until its time is older by RACY_MS: a copy made in that tick is found', async () => {
+  const { fs, locator, index, now, tick } = setup()
+  const DEFAULT_TWO = `${ROOT}/cartridges/app_two/cartridge/templates/default`
+  // The folder changed in the very tick the walk lists it.
+  fs.setTime(DEFAULT_TWO, now())
+  await index.refresh()
+  const walked = fs.lists
+  // A copy made in that same tick: the folder's time does not move.
+  fs.write(HOME_TWO, HOME, { sameTick: true })
+  assert.deepEqual(await locator.locate(ROOT, 'ws-1', hashText(HOME)), { candidates: [HOME_ONE, HOME_TWO], more: 0 })
+  assert.equal(fs.lists, walked + 1, 'only that folder is listed again')
+  await index.look()
+  assert.equal(fs.lists, walked + 2, 'still as new as its last listing: listed again')
+  tick(RACY_MS)
+  await index.look()
+  assert.equal(fs.lists, walked + 3, 'listed once more, now that its time is older than the listing')
+  await index.look()
+  assert.equal(fs.lists, walked + 3, 'then trusted')
+})
+
+test('a workspace not read whole says why in the worker’s log, by its code, once per cause, when it leaves a file not named', async () => {
+  const lines: string[] = []
+  const { fs, locator, tick } = setup(undefined, (message) => lines.push(message))
+  const FOUR = `${ROOT}/cartridges/app_four`
+  fs.write('cartridges/app_four/cartridge/templates/default/other.isml', 'other')
+  fs.fail(FOUR)
+  assert.deepEqual(await locator.locate(ROOT, 'ws-1', hashText(TILE)), { candidates: BOTH, more: 0 })
+  assert.equal(lines.length, 0, 'nothing is withheld yet')
+  assert.equal(await locator.locate(ROOT, 'ws-1', hashText(HOME)), null)
+  assert.equal(await locator.locate(ROOT, 'ws-1', hashText(HOME)), null)
+  tick(RETRY_PARTIAL_MS)
+  assert.equal(await locator.locate(ROOT, 'ws-1', hashText(HOME)), null, 'walked again, still not whole')
+  assert.equal(lines.length, 1, 'once per workspace and cause')
+  const line = lines[0]
+  assert.ok(!line.includes(ROOT) && !line.includes('cartridges') && !line.includes('app_'), 'a code only: no path, no name')
+  assert.ok(line.endsWith('(list_failed)'), line)
 })

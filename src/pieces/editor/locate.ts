@@ -50,6 +50,16 @@ export const RETRY_PARTIAL_MS = 60_000
 const PARALLEL_READS = 16
 /** Folder times read at once by a look. */
 const PARALLEL_LOOKS = 32
+/**
+ * A folder whose time is not older than this when it was listed is not trusted: a file made in
+ * the same tick as the listing (or within a coarse disk's step) changes no time the look could
+ * see, so such a folder is listed again at every look until its time is older than its listing by
+ * this much.
+ */
+export const RACY_MS = 2_000
+
+/** Why a walk or a look did not see everything: logged by its code, once per workspace and cause. */
+export type PartialCause = 'file_limit' | 'depth_limit' | 'list_failed' | 'time_failed'
 
 /** How many files a walk takes and how deep it goes; tests make them small. */
 export type IndexLimits = { files: number; depth: number }
@@ -104,8 +114,11 @@ export const nodeFs: IndexFs = {
 type Entry = { mtimeMs: number; size: number; hash: string | null; ticket: number }
 /** What one read of a file found: gone (or too large), unchanged since its entry, or its hash now. */
 type Read = { kind: 'gone' } | { kind: 'same'; hash: string } | { kind: 'read'; mtimeMs: number; size: number; hash: string | null }
-/** A folder walked: its time when it was listed, and how deep it is (the root is 0). */
-type Folder = { mtimeMs: number; depth: number }
+/**
+ * A folder walked: its time when it was listed, how deep it is (the root is 0), and whether its
+ * time was too close to the moment of its listing to be trusted (`RACY_MS`).
+ */
+type Folder = { mtimeMs: number; depth: number; racy: boolean }
 /** One listing of a folder: its subfolders and indexed files (relative paths), and whether a subfolder was too deep to walk. */
 type Listing = { folders: { rel: string; depth: number }[]; files: string[]; cut: boolean }
 
@@ -124,6 +137,8 @@ export class FileIndex {
    * may have a copy no walk read.
    */
   whole = false
+  /** Why the index is not whole: what the last walk, and every look since, could not see. */
+  readonly partial = new Set<PartialCause>()
   /** Walks and looks run one after another, each after the last: this is the last. */
   private tail: Promise<void> = Promise.resolve()
   /** A walk queued or running, shared by every refresh until it ends. */
@@ -257,6 +272,8 @@ export class FileIndex {
     const dir = rel ? this.api.join(this.root, ...rel.split('/')) : this.root
     let time: number | null
     let entries: Awaited<ReturnType<IndexFs['list']>>
+    // Taken before the time is read, so the listing is never thought later than it was.
+    const listedAt = this.now()
     try {
       time = await this.fs.folderTime(dir)
       if (time === null) return 'gone'
@@ -264,7 +281,7 @@ export class FileIndex {
     } catch (error) {
       return isGone(error) ? 'gone' : 'failed'
     }
-    this.folders.set(rel, { mtimeMs: time, depth })
+    this.folders.set(rel, { mtimeMs: time, depth, racy: listedAt - time < RACY_MS })
     const listing: Listing = { folders: [], files: [], cut: false }
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue
@@ -313,28 +330,28 @@ export class FileIndex {
     const firstTicket = this.tickets
     const seen = new Set<string>()
     const listed = new Set<string>()
-    let complete = true
+    const causes = new Set<PartialCause>()
     let hashed = 0
     const queue: { rel: string; depth: number }[] = [{ rel: '', depth: 0 }]
     while (queue.length > 0) {
       if (seen.size >= this.limits.files) {
-        complete = false
+        causes.add('file_limit')
         break
       }
       const { rel, depth } = queue.pop() as { rel: string; depth: number }
       const listing = await this.list(rel, depth)
       if (listing === 'gone') continue
       if (listing === 'failed') {
-        complete = false
+        causes.add('list_failed')
         continue
       }
       listed.add(rel)
-      if (listing.cut) complete = false
+      if (listing.cut) causes.add('depth_limit')
       queue.push(...listing.folders)
       const files: string[] = []
       for (const path of listing.files) {
         if (seen.size >= this.limits.files) {
-          complete = false
+          causes.add('file_limit')
           break
         }
         seen.add(path)
@@ -348,7 +365,9 @@ export class FileIndex {
     for (const rel of [...this.folders.keys()]) if (!listed.has(rel)) this.folders.delete(rel)
     this.builtAt = this.now()
     this.walked = true
-    this.whole = complete
+    this.whole = causes.size === 0
+    this.partial.clear()
+    for (const cause of causes) this.partial.add(cause)
     this.lastRefresh = { files: seen.size, hashed, ms: this.builtAt - started }
   }
 
@@ -356,7 +375,7 @@ export class FileIndex {
     const firstTicket = this.tickets
     const known = [...this.folders]
     const changed: { rel: string; depth: number }[] = []
-    let complete = true
+    const causes = new Set<PartialCause>()
     for (let i = 0; i < known.length; i += PARALLEL_LOOKS) {
       const batch = known.slice(i, i + PARALLEL_LOOKS)
       const times = await Promise.all(
@@ -365,9 +384,10 @@ export class FileIndex {
       for (let k = 0; k < batch.length; k++) {
         const [rel, folder] = batch[k]
         const time = times[k]
-        if (time === undefined) complete = false
+        if (time === undefined) causes.add('time_failed')
         else if (time === null) this.dropFolder(rel, firstTicket)
-        else if (time !== folder.mtimeMs) changed.push({ rel, depth: folder.depth })
+        // A time too close to its listing may hide a file made in the same tick: listed again.
+        else if (time !== folder.mtimeMs || folder.racy) changed.push({ rel, depth: folder.depth })
       }
     }
     if (changed.length > 0) {
@@ -393,10 +413,10 @@ export class FileIndex {
           continue
         }
         if (listing === 'failed') {
-          complete = false
+          causes.add('list_failed')
           continue
         }
-        if (listing.cut) complete = false
+        if (listing.cut) causes.add('depth_limit')
         const names = new Set(listing.folders.map((folder) => folder.rel))
         if (known) for (const sub of subfolders.get(rel) ?? []) if (!names.has(sub)) this.dropFolder(sub, firstTicket)
         // A folder new since the last pass is walked whole.
@@ -406,7 +426,7 @@ export class FileIndex {
         const files: string[] = []
         for (const path of listing.files) {
           if (!this.files.has(path) && this.files.size + files.length >= this.limits.files) {
-            complete = false
+            causes.add('file_limit')
             continue
           }
           files.push(path)
@@ -414,7 +434,8 @@ export class FileIndex {
         await this.readAll(files)
       }
     }
-    if (!complete) this.whole = false
+    if (causes.size > 0) this.whole = false
+    for (const cause of causes) this.partial.add(cause)
   }
 
   /** A folder gone: its record, its subfolders' and the files under it go. */
@@ -439,6 +460,8 @@ export type LocatorDeps = {
   store?: Store
   /** The walk's limits, `MAX_FILES` and `MAX_DEPTH` unless given. */
   limits?: Partial<IndexLimits>
+  /** The worker's log: why a workspace's files are not named, by code only, never a path or a name. */
+  log?: (message: string) => void
 }
 
 const CHOICES_KEY = 'choices'
@@ -451,6 +474,9 @@ export class Locator {
   private readonly opens: EditorOpens
   private readonly store: Store | null
   private readonly limits: IndexLimits
+  private readonly log: (message: string) => void
+  /** The causes already logged per workspace (`<key>\n<cause>`): each is logged once. */
+  private readonly logged = new Set<string>()
   private readonly indexes = new Map<string, FileIndex>()
   /** The files saved per workspace, newest last: only for the command that opens the last one. */
   private readonly saves = new Map<string, string[]>()
@@ -463,6 +489,7 @@ export class Locator {
     this.opens = deps.opens ?? EDITOR_OPENS
     this.store = deps.store ?? null
     this.limits = { files: MAX_FILES, depth: MAX_DEPTH, ...deps.limits }
+    this.log = deps.log ?? (() => {})
   }
 
   private key(root: string): string {
@@ -541,10 +568,27 @@ export class Locator {
     const found = index.lookup(hash)
     if (found.length === 0) return null
     // One copy found is the only one only when the whole workspace was seen.
-    if (found.length === 1) return index.whole ? { path: found[0] } : null
+    if (found.length === 1) {
+      if (index.whole) return { path: found[0] }
+      this.logPartial(root, index)
+      return null
+    }
     const chosen = await this.choice(workspaceId, hash)
     if (chosen && found.includes(chosen)) return { path: chosen }
     return { candidates: found.slice(0, MAX_CANDIDATES), more: Math.max(0, found.length - MAX_CANDIDATES) }
+  }
+
+  /**
+   * A file not named because its workspace's index is not whole: said in the worker's log once per
+   * workspace and cause, by its code alone, so the notice of a file not named can be traced.
+   */
+  private logPartial(root: string, index: FileIndex): void {
+    const key = this.key(root)
+    for (const cause of index.partial) {
+      if (this.logged.has(`${key}\n${cause}`)) continue
+      this.logged.add(`${key}\n${cause}`)
+      this.log(`editor: a file is not named, its workspace was not read whole (${cause})`)
+    }
   }
 
   /** A recorded open, given to the editor that asked and forgotten: never handed to a second one. */

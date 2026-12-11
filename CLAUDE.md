@@ -801,12 +801,17 @@ Changing it needs the owner's yes.
       failure), did not see everything (`whole` false): it names no file as the only copy (one
       found is answered null, the editor's notice of a file not named; several are still the
       candidates found), and it is walked again only once its walk is `RETRY_PARTIAL_MS` (a
-      minute) old, never on every call. Before a whole index answers, it looks again (`look()`):
+      minute) old, never on every call; the first file it leaves not named is said in the
+      worker's log once per workspace and cause, by its code alone (`file_limit`,
+      `depth_limit`, `list_failed`, `time_failed`; no path or name). Before a whole index answers, it looks again (`look()`):
       it reads the time of every folder its walks listed (a folder's time changes when an entry
       is added, removed or renamed in it) and lists only a folder whose time changed, reading its
       files by time and walking a folder new in it whole; so a file copied after the walk (an
       override made by copying a base cartridge's file) is offered with its original, and a copy
-      removed goes. A look costs one time per folder (about 25 ms for 2,300 folders and 10,000
+      removed goes. A folder whose time is not older than the moment it was listed by `RACY_MS`
+      (2 s) is not trusted (a file made in the tick of its listing moves no time: about one
+      create in twenty on NTFS shows the same time) and is listed again at every look until its
+      time is that much older than its listing. A look costs one time per folder (about 25 ms for 2,300 folders and 10,000
       files on Windows, where a walk took 560 ms); walks and looks run one after another, and a
       look not started yet is shared, never one already running. The window left: a file
       overwritten in place outside Orca's saves changes no folder's time, and is seen by the next
