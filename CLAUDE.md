@@ -249,7 +249,10 @@ Changing it needs the owner's yes.
       when Orca may answer, and the project's controls are disabled;
       every label is held to `LABEL_MAX_CHARS`, a test of both languages. The shell knows no piece by name; `src/panel/ui.tsx` holds the blocks
       every view is built from (see *Panel look*); `src/panel/navigation.ts` keeps the view
-      open and gives a view `openSetup()`, for a notice whose fix is in the setup view;
+      open and gives a view `openSetup()`, for a notice whose fix is in the setup view, and
+      `refreshSetup()`, which the refresh of a view whose section says `refreshes` (its header has a
+      refresh of its own: the sandbox's) calls, so its one refresh reads the setup too and the
+      status line leaves its own out; `src/panel/testing.ts` finds a row by its title for the tests;
       `src/panel/checks.ts` merges core's check
       scenarios with every piece's, and `src/panel/panel.check.ts` hands them to Orca.
     - `src/pieces/<piece>/`: `manifest.json`, `section.tsx` (its name, `delivered`, `hasView`,
@@ -374,7 +377,8 @@ Changing it needs the owner's yes.
       `release`, `forget`, …); its state gives each
       workspace's branch; whether its project has a configuration file (`configured`: some
       workspace of that project has one, asked of every workspace listed with `b2c.hasConfig`,
-      bounded, side by side; the uploading one always), and the view lists only those, no other
+      bounded, side by side, a folder that does not answer in time counting as it last answered,
+      and as having one when it never did; the uploading one always), and the view lists only those, no other
       project, saying so in its empty state when none has one; and whether it is of a project in
       use, which only chooses what the view lists first: the uploading workspace's project; else
       that of the workspace the plugin works on (`activeWorkspace()`) when it has a configuration
@@ -494,7 +498,9 @@ Changing it needs the owner's yes.
       shows no script's lines: breakpoints are set in the editor; it shows the session, while
       halted the threads, the call stack (the frame shown takes *Add breakpoint here*), the
       variables and an expression to evaluate, and the breakpoints, each pressed to open it in the
-      editor at its line or remove it.
+      editor at its line or remove it, and *Remove all breakpoints* in words at the end of their
+      section (never in the header, where it read as ending the session); their short names
+      (`shortNames`, which compares every path with every other) go through `memo`.
       `debugger.breakpoint` sets or removes one line; the Errors view calls it too, for *Add
       breakpoint here* on a frame. The editor names its own workspace (`workspaceId`) on it and on
       `debugger.setBreakpoints`, and then only a script of its cartridges is taken
@@ -1265,7 +1271,8 @@ six would scroll the panel sideways). Under it, the status line: one chip per en
 incomplete, minus not configured), its state in the tooltip, opening *Setup*; a `b2c` chip only
 when `b2c` is missing (a cross) or slow to answer (a warning; its version is in *Setup*, never
 here); only when something is wrong, a badge saying what in two or three words with a button to
-*Setup*; and the refresh, while a piece's view is open (*Setup* has it in its header). Then the
+*Setup*; and the refresh, while a piece's view is open, unless its header has one (*Setup*'s and
+the sandbox's do, and theirs reads the setup too: one refresh icon on screen). Then the
 open view: the piece's `render(locale)`, or *Setup*. A piece not delivered is not shown; one with
 no view (`isml`) is only listed in *Setup*. Write a view only with the blocks of
 `src/panel/ui.tsx` and Orca's own components; there is no DOM or CSS, and nothing is drawn with
@@ -1282,13 +1289,19 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   whose state belongs on its own line (a lead, `RowLead`: a state mark, an icon of its own as a
   named icon button, disabled with nothing to open since a button that does nothing is never
   drawn (Orca has no icon outside a button, a list item, a callout or a tree item), or nothing
-  when its pills say the state, so a state is never said twice; a link title with its pills on
-  the same line at its right, a muted subtitle under them, its actions as named icons: one line
-  for a row with no subtitle; the title is never cut, the line wraps and the pills go under the
-  title together);
-  `PlainRow` for every other list (Orca's `ListItem`: an icon, a title, a muted description, its
-  pills under them, as Orca draws a list item's children under its title with no place beside
-  it), always inside a `PlainList` (Orca refuses a `ListItem` outside a `List`); `Control` for
+  when its pills say the state, so a state is never said twice; then Orca's list item, the whole
+  of which opens the item and is tinted while it is the one chosen (`current`, its title bold
+  too), holding the title's line and a muted subtitle under it; its actions as named icons
+  outside it, as a pressable list item holds no other control);
+  `PlainRow` for every other list (Orca's `ListItem`: an icon, the title's line, a muted
+  description under it), always inside a `PlainList` (Orca refuses a `ListItem` outside a
+  `List`). Both draw the title's line the same way (`titleLine`): the title left-aligned, never
+  cut, in a box of at least `TITLE_MIN_PX` (120 px) that grows to the rest of the line, and its
+  pills at its right, held together, under it only when the line cannot hold that much beside
+  them. The title is never a `Link` (Orca draws one as a button, whose wrapped lines the browser
+  centres) nor the list item's `title` (Orca cuts it and puts the item's children, the pills,
+  under it); a subtitle or description that is a text is cut, any other node (a `RelativeTime`)
+  drawn as given; `Control` for
   one setting or fact with its one label, small and muted, lighter than the section's title:
   beside it for a state or a value (label left, a text or a `StateBadge` right); for a `Select`,
   on one line in the section's label column (`column`), the `Select` filling the rest of the line,
@@ -1350,14 +1363,19 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   words), through `Section` in a view; `Select` and `Checkbox` for a setting that is a toggle or
   a choice among a few, or some of a few, each with its one label (`Control`); `Switch` only where
   its own label, drawn heavy, may stand as the control's one label.
-- **Row costs** (S11): a `RichRow` costs up to 17 nodes today (`RICH_ROW_NODES`: S11 measured 16
-  with the pills under the title, the line holding the title and its pills is one more) and may
-  never cost more than 30 (`RICH_ROW_MAX_NODES`, the ceiling a change of the block is held to); a
-  `PlainRow` with two pills costs 6 (`PLAIN_ROW_NODES`); a test holds each with its longest texts.
+- **Row costs** (S11, then measured again when the title's line moved into the list item): a
+  `RichRow` costs up to 19 nodes today (`RICH_ROW_NODES`: S11 measured 16 with a link title and
+  the pills under it; the title's line is one more, the list and list item in place of the link
+  two more) and may never cost more than 28 (`RICH_ROW_MAX_NODES`, the ceiling a change of the
+  block is held to; it was 30 while a plain row cost 6); a `PlainRow` with two pills and a
+  description costs 12 (`PLAIN_ROW_NODES`; 6 when Orca's list item drew its title and
+  description); a test holds each with its longest texts.
   A view draws at most one list of rich rows that can grow (paged to `MAX_ROWS`), and every other
   such list in it uses plain rows; a short fixed list (the setup view's four environments and its
   pieces) may be rich rows too. One growing list at the ceiling, a full list of plain rows and ten
-  fixed rich rows fit `VIEW_BUDGET` (3,904 nodes of 4,500); a second growing rich list does not.
+  fixed rich rows fit `VIEW_BUDGET` (4,284 nodes of 4,500); a second growing rich list does not.
+  The views at their caps, by Orca's measure: Sandbox 2,582 nodes, Errors 2,239, Debugger 2,385,
+  Problems 1,224 (2,342 for its widest list, 100 files of one problem each), a file's detail 945.
 - **A detail in place of a list:** an item with more than a row can say (an error) opens its
   detail in place of the list, with a back button (`collapse`) at its top and the bar still
   above. Orca gives a components panel no second window, dialog or editor tab to put it in. The
