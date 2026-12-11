@@ -61,13 +61,15 @@ async function mount(root: string, extra: { opens?: EditorOpens; opened?: OpenFi
   })
   const opened = extra.opened ?? []
   const timers: (() => void)[] = []
+  let locator: Locator | null = null
   let disposable: { dispose(): void | Promise<void> } | void = undefined
   const worker = throughOrca(await mountWorker(
     {
       default: async (orca: OrcaWorkerApi) => {
         const store = createStore(orca.storage, 'editor')
+        locator = new Locator({ store, opens: extra.opens ?? new EditorOpens() })
         const piece = createEditorPiece({
-          locator: new Locator({ store, opens: extra.opens ?? new EditorOpens() }),
+          locator,
           openFile: async (request) => {
             opened.push(request)
             return { opened: true }
@@ -95,7 +97,7 @@ async function mount(root: string, extra: { opens?: EditorOpens; opened?: OpenFi
   ))
   const locate = (input: { text?: string; hash?: string; workspaceId?: string | null }) =>
     worker.request('editor.locate', { workspaceId: SHOP.id, ...input }) as Promise<EditorLocated>
-  return { worker, host, locate, opened, timers, SHOP, REMOTE }
+  return { worker, host, locate, opened, timers, SHOP, REMOTE, locator: locator as unknown as Locator }
 }
 
 test('(c) the workspace’s files: a unique text names its file, a BOM and CRLF kept as they are', async () => {
@@ -184,6 +186,23 @@ test('a save is posted with its path and the hash of its text, as Orca’s tab n
     await worker.hooks.fire('editor.save.before', { workspaceId: null, path: join(tmpdir(), 'elsewhere.isml'), text: TILE })
     await new Promise((resolve) => setTimeout(resolve, 30))
     assert.equal(worker.posts.length, 1)
+    await worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a save whose read of the file ends before the workspace was ever walked: a locate still offers both copies', async () => {
+  const root = workspace()
+  try {
+    const { worker, locate, locator } = await mount(root)
+    const both = ['cartridges/app_one/cartridge/templates/default/product/tile.isml', 'cartridges/app_two/cartridge/templates/default/product/tile.isml']
+    await worker.hooks.fire('editor.save.before', { workspaceId: `repo-1::${root}`, path: both[0], languageId: 'plaintext', text: TILE })
+    await until(() => worker.posts.length > 0, 'the save posted')
+    // The save's own read of the file has ended: the index holds that copy alone, and was never walked.
+    await until(() => locator.index(root).lookup(hashText(TILE)).length === 1, 'the save’s read of the file')
+    assert.notEqual(locator.index(root).whole, true, 'never walked whole')
+    assert.deepEqual(await locate({ text: TILE }), { candidates: both, more: 0 })
     await worker.deactivate()
   } finally {
     rmSync(root, { recursive: true, force: true })
