@@ -6,19 +6,27 @@
 // its service's logger, its level, no pipeline and no frames. A service call's payload (`COMM`) is
 // left out of a read whatever its level: not counted, not signed, not sampled.
 //
+// A read is one `logs get` per log file chosen (`readCalls`), never one for all: with a level,
+// b2c 2.11.0 reads the files matched newest first, each file's last 64 KB, and stops once it holds
+// five times `--count` entries of any level (1,000 here); only then it filters by level and date
+// and cuts to `--count`. In one call for every file, a file that holds every level (`service-`,
+// `custom-`) could fill that fetch and leave the error files unread, with nothing said. The
+// calls' entries are taken together (`mergeEntries`), and each call is looked at for missed
+// entries on its own (`windowFull`).
+//
 // Pure over the `mask` it is given (the runner's own), with no Orca import.
-import { ERROR_LEVELS, readEntry, type LogEntry, type ParsedMessage, type ServiceEntry } from './reader.ts'
+import { ERROR_LEVELS, parseLogEntries, readEntry, type LogEntry, type ParsedMessage, type ServiceEntry } from './reader.ts'
 import type { Sample } from './seen.ts'
 import { identityOf, normalize, signatureOfIdentity, signatureOfService } from './signature.ts'
 
-/** The most entries one read asks for. b2c also reads only the last 64 KB of each file. */
+/** The most entries one call asks for. b2c also reads only the last 64 KB of each file. */
 export const MAX_ENTRIES = 200
 /** How much of a file b2c reads, from its end. */
 export const FILE_WINDOW_BYTES = 64 * 1024
 /** Entries of one file adding up to this much mean its window was (nearly) full. */
 export const FULL_WINDOW_BYTES = 48 * 1024
 
-/** The arguments of one read: ERROR and FATAL entries of the files named, since `since`, at most `MAX_ENTRIES`. */
+/** The arguments of one call: ERROR and FATAL entries of the files named, since `since`, at most `MAX_ENTRIES`. A read names one file per call (`readCalls`). */
 export function readArguments(filters: readonly string[], since: number): string[] {
   // `--no-normalize`: the frames keep the instance's own script paths, so a signature does not
   // depend on the checkout, and no local path reaches the sample. `--level`: a file the setting
@@ -34,6 +42,30 @@ export function readArguments(filters: readonly string[], since: number): string
   ]
 }
 
+/** The arguments of each call of one read: one per log file chosen, in their order, the rest alike. */
+export function readCalls(filters: readonly string[], since: number): string[][] {
+  return filters.map((filter) => readArguments([filter], since))
+}
+
+/**
+ * The error entries of a read's calls taken together, oldest first: an entry two calls return
+ * (the same file, time, level and message) is counted once. `perCall` holds each call's own, for
+ * `windowFull`.
+ */
+export function mergeEntries(answers: readonly unknown[]): { all: LogEntry[]; perCall: LogEntry[][] } {
+  const perCall = answers.map((json) => parseLogEntries(json, { levels: ERROR_LEVELS }))
+  const seen = new Set<string>()
+  const all: LogEntry[] = []
+  for (const entry of perCall.flat()) {
+    const key = JSON.stringify([entry.file, entry.timestamp, entry.level, entry.message])
+    if (seen.has(key)) continue
+    seen.add(key)
+    all.push(entry)
+  }
+  // Stable: two entries of the same millisecond keep the order the calls gave them.
+  return { all: all.map((entry, index) => ({ entry, index })).sort((a, b) => a.entry.timestamp - b.entry.timestamp || a.index - b.index).map(({ entry }) => entry), perCall }
+}
+
 /** The arguments of the listing that comes before each read of the worker: the same files. */
 export function listArguments(filters: readonly string[]): string[] {
   return ['logs', 'list', ...filters.map((filter) => `--filter=${filter}`)]
@@ -46,8 +78,9 @@ export function returnedCount(json: unknown): number {
 }
 
 /**
- * Whether b2c's answer was cut: it kept `MAX_ENTRIES`, or the error entries of one file add up to
- * nearly its whole window. Entries since the last read may then never be seen.
+ * Whether one call's answer was cut: it kept `MAX_ENTRIES`, or the error entries of one file add
+ * up to nearly its whole window. Entries since the last read may then never be seen. A read asks
+ * it of each of its calls, with that call's own entries.
  */
 export function windowFull(json: unknown, entries: readonly LogEntry[]): boolean {
   if (returnedCount(json) >= MAX_ENTRIES) return true

@@ -487,12 +487,23 @@ Changing it needs the owner's yes.
       an HTTP status after `status`, `statusCode` or `HTTP` and an error code after `error code`:
       an order, a gift card, a product or a one-time code is never kept, and a `LETTERS-digits`
       token becomes `<code>`. **The limit of `b2c logs get`:**
-      it reads only the last 64 KB of each log file (not a flag) and keeps at most `--count`
-      entries (200 here), so a busy log can hold entries no read sees. The piece cannot fix
-      that; it detects it (200 entries returned, 48 KB of error entries from one file, or a file
-      that `logs list`, run before each read, shows grew by more than 64 KB, whatever the level
-      of its lines) and the view says "some entries may have been missed since <time>", never a
-      notification.
+      with a level, b2c 2.11.0 reads the files matched newest first, each file's last 64 KB (not
+      a flag), and stops once it holds five times `--count` entries of any level (1,000 here);
+      only then it filters by level and date and keeps the newest `--count` (200). In one call
+      for every file, a file that holds every level (`service-`, `custom-`) could so fill that
+      fetch and leave the error files unread, with nothing said: **a read is one call per log
+      file chosen** (`readCalls` of `digest.ts`), one after the other, each with the same
+      levels, `--count`, `--since`, `configRoot` and `sandboxId` (the sandbox the read began
+      on, `sandbox_changed` otherwise), their entries taken together (`mergeEntries`: an entry
+      two calls return counted once). Whole or nothing: a call that fails, or a sandbox chosen
+      between two calls, records nothing, the cursor stays and the read says why. Inside the
+      files of one kind the fetch's limit stays (a burst of INFO lines in the `service-` files
+      can still hide an error of theirs, never one of the error files), and a busy log can hold
+      entries no read sees. The piece cannot fix that; it detects it per call (200 entries
+      returned by a call, 48 KB of error entries from one file in a call, or a file that `logs
+      list`, run before each read, shows grew by more than 64 KB, whatever the level of its
+      lines) and the view says "some entries may have been missed since <time>" when any call may
+      have, never a notification.
     - **The weekly report is not the plugin's.** The bot `sfcc-tools` writes it each Monday from
       an MCP server of the owner's, given to the bot as a tool of its own and no part of this
       repository; `docs/bot-prompt.md` is its prompt, which names that server's tools and no

@@ -41,14 +41,14 @@ import { createOpenFile, type OpenFile } from '../../core/open-file'
 import type { Disposable, PieceContext, WorkerPiece } from '../../core/piece'
 import { activeWorkspace, isLocal } from '../../core/workspaces'
 import { createSeenFileStore, DataFileError, dataFiles, dataFolder, DATA_VERSION, updateDataFile } from './data-folder'
-import { FILE_WINDOW_BYTES, listArguments, maskedSamples, occurrencesOf, readArguments, windowFull } from './digest'
+import { FILE_WINDOW_BYTES, listArguments, maskedSamples, mergeEntries, occurrencesOf, readCalls, windowFull } from './digest'
 import { createFrameResolver, type FrameResolver } from './frames'
 import { messages, ROLE_KEYS } from './i18n'
 import type { ErrorRow, OpenFrameResult, RoleErrors } from './protocol'
-import { ERROR_LEVELS, filtersOf, parseLogEntries } from './reader'
+import { filtersOf } from './reader'
 import { createSeenList, listKey, type Occurrence, type Sample, type SeenJson, type SeenStore } from './seen'
 
-export { FILE_WINDOW_BYTES, FULL_WINDOW_BYTES, listArguments, MAX_ENTRIES, readArguments } from './digest'
+export { FILE_WINDOW_BYTES, FULL_WINDOW_BYTES, listArguments, MAX_ENTRIES, readArguments, readCalls } from './digest'
 /** How far before the cursor a read starts, so an entry another server wrote late is still read. */
 export const OVERLAP_MS = 5 * 60 * 1000
 /** How long a file's own cursor is kept. */
@@ -376,28 +376,36 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
     await ctx.store.set(askedKey(list), askedAt ?? now())
     const cursor = cursorOf(await ctx.store.get<SeenJson>(cursorKey(list), null))
     const since = cursor?.at != null ? cursor.at - OVERLAP_MS : now() - FIRST_READ_MS
+    // Every call of the read reaches the sandbox it began on: one whose dw.json names another by
+    // the time a call starts is refused (`sandbox_changed`), and the read with it.
+    const sandboxId = role === 'sandbox' ? ((await ctx.b2c.sandboxId({ configRoot })) ?? undefined) : undefined
+    const options = { role, configRoot, timeoutMs: READ_TIMEOUT_MS, ...(sandboxId ? { sandboxId } : {}) }
     // The files' sizes first: growth during the read then counts at the next one, never lost.
     let sizes: Map<string, { size: number; modified: number | null }> | null = null
     try {
-      sizes = fileSizesOf((await ctx.b2c.run(listArguments(filters), { role, configRoot, timeoutMs: READ_TIMEOUT_MS })).json)
+      sizes = fileSizesOf((await ctx.b2c.run(listArguments(filters), options)).json)
     } catch (error) {
       ctx.log(`listing the ${role} log files failed: ${error instanceof B2cError ? error.code : 'error'}`)
     }
-    let json: unknown
-    try {
-      json = (await ctx.b2c.run(readArguments(filters, since), { role, configRoot, timeoutMs: READ_TIMEOUT_MS })).json
-    } catch (error) {
-      const code = error instanceof B2cError ? error.code : 'b2c_failed'
-      ctx.log(`reading the ${role} log failed: ${code}`)
-      await ctx.store.set(statusKey(list), { ...(await readStatus(list)), error: code })
-      return
+    // One call per log file chosen, one after the other (see digest.ts): whole or nothing, so a
+    // call that fails records nothing of the others and leaves the cursor where it was.
+    const answers: unknown[] = []
+    for (const args of readCalls(filters, since)) {
+      try {
+        answers.push((await ctx.b2c.run(args, options)).json)
+      } catch (error) {
+        const code = error instanceof B2cError ? error.code : 'b2c_failed'
+        ctx.log(`reading the ${role} log failed: ${code}`)
+        await ctx.store.set(statusKey(list), { ...(await readStatus(list)), error: code })
+        return
+      }
+      // Another sandbox chosen while b2c read: what it read may be either one's, so none of it counts.
+      if (target.choice !== choices) {
+        ctx.log(`the ${role} read was dropped: another sandbox was chosen`)
+        return
+      }
     }
-    // Another sandbox chosen while b2c read: what it read may be either one's, so none of it counts.
-    if (target.choice !== choices) {
-      ctx.log(`the ${role} read was dropped: another sandbox was chosen`)
-      return
-    }
-    const all = parseLogEntries(json, { levels: ERROR_LEVELS })
+    const { all, perCall } = mergeEntries(answers)
     // An entry at or before the newest one read from its own file was counted by an earlier read;
     // a file not read before has nothing counted since the read's start.
     const entries = all.filter((entry) => !cursor || entry.timestamp > (cursor.files[entry.file] ?? since))
@@ -416,9 +424,9 @@ function start(ctx: PieceContext, deps: ErrorsDeps): Disposable {
       const fileSizes = sizes ? Object.fromEntries([...sizes].map(([name, { size }]) => [name, size])) : (cursor?.sizes ?? {})
       await ctx.store.set(cursorKey(list), { at: newestAt, files, sizes: fileSizes })
     }
-    // b2c kept at most MAX_ENTRIES, and read only the end of each file: any cut means entries
-    // since the last read may never be seen. It is said in the view, never notified.
-    const cut = windowFull(json, all) || (sizes !== null && outgrewWindow(cursor?.sizes ?? {}, sizes, since))
+    // b2c kept at most MAX_ENTRIES in a call, and read only the end of each file: any cut, in any
+    // call, means entries since the last read may never be seen. It is said in the view, never notified.
+    const cut = answers.some((json, index) => windowFull(json, perCall[index])) || (sizes !== null && outgrewWindow(cursor?.sizes ?? {}, sizes, since))
     await ctx.store.set(statusKey(list), { lastRead: now(), error: null, missedSince: cut ? (cursor?.at ?? since) : null })
     if (cut) ctx.log(`the ${role} read may have missed entries`)
     if (added.length > 0 && !stopped) {
