@@ -2,7 +2,7 @@
 // host and credential here is invented; hosts are under example.com.
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { constants, getPriority, setPriority, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { JsonValue } from 'orca'
 import { mockHost, type MockHost, type MockHostOptions, type TestWorker } from 'orca/testing'
@@ -217,6 +217,30 @@ export const threadTime: () => number = (() => {
     return (used.user + used.system) / 1000
   }
 })()
+
+/**
+ * Runs `work` with this process at high priority, then puts its priority back. While it runs, the
+ * processes of a busy machine at normal priority wait for it rather than pause it, so the wall
+ * clock counts this process's own time, and it never reads low: thread time does on Windows, where
+ * it moves in steps of 15 to 16 ms and is sampled. Where the system refuses the priority (a user
+ * may not raise it on Linux or macOS), `work` runs at the priority it has, as before. Only for a
+ * short synchronous measure: a process at high priority holds a core for as long as it runs.
+ */
+export function atHighPriority<T>(work: () => T): T {
+  let before: number | null = null
+  try {
+    const current = getPriority(0)
+    setPriority(0, constants.priority.PRIORITY_HIGH)
+    before = current
+  } catch {
+    // Refused: measured at the priority it has.
+  }
+  try {
+    return work()
+  } finally {
+    if (before !== null) setPriority(0, before)
+  }
+}
 
 /** How many rounds a time bound may take: the best counts, so one loaded moment of a busy machine fails nothing. */
 export const TIMED_ROUNDS = 3

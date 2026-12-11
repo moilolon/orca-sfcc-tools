@@ -2,15 +2,13 @@
 // the rows in view and their lines, the gutter, the signs, the ranges and the selection, in the
 // stand-in document (testing.ts). Phase 7.1's bound is a scroll that drops no frame (16.7 ms, S9
 // measured inside Orca's frame): the draw itself is held to half of it at the median and to a
-// whole frame for 95 draws in 100, leaving the rest to the browser's paint. Held by the best of up
-// to three rounds, a further round only while a bound is missed (`timedRounds`), so a loaded machine
-// fails nothing. The median is a whole round's; the p95 is that of each place's fastest draw of the
-// rounds, since a busy machine pauses a few draws of every round (more than five in a hundred while
-// two other test suites ran beside it), each at another place, where a draw that is slow at its
-// place is slow in every round. A draw takes a tenth of a millisecond, under the ticks this thread's
-// time is counted in on Windows, so it is timed by the wall clock.
+// whole frame for 95 draws in 100, leaving the rest to the browser's paint. Each round's draws are
+// timed by the wall clock at high priority (`atHighPriority`), so the time other processes take
+// does not count, and the median and the p95 are each those of one whole round's draws, its best of
+// up to three rounds, a further round only while a bound is missed (`timedRounds`): a loaded
+// machine fails nothing, and a draw that is slow only sometimes is slow in every round.
 import { assert, test } from 'orca/testing'
-import { timedRounds } from '../../../core/test-support'
+import { atHighPriority, timedRounds } from '../../../core/test-support'
 import { installSurfaceDom, LINE, surfaceOf } from './testing'
 
 /** An invented template of `count` lines: elements, ISML tags, expressions and a script block. */
@@ -69,18 +67,18 @@ test('scrolling a 3,000-line template with ranges folded keeps each draw inside 
     const places: number[] = []
     for (let row = 0; row < rows; row += 3) places.push(row)
     for (let row = rows; row > 0; row -= 7) places.push(row)
-    const fastest = places.map(() => Infinity)
-    const { best, over } = await timedRounds({ median: MEDIAN_MS, p95: P95_MS }, () => {
-      const draws = places.map((row, i) => {
-        scroller.scrollTop = row * LINE
-        const started = performance.now()
-        view.render()
-        const took = performance.now() - started
-        fastest[i] = Math.min(fastest[i], took)
-        return took
-      })
-      return { median: stats(draws).median, p95: stats(fastest).p95 }
-    })
+    const { best, over } = await timedRounds({ median: MEDIAN_MS, p95: P95_MS }, () =>
+      atHighPriority(() =>
+        stats(
+          places.map((row) => {
+            scroller.scrollTop = row * LINE
+            const started = performance.now()
+            view.render()
+            return performance.now() - started
+          })
+        )
+      )
+    )
     const report = JSON.stringify(best)
     assert.deepEqual(over, [], report)
     console.log(`scrolling 3,000 lines with ${folded} ranges folded, ms per draw: ${report}`)
