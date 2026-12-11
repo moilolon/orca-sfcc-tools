@@ -12,6 +12,7 @@ import { DEPLOYING, FAILED, IDLE, UPLOADING, WATCHING } from './scenarios'
 import { section } from './section'
 import { orcaHost } from '../../core/test-support'
 import { row as rowOf } from '../../panel/testing'
+import { readSetupWith } from '../../panel/navigation'
 
 const CAPABILITIES = ['storage:own', 'settings:own', 'workspace:read', 'workspace:write', 'notifications:show']
 
@@ -324,4 +325,23 @@ test('review round 4: a start refused because another sandbox is chosen reaches 
   await panel.press({ type: 'Button', text: 'Start' })
   assert.ok(panel.find({ text: 'Another sandbox is chosen now: refresh to see its state.' }), panel.summary().join(' | '))
   assert.equal(panel.find({ text: /could not be completed/ }), null, 'not a generic failure')
+})
+
+test('the header’s refresh is the view’s one: it reads the sandbox’s state and the setup with it', async () => {
+  let setupReads = 0
+  const release = readSetupWith(() => setupReads++)
+  try {
+    let refreshes = 0
+    const { panel } = await show(IDLE, {
+      'sandbox.refresh': () => {
+        refreshes++
+        return IDLE
+      }
+    })
+    assert.equal(section.refreshes, true, 'the status line leaves its own refresh out')
+    await panel.press({ type: 'IconButton', label: 'Refresh' })
+    assert.deepEqual([refreshes, setupReads], [1, 1])
+  } finally {
+    release()
+  }
 })
