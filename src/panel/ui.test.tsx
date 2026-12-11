@@ -783,6 +783,27 @@ test('each new block, with its longest texts, costs what it is held to: a rich r
   // under them; the title's line (the title in its box, the pills held together) and the
   // description drawn in the item make it 12.
   assert.equal(PLAIN_ROW_NODES, 12)
+  // A row with an action of its own, with two pills and a time: the action takes the description's
+  // place, so it costs no more. A row is pressed or holds an action, never both.
+  const acted = await costOf(() => (
+    <PlainList label={LONGEST_LABEL}>
+      <PlainRow
+        title={LONGEST}
+        at={0}
+        pills={[
+          { label: LONGEST_LABEL, tone: 'failed' },
+          { label: LONGEST_LABEL, tone: 'attention' }
+        ]}
+        current
+        action={{ icon: 'delete', label: LONGEST_LABEL, onPress: noop }}
+      />
+    </PlainList>
+  ))
+  assert.ok(acted.nodes - 1 <= PLAIN_ROW_NODES, `plain row with an action: ${acted.nodes - 1} nodes`)
+  // @ts-expect-error a pressed row holds no other control
+  void (<PlainRow title="x" onPress={noop} action={{ icon: 'delete', label: 'x', onPress: noop }} />)
+  // @ts-expect-error the action takes the description's place
+  void (<PlainRow title="x" description="y" action={{ icon: 'delete', label: 'x', onPress: noop }} />)
   const header = await costOf(() => (
     <ViewHeader
       title={LONGEST}

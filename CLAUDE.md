@@ -1294,8 +1294,10 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   too), holding the title's line and a muted subtitle under it; its actions as named icons
   outside it, as a pressable list item holds no other control);
   `PlainRow` for every other list (Orca's `ListItem`: an icon, the title's line, a muted
-  description under it), always inside a `PlainList` (Orca refuses a `ListItem` outside a
-  `List`). Both draw the title's line the same way (`titleLine`): the title left-aligned, never
+  description under it; a row not pressed may hold one action, a named icon at the end of its
+  title's line after its pills, in the description's place (`RowAction`), so it costs no more, and
+  a row of its list with none leads alike: the Sandbox view's versions left behind), always inside
+  a `PlainList` (Orca refuses a `ListItem` outside a `List`). Both draw the title's line the same way (`titleLine`): the title left-aligned, never
   cut, in a box of at least `TITLE_MIN_PX` (120 px) that grows to the rest of the line, and its
   pills at its right, held together, under it only when the line cannot hold that much beside
   them. The title is never a `Link` (Orca draws one as a button, whose wrapped lines the browser
@@ -1376,7 +1378,7 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   such list in it uses plain rows; a short fixed list (the setup view's four environments and its
   pieces) may be rich rows too. One growing list at the ceiling, a full list of plain rows and ten
   fixed rich rows fit `VIEW_BUDGET` (4,284 nodes of 4,500); a second growing rich list does not.
-  The views at their caps, by Orca's measure: Sandbox 2,582 nodes, Errors 2,239, Debugger 2,385,
+  The views at their caps, by Orca's measure: Sandbox 2,714 nodes, Errors 2,239, Debugger 2,385,
   Problems 1,224 (2,342 for its widest list, 100 files of one problem each), a file's detail 945.
 - **A detail in place of a list:** an item with more than a row can say (an error) opens its
   detail in place of the list, with a back button (`collapse`) at its top and the bar still

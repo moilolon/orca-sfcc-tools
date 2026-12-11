@@ -262,7 +262,7 @@ test('an owner Orca no longer lists is shown as not found, kept, and can be rele
   assert.equal(released, 1)
 })
 
-test('a version left behind is deleted only after a press on its row and then the confirming button', async () => {
+test('a version left behind is deleted only after a press on its row’s delete and then the confirming button', async () => {
   const forgets: unknown[] = []
   const { panel } = await show({ ...WATCHING, leftovers: [{ workspaceId: 'w-old', codeVersion: 'ws-old-promo', checkable: true }] }, {
     'sandbox.forget': (input: { workspaceId: string }) => {
@@ -272,13 +272,48 @@ test('a version left behind is deleted only after a press on its row and then th
   })
   assert.ok(panel.find({ type: 'Collapsible', label: 'Left behind (1)' }))
   assert.equal(button(panel, 'Delete version'), null)
-  await panel.press(rowOf('ws-old-promo'))
+  // The row itself is not pressed: its delete is an action of its own.
+  assert.equal(panel.find(rowOf('ws-old-promo'))?.props.onPress, undefined)
+  await panel.press({ type: 'IconButton', label: 'Delete ws-old-promo' })
   assert.deepEqual(forgets, [])
+  assert.equal(panel.find(rowOf('ws-old-promo'))?.props.current, true, 'the row chosen reads as chosen')
   await panel.press({ type: 'Button', text: 'Cancel' })
   assert.equal(button(panel, 'Delete version'), null)
-  await panel.press(rowOf('ws-old-promo'))
+  await panel.press({ type: 'IconButton', label: 'Delete ws-old-promo' })
   await panel.press({ type: 'Button', text: 'Delete version' })
   assert.deepEqual(forgets, [{ workspaceId: 'w-old' }])
+})
+
+test('every row left behind starts at one place: nothing leads it, its delete at the end of its title’s line, none on a row that cannot be deleted', async () => {
+  const { panel } = await show({
+    ...WATCHING,
+    leftovers: [
+      { workspaceId: 'w-old', codeVersion: 'ws-old-promo', checkable: true },
+      { workspaceId: 'w-hidden', codeVersion: 'ws-archived-site', checkable: false }
+    ]
+  })
+  const lead = (title: string) => {
+    const item = panel.find(rowOf(title))
+    const text = panel.find({ type: 'Text', text: title })
+    assert.ok(item && text, title)
+    // What leads the row (an icon of the list item), and where its title stands in it.
+    return { icon: item.props.icon, title: text.path.slice(item.path.length) }
+  }
+  assert.deepEqual(lead('ws-old-promo'), lead('ws-archived-site'), 'both kinds of row lead alike')
+  assert.equal(lead('ws-old-promo').icon, undefined, 'nothing leads a row')
+  const deletable = panel.find(rowOf('ws-old-promo'))
+  const remove = icon(panel, 'Delete ws-old-promo')
+  assert.ok(deletable && remove)
+  const titleLine = panel.find({ type: 'Text', text: 'ws-old-promo' })!.path.split('/').slice(0, -2).join('/')
+  assert.ok(remove.path.startsWith(`${titleLine}/`), 'the delete is on the title’s line')
+  const held = remove.path.slice(0, remove.path.lastIndexOf('/'))
+  const badge = panel.find({ type: 'Badge', text: 'Not listed' })
+  assert.ok(badge && badge.path.slice(0, badge.path.lastIndexOf('/')) === held, 'held with the pill')
+  // A step of a path is `#<index>` and the element's key, if any.
+  const place = (path: string) => Number(/^#(\d+)/.exec(path.split('/').at(-1) ?? '')?.[1])
+  assert.ok(place(remove.path) > place(badge.path), 'after the pill, at the row’s end')
+  assert.equal(icons(panel, /^Delete /).length, 1, 'the row that cannot be deleted has no action')
+  assert.ok(panel.find({ type: 'Badge', text: 'Hidden project' }), 'its pill says why')
 })
 
 test('a version whose dw.json is gone, or names another sandbox, is listed as not deletable, and only forgotten by its row and then the confirming button', async () => {
@@ -304,7 +339,8 @@ test('a version whose dw.json is gone, or names another sandbox, is listed as no
 test('a version left behind in a hidden project is shown, and cannot be chosen', async () => {
   const { panel } = await show({ ...WATCHING, leftovers: [{ workspaceId: 'w-hidden', codeVersion: 'ws-archived-site', checkable: false }] })
   const row = panel.find(rowOf('ws-archived-site'))
-  assert.equal(row?.disabled, true)
+  assert.equal(row?.props.onPress, undefined)
+  assert.equal(icon(panel, /^Delete /), null)
   assert.ok(panel.find({ type: 'Badge', text: 'Hidden project' }))
   assert.equal(button(panel, 'Delete version'), null)
 })

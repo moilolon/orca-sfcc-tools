@@ -338,12 +338,13 @@ function NotShown({ total, locale }: { total: number; locale: string }) {
 }
 
 /**
- * Versions of workspaces no longer listed: deleted only by a press on its row, then on the
- * confirming button under the list. One whose project is hidden from the sidebar (or may be) is
- * disabled: the list may leave its workspace out.
+ * Versions of workspaces no longer listed: deleted only by its row's delete, a named icon at the
+ * row's end, then the confirming button under the list. One whose project is hidden from the
+ * sidebar (or may be) has no delete, its pill saying why: the list may leave its workspace out.
+ * Nothing leads a row, so every name starts at one place.
  */
 function LeftoversPart({ current, locale, ready, busy }: { current: SandboxStatus; locale: string; ready: boolean; busy: boolean }) {
-  const w = (key: SandboxMessageKey) => t(messages, locale, key)
+  const w = (key: SandboxMessageKey, vars?: Record<string, string | number>) => t(messages, locale, key, vars)
   if (current.leftovers.length === 0) return null
   const picked = read(chosenLeftover)
   const chosenRow = current.leftovers.find((leftover) => leftover.workspaceId === picked && leftover.checkable) ?? null
@@ -354,15 +355,13 @@ function LeftoversPart({ current, locale, ready, busy }: { current: SandboxStatu
           leftover.checkable ? (
             <PlainRow
               key={leftover.workspaceId}
-              icon="delete"
               title={leftover.codeVersion}
               pills={[{ label: w('noteNotListed'), tone: picked === leftover.workspaceId ? 'attention' : 'off' }]}
               current={picked === leftover.workspaceId}
-              disabled={busy || !ready}
-              onPress={() => set(chosenLeftover, leftover.workspaceId)}
+              action={{ icon: 'delete', label: w('deleteTooltip', { name: leftover.codeVersion }), disabled: busy || !ready, onPress: () => set(chosenLeftover, leftover.workspaceId) }}
             />
           ) : (
-            <PlainRow key={leftover.workspaceId} title={leftover.codeVersion} pills={[{ label: w('noteHiddenProject'), tone: 'off' }]} disabled />
+            <PlainRow key={leftover.workspaceId} title={leftover.codeVersion} pills={[{ label: w('noteHiddenProject'), tone: 'off' }]} />
           )
         )}
       </PlainList>

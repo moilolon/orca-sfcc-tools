@@ -420,19 +420,22 @@ export type RowTime<K extends string> = ({ at?: undefined } & { [key in K]?: Orc
 
 /**
  * The title's line of a row: the title, which wraps and is never cut, left-aligned, then its time
- * (`at`, muted and relative) and its pills at the right of its first line, held together. The title
+ * (`at`, muted and relative), its pills and a plain row's action (`action`, a named icon) at the
+ * right of its first line, held together, the action last, at the row's end. The title
  * stands in a box of `TITLE_MIN_PX` that grows to the rest of the line, so a long title wraps beside
  * them rather than push them under it, and they go under it only when the line cannot hold that
  * much beside them.
  */
-function titleLine(title: string, pills: readonly Pill[], current: boolean, at?: number): OrcaNode {
+function titleLine(title: string, pills: readonly Pill[], current: boolean, at?: number, action?: IconAction): OrcaNode {
   // One thing sits on the title's line as it is; more are held together, so they wrap as one.
   const time = at === undefined ? [] : [<RelativeTime key="at" at={at} format="short" muted />]
-  const count = time.length + pills.length
-  const trailing = count === 0 ? null : count === 1 ? [...time, pillsOf(pills)] : (
+  const actions = action === undefined ? [] : [action]
+  const count = time.length + pills.length + actions.length
+  const trailing = count === 0 ? null : count === 1 ? [...time, pillsOf(pills), iconActions(actions, 'xs')] : (
     <Row align="center" gap="xs">
       {time}
       {pillsOf(pills)}
+      {iconActions(actions, 'xs')}
     </Row>
   )
   return (
@@ -466,8 +469,11 @@ export const RICH_ROW_MAX_NODES = 28
  * description under it (a text is cut, anything else drawn as given), or in its place a time
  * (`at`) on the title's line, before the pills. The title is drawn here, not as the list item's `title`, which Orca
  * cuts and puts its children under, so its pills would take a line of their own. With `onPress`
- * the whole row opens the item, so it holds no other control; `current` tints it and sets its title
- * in bold. It costs up to `PLAIN_ROW_NODES` nodes with two pills and a description.
+ * the whole row opens the item, so it holds no other control; without it, the row may hold one
+ * action (`action`, a named icon) at the end of its title's line, after its pills, in place of the
+ * description (`RowAction`), so it costs no more; a row of the same list with none leads alike, its
+ * title at the same place. `current` tints it and sets its title in bold. It costs up to
+ * `PLAIN_ROW_NODES` nodes with two pills and a description.
  */
 export function PlainRow({
   title,
@@ -477,18 +483,19 @@ export function PlainRow({
   pills = [],
   current = false,
   disabled = false,
-  onPress
+  onPress,
+  action
 }: {
   title: string
   icon?: IconName
   pills?: readonly Pill[]
   current?: boolean
   disabled?: boolean
-  onPress?: () => unknown
-} & RowTime<'description'>) {
+} & RowAction &
+  RowTime<'description'>) {
   return (
     <ListItem icon={icon} current={current} disabled={disabled} onPress={onPress}>
-      {titleLine(title, pills, current, at)}
+      {titleLine(title, pills, current, at, action)}
       {description === undefined || description === null || description === '' ? null : typeof description === 'string' ? (
         <Text size="sm" muted truncate>
           {description}
@@ -499,6 +506,13 @@ export function PlainRow({
     </ListItem>
   )
 }
+
+/**
+ * How a `PlainRow` is acted on: the whole row pressed (`onPress`), or one action of its own at the
+ * end of its title's line (`action`), never both, as a pressed list item holds no other control. A
+ * row with an action has no description: the action takes its place, so the row costs no more.
+ */
+export type RowAction = { onPress?: () => unknown; action?: undefined } | { onPress?: undefined; action: IconAction; description?: undefined }
 
 /**
  * The list `PlainRow`s go in: Orca draws a list item only as a direct child of a list, and refuses
