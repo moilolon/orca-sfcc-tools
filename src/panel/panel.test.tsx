@@ -827,7 +827,8 @@ function viewWithButtons(id: PanelSection['id'], name: string): PanelSection {
   return {
     ...viewOf(id, name, name),
     render: () => (
-      <Section title={`${name} body`} open onOpenChange={() => undefined}>
+      <Section title={name} open onOpenChange={() => undefined}>
+        <Text>{`${name} body`}</Text>
         <Actions>
           <Button size="sm" variant="solid">
             Deploy all
