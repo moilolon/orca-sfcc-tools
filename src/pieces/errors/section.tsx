@@ -1,21 +1,40 @@
-// The errors piece's half of the panel, listed in src/panel/sections.ts: per environment, a short
-// row per error not yet marked (new) and, folded, per error marked (seen): its count, its first
-// line, when it was last seen. Pressing one opens its detail in place of the list, with a way back:
-// its state, count and times, its actions, the fields of its first line as labelled rows, its
-// message with what masking put in place of a value drawn as code, and its stack trace as frames,
-// each one that is a file of the workspace pressable to open it, with *Add breakpoint here*. The
-// environments' own state is on the panel's status line; this view only says when the one picked
-// cannot be read.
+// The errors piece's half of the panel, listed in src/panel/sections.ts: a header, the environment
+// picked with *Read now* beside it, then a rich row per error not yet marked (new) and, folded, a
+// plain row per error marked (seen): its first line, its count, when it was last seen. Pressing
+// one opens its detail in place of the list, with a way back and its actions in its header: its
+// message with what masking put in place of a value drawn as code, its state, count and times, the
+// fields of its first line, and its stack trace as frames, each one that is a file of the
+// workspace with an action to open it and *Add breakpoint here*. The environments' own state is on
+// the panel's status line; this view only says when the one picked cannot be read.
 //
 // What it shows comes from the worker already masked: the normalised first line, its fields, the
 // logger and the top frames of each signature. Never a host, a local path or a raw log entry.
-import { atom, Badge, Box, Button, Code, Collapsible, env, IconButton, read, RelativeTime, Row, Select, Stack, Text, update, type OrcaNode, type PanelContext } from 'orca'
+import { atom, Box, Button, Code, env, IconButton, read, RelativeTime, Row, Select, Stack, Text, update, type OrcaNode, type PanelContext } from 'orca'
 import { plugin } from '../../panel/bridge'
 import { t, wordError } from '../../core/i18n'
 import { ROLES, isRole, type Role } from '../../core/instances'
 import type { PanelSection } from '../../core/piece'
 import { openSetup } from '../../panel/navigation'
-import { Empty, ErrorState, Group, LabelledRow, ListRow, MaskedText, Notice, NoticeLine, PAGE_SIZE, ShowMore, StateBadge, StateMark } from '../../panel/ui'
+import {
+  Control,
+  Empty,
+  ErrorState,
+  folding,
+  MaskedText,
+  Notice,
+  NoticeLine,
+  PAGE_SIZE,
+  PlainList,
+  PlainRow,
+  RichRow,
+  Section,
+  ShowMore,
+  StateBadge,
+  ViewHeader,
+  VIEW_GAP,
+  type FoldedSections,
+  type IconAction
+} from '../../panel/ui'
 import { messages, openFailureKey, ROLE_KEYS, type ErrorsMessageKey } from './i18n'
 import { isOlderAnswer, type ErrorFrame, type ErrorRow, type RoleErrors } from './protocol'
 
@@ -33,6 +52,8 @@ const pending = atom<string | null>(null)
 const openProblem = atom<string | null>(null)
 /** What the last *Add breakpoint here* did: the file's name and line, or why it failed. */
 const breakpointNote = atom<{ ok: boolean; text: string } | null>(null)
+/** The sections folded away, by name: the seen errors until the person opens them. Kept, so a scenario can open one. */
+const folded: FoldedSections = atom<Readonly<Record<string, boolean>>>('errorsFolded', { seen: true }, { persist: 'plugin' })
 /** How many new and seen rows are drawn: a long list is paged. */
 const shownNew = atom(PAGE_SIZE)
 const shownSeen = atom(PAGE_SIZE)
@@ -166,24 +187,31 @@ function topOpenable(row: ErrorRow): { frame: ErrorFrame; index: number } | null
 // ---------------------------------------------------------------------------------------------
 // The list
 
-/** One error as a short row: its state, first line, count and when it was last seen. */
-function ErrorListRow({ row, role, locale, busy }: { row: ErrorRow; role: Role; locale: string; busy: string | null }) {
-  const isNew = row.markedAt === null
+/** A new error: its first line (a link to its detail), its count, when it was last seen, and *Mark seen*. */
+function NewErrorRow({ row, role, locale, busy }: { row: ErrorRow; role: Role; locale: string; busy: string | null }) {
   return (
-    <ListRow
-      tone={isNew ? 'attention' : 'off'}
+    <RichRow
       title={row.message}
-      detail={
+      subtitle={
         <Text size="sm" muted truncate>
           <RelativeTime at={row.lastSeen} format="short" />
         </Text>
       }
-      note={text(locale, 'times', { count: row.count })}
-      noteTone={isNew ? 'attention' : undefined}
+      pills={[{ label: text(locale, 'times', { count: row.count }), tone: 'attention' }]}
+      actions={[{ icon: 'check', label: text(locale, 'mark'), disabled: busy !== null, onPress: () => mark(role, [row.signature], `mark:${row.signature}`) }]}
       onPress={() => showError(row.signature)}
-      actions={
-        isNew ? <IconButton icon="check" size="xs" variant="ghost" label={text(locale, 'mark')} disabled={busy !== null} onPress={() => mark(role, [row.signature], `mark:${row.signature}`)} /> : undefined
-      }
+    />
+  )
+}
+
+/** A seen error: read more than acted on, the whole row opens its detail. */
+function SeenErrorRow({ row, locale }: { row: ErrorRow; locale: string }) {
+  return (
+    <PlainRow
+      title={row.message}
+      description={`${text(locale, 'lastSeen')} ${formatTime(row.lastSeen, locale)}`}
+      pills={[{ label: text(locale, 'times', { count: row.count }), tone: 'off' }]}
+      onPress={() => showError(row.signature)}
     />
   )
 }
@@ -199,6 +227,7 @@ function ReadLine({ answer, locale }: { answer: RoleErrors; locale: string }) {
   )
 }
 
+/** The new errors as rich rows (the one list of them that grows), the seen ones as plain rows, folded. */
 function ErrorsList({ answer, role, locale, busy }: { answer: RoleErrors; role: Role; locale: string; busy: string | null }) {
   const fresh = answer.rows.filter((row) => row.markedAt === null)
   const seen = answer.rows.filter((row) => row.markedAt !== null)
@@ -206,40 +235,27 @@ function ErrorsList({ answer, role, locale, busy }: { answer: RoleErrors; role: 
   const seenShown = read(shownSeen)
   const more = (left: number) => text(locale, 'showMore', { count: left })
   const capped = (left: number) => text(locale, 'notShown', { count: left })
-  const blocks: OrcaNode[] = []
   if (answer.rows.length === 0) {
-    if (answer.state === 'ready') blocks.push(<Empty key="none" icon="check" title={text(locale, 'noneTitle')} guidance={text(locale, role === 'sandbox' ? 'noneGuidanceSandbox' : 'noneGuidanceOther')} />)
-    return <Stack gap="md">{blocks}</Stack>
+    return answer.state === 'ready' ? <Empty icon="check" title={text(locale, 'noneTitle')} guidance={text(locale, role === 'sandbox' ? 'noneGuidanceSandbox' : 'noneGuidanceOther')} /> : null
   }
-  blocks.push(
-    <Group
-      key="new"
-      title={text(locale, 'newGroup')}
-      action={
-        fresh.length > 1 ? (
-          <Button size="xs" variant="ghost" icon="check" disabled={busy !== null} onPress={() => mark(role, fresh.map((row) => row.signature), 'mark-all')}>
-            {text(locale, 'markAll')}
-          </Button>
-        ) : undefined
-      }
-    >
-      {fresh.length === 0 ? <NoticeLine tone="ok" text={text(locale, 'allSeen')} /> : fresh.slice(0, newShown).map((row) => <ErrorListRow key={row.signature} row={row} role={role} locale={locale} busy={busy} />)}
-      <ShowMore shown={newShown} total={fresh.length} label={more} capped={capped} onPress={() => update(shownNew, (shown) => shown + PAGE_SIZE)} />
-    </Group>
-  )
-  if (seen.length > 0) {
-    blocks.push(
-      <Collapsible key="seen" title={text(locale, 'seenGroup', { count: seen.length })}>
-        <Stack gap="xs">
-          {seen.slice(0, seenShown).map((row) => (
-            <ErrorListRow key={row.signature} row={row} role={role} locale={locale} busy={busy} />
-          ))}
+  return (
+    <Stack gap={VIEW_GAP}>
+      <Section title={text(locale, 'newGroup')} count={fresh.length} {...folding(folded, 'new')}>
+        {fresh.length === 0 ? <NoticeLine tone="ok" text={text(locale, 'allSeen')} /> : fresh.slice(0, newShown).map((row) => <NewErrorRow key={row.signature} row={row} role={role} locale={locale} busy={busy} />)}
+        <ShowMore shown={newShown} total={fresh.length} label={more} capped={capped} onPress={() => update(shownNew, (shown) => shown + PAGE_SIZE)} />
+      </Section>
+      {seen.length > 0 ? (
+        <Section title={text(locale, 'seenGroup')} count={seen.length} {...folding(folded, 'seen')}>
+          <PlainList label={text(locale, 'seenGroup')}>
+            {seen.slice(0, seenShown).map((row) => (
+              <SeenErrorRow key={row.signature} row={row} locale={locale} />
+            ))}
+          </PlainList>
           <ShowMore shown={seenShown} total={seen.length} label={more} capped={capped} onPress={() => update(shownSeen, (shown) => shown + PAGE_SIZE)} />
-        </Stack>
-      </Collapsible>
-    )
-  }
-  return <Stack gap="md">{blocks}</Stack>
+        </Section>
+      ) : null}
+    </Stack>
+  )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -247,35 +263,41 @@ function ErrorsList({ answer, role, locale, busy }: { answer: RoleErrors; role: 
 
 /**
  * One frame of the trace: its function, then its file and line as code. A frame of a script of the
- * workspace stands out, its name a link that opens the file at its line, with *Add breakpoint
- * here*; a frame of the platform, or of a script elsewhere, is muted.
+ * workspace is marked as one, with actions to open the file at its line and *Add breakpoint here*;
+ * a frame of the platform, or of a script elsewhere, has a hollow mark and neither.
  */
 function FrameRow({ frame, index, row, role, locale }: { frame: ErrorFrame; index: number; row: ErrorRow; role: Role; locale: string }) {
   const where = frame.line === null ? `${frame.file} · ${text(locale, 'frameNoLine')}` : `${frame.file}:${frame.line}`
   const name = frame.function ?? fileName(frame.file)
   const local = frame.openable
+  const actions: IconAction[] = local
+    ? [
+        { icon: 'open-external', label: text(locale, 'openFile'), onPress: () => openFrame(role, row.signature, index) },
+        { icon: 'flag', label: text(locale, 'addBreakpoint'), disabled: !frame.path || frame.line === null, onPress: () => addBreakpoint(locale, frame) }
+      ]
+    : []
   return (
-    <Row justify="between" align="start" gap="sm">
-      <Row align="start" gap="sm">
-        <StateMark tone={local ? 'ok' : 'off'} label={name} />
-        <Stack gap="none">
-          {local ? (
-            <Text weight="medium">{name}</Text>
-          ) : (
-            <Text muted>{name}</Text>
-          )}
-          <Text size="sm" muted>
-            <Code>{where}</Code>
-          </Text>
-        </Stack>
-      </Row>
-      {local ? (
-        <Row align="center" gap="none">
-          <IconButton icon="open-external" size="xs" variant="ghost" label={text(locale, 'openFile')} onPress={() => openFrame(role, row.signature, index)} />
-          <IconButton icon="flag" size="xs" variant="ghost" label={text(locale, 'addBreakpoint')} disabled={!frame.path || frame.line === null} onPress={() => addBreakpoint(locale, frame)} />
-        </Row>
-      ) : null}
-    </Row>
+    <RichRow
+      lead={{ tone: local ? 'ok' : 'off', label: name }}
+      title={name}
+      subtitle={
+        <Text size="sm" muted>
+          <Code>{where}</Code>
+        </Text>
+      }
+      actions={actions}
+    />
+  )
+}
+
+/** A moment of an error's detail, beside its label. */
+function Moment({ label, at }: { label: string; at: number }) {
+  return (
+    <Control label={label} beside>
+      <Text truncate>
+        <RelativeTime at={at} />
+      </Text>
+    </Control>
   )
 }
 
@@ -288,71 +310,45 @@ function ErrorDetail({ row, role, locale, busy }: { row: ErrorRow; role: Role; l
     ['level', row.level]
   ]
   const known = fields.filter((field): field is [ErrorsMessageKey, string] => field[1] !== null && field[1] !== '')
+  const actions: IconAction[] = [
+    isNew
+      ? { icon: 'check', label: text(locale, 'mark'), disabled: busy !== null, onPress: () => mark(role, [row.signature], `mark:${row.signature}`) }
+      : { icon: 'delete', label: text(locale, 'forget'), disabled: busy !== null, onPress: () => forget(role, row.signature) }
+  ]
+  if (top) actions.push({ icon: 'open-external', label: text(locale, 'openFile'), onPress: () => openFrame(role, row.signature, top.index) })
+  if (top?.frame.path && top.frame.line !== null) actions.push({ icon: 'flag', label: text(locale, 'addBreakpoint'), onPress: () => addBreakpoint(locale, top.frame) })
   return (
-    <Stack gap="md">
+    <Stack gap={VIEW_GAP}>
       <Row align="center" gap="xs">
         <IconButton icon="collapse" size="sm" variant="ghost" label={text(locale, 'back')} onPress={() => showError(null)} />
-        <Text weight="semibold" truncate>
-          {text(locale, ROLE_KEYS[role])}
-        </Text>
+        <Box grow minWidth={0}>
+          <ViewHeader title={text(locale, ROLE_KEYS[role])} actions={actions} />
+        </Box>
       </Row>
-      <Stack gap="xs">
-        <Row align="center" gap="xs" wrap>
-          <StateBadge tone={isNew ? 'attention' : 'off'}>{text(locale, isNew ? 'stateNew' : 'stateSeen')}</StateBadge>
-          <Badge tone={isNew ? 'warning' : 'neutral'}>{text(locale, 'times', { count: row.count })}</Badge>
-        </Row>
-        <LabelledRow label={text(locale, 'lastSeen')}>
-          <Text>
-            <RelativeTime at={row.lastSeen} />
-          </Text>
-        </LabelledRow>
-        <LabelledRow label={text(locale, 'firstSeen')}>
-          <Text>
-            <RelativeTime at={row.firstSeen} />
-          </Text>
-        </LabelledRow>
-        {row.markedAt === null ? null : (
-          <LabelledRow label={text(locale, 'markedAt')}>
-            <Text>
-              <RelativeTime at={row.markedAt} />
-            </Text>
-          </LabelledRow>
-        )}
-        <Row gap="xs" wrap>
-          {isNew ? (
-            <Button size="xs" variant="solid" icon="check" disabled={busy !== null} onPress={() => mark(role, [row.signature], `mark:${row.signature}`)}>
-              {text(locale, 'mark')}
-            </Button>
-          ) : (
-            <Button size="xs" variant="outline" icon="delete" disabled={busy !== null} onPress={() => forget(role, row.signature)}>
-              {text(locale, 'forget')}
-            </Button>
-          )}
-          {top ? (
-            <Button size="xs" variant="outline" icon="open-external" onPress={() => openFrame(role, row.signature, top.index)}>
-              {text(locale, 'openFile')}
-            </Button>
-          ) : null}
-          {top?.frame.path && top.frame.line !== null ? (
-            <Button size="xs" variant="outline" icon="flag" onPress={() => addBreakpoint(locale, top.frame)}>
-              {text(locale, 'addBreakpoint')}
-            </Button>
-          ) : null}
-        </Row>
-      </Stack>
-      <Group title={text(locale, 'message')}>
+      <Section title={text(locale, 'message')} {...folding(folded, 'message')}>
         <MaskedText text={row.message} />
-      </Group>
+      </Section>
+      <Section title={text(locale, 'stateGroup')} {...folding(folded, 'state')}>
+        <Control label={text(locale, 'stateLabel')} beside>
+          <StateBadge tone={isNew ? 'attention' : 'off'}>{text(locale, isNew ? 'stateNew' : 'stateSeen')}</StateBadge>
+        </Control>
+        <Control label={text(locale, 'countLabel')} beside>
+          <StateBadge tone={isNew ? 'attention' : 'off'}>{text(locale, 'times', { count: row.count })}</StateBadge>
+        </Control>
+        <Moment label={text(locale, 'lastSeen')} at={row.lastSeen} />
+        <Moment label={text(locale, 'firstSeen')} at={row.firstSeen} />
+        {row.markedAt === null ? null : <Moment label={text(locale, 'markedAt')} at={row.markedAt} />}
+      </Section>
       {known.length > 0 ? (
-        <Group title={text(locale, 'where')}>
+        <Section title={text(locale, 'where')} {...folding(folded, 'where')}>
           {known.map(([key, value]) => (
-            <LabelledRow key={key} label={text(locale, key)}>
+            <Control key={key} label={text(locale, key)} beside>
               <MaskedText text={value} size="sm" />
-            </LabelledRow>
+            </Control>
           ))}
-        </Group>
+        </Section>
       ) : null}
-      <Group title={text(locale, 'stack')}>
+      <Section title={text(locale, 'stack')} count={row.frames.length} {...folding(folded, 'stack')}>
         {row.frames.length === 0 ? (
           <Text size="sm" muted>
             {text(locale, 'noFrames')}
@@ -360,7 +356,7 @@ function ErrorDetail({ row, role, locale, busy }: { row: ErrorRow; role: Role; l
         ) : (
           row.frames.map((frame, index) => <FrameRow key={`frame-${index}`} frame={frame} index={index} row={row} role={role} locale={locale} />)
         )}
-      </Group>
+      </Section>
     </Stack>
   )
 }
@@ -375,9 +371,17 @@ function ErrorsView({ answer, failure, locale, busy }: { answer: RoleErrors | un
   const problem = read(openProblem)
   const note = read(breakpointNote)
   const reading = (answer?.reading ?? false) || busy === 'refresh'
+  const fresh = answer?.rows.filter((row) => row.markedAt === null) ?? []
+  const header = (
+    <ViewHeader
+      key="header"
+      title={text(locale, 'title')}
+      actions={fresh.length > 1 ? [{ icon: 'check', label: text(locale, 'markAll'), disabled: busy !== null, onPress: () => mark(role, fresh.map((row) => row.signature), 'mark-all') }] : []}
+    />
+  )
   const picker = (
     <Row key="role" align="center" gap="xs">
-      <Box grow>
+      <Box grow minWidth={0}>
         <Select
           label={text(locale, 'environment')}
           labelHidden
@@ -399,7 +403,8 @@ function ErrorsView({ answer, failure, locale, busy }: { answer: RoleErrors | un
   )
   if (!answer) {
     return (
-      <Stack gap="md">
+      <Stack gap={VIEW_GAP}>
+        {header}
         {picker}
         <ErrorState title={text(locale, 'readFailedTitle')} message={wordError(locale, failure ?? 'action_failed')} retryLabel={text(locale, 'retry')} onRetry={() => load(role)} />
       </Stack>
@@ -411,10 +416,10 @@ function ErrorsView({ answer, failure, locale, busy }: { answer: RoleErrors | un
   if (problem) blocks.push(<Notice key="open" tone="failed" title={text(locale, 'openFailedTitle')} detail={text(locale, openFailureKey(problem))} action={{ label: text(locale, 'dismiss'), icon: 'close', onPress: () => update(openProblem, () => null) }} />)
   if (note) blocks.push(<NoticeLine key="breakpoint" tone={note.ok ? 'ok' : 'failed'} text={note.text} action={{ label: text(locale, 'dismiss'), icon: 'close', onPress: () => update(breakpointNote, () => null) }} />)
   if (detail) {
-    blocks.push(<ErrorDetail key={`detail-${detail.signature}`} row={detail} role={role} locale={locale} busy={busy} />)
-    return <Stack gap="md">{blocks}</Stack>
+    blocks.unshift(<ErrorDetail key={`detail-${detail.signature}`} row={detail} role={role} locale={locale} busy={busy} />)
+    return <Stack gap={VIEW_GAP}>{blocks}</Stack>
   }
-  blocks.unshift(picker, <ReadLine key="read" answer={answer} locale={locale} />)
+  blocks.unshift(header, picker, <ReadLine key="read" answer={answer} locale={locale} />)
   if (answer.state !== 'ready') {
     blocks.push(<NoticeLine key="not-ready" tone="attention" text={text(locale, 'notReady', { role: roleName })} action={{ label: text(locale, 'openSetup'), icon: 'settings', onPress: openSetup }} />)
   } else if (answer.error) {
@@ -422,7 +427,7 @@ function ErrorsView({ answer, failure, locale, busy }: { answer: RoleErrors | un
   }
   if (answer.missedSince !== null && answer.state === 'ready') blocks.push(<NoticeLine key="missed" tone="attention" text={text(locale, 'missed', { time: formatTime(answer.missedSince, locale) })} />)
   blocks.push(<ErrorsList key="list" answer={answer} role={role} locale={locale} busy={busy} />)
-  return <Stack gap="md">{blocks}</Stack>
+  return <Stack gap={VIEW_GAP}>{blocks}</Stack>
 }
 
 export const section: PanelSection = {

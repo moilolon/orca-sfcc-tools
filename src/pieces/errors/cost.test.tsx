@@ -70,14 +70,14 @@ test('500 errors: a page of each list drawn, few nodes, one draw per change and 
   assert.ok(nodes < 1500, `${nodes} nodes`)
 })
 
-test('500 errors with both lists shown to their cap: an ordinary view, drawn, under the budget by Orca’s measure', async () => {
+test('the fullest view: 500 errors with both lists shown to their cap, a failed read and missed entries, under the budget by Orca’s measure', async () => {
   const long = (role: Role): RoleErrors => ({
     role,
     state: 'ready',
     reading: false,
     lastRead: NOW,
-    error: null,
-    missedSince: null,
+    error: 'b2c_timeout',
+    missedSince: NOW - 3_600_000,
     intervalMinutes: 5,
     rows: rows().map((row) => ({ ...row, message: `${row.message} ${'word '.repeat(52)}`.slice(0, 290) }))
   })
@@ -93,7 +93,8 @@ test('500 errors with both lists shown to their cap: an ordinary view, drawn, un
     if (!more) break
     await panel.press(more)
   }
-  assert.equal(panel.findAll({ type: 'Link' }).length, 2 * MAX_ROWS)
+  assert.equal(panel.findAll({ type: 'Link' }).length, MAX_ROWS)
+  assert.equal(panel.findAll({ type: 'ListItem' }).length, MAX_ROWS)
   const cost = treeCost(panel.tree())
   console.log(`errors at the cap: ${2 * MAX_ROWS} rows, ${Math.round(cost.bytes / 1024)} KiB and ${cost.nodes} nodes by Orca's measure`)
   assert.ok(cost.bytes < VIEW_BUDGET.bytes && cost.nodes < VIEW_BUDGET.nodes)
