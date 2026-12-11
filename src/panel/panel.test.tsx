@@ -16,7 +16,7 @@ import { createPanel, LABEL_MAX_CHARS, ORCA_LIMITS, SLOW_VIEW_MS, treeCost, VIEW
 import { CHECKS } from './checks'
 import { mergeScenarios, opensOwnView, READY_STATUS, viewOf as namedView } from './scenarios'
 import { SECTIONS } from './sections'
-import { Actions, Group, LABEL_COLUMN_MAX_PX, LABEL_GAP_PX, labelColumnWidth, labelTextWidth, ListRow, longestWord, NOTICE_MAX_CHARS, StateBadge } from './ui'
+import { Actions, LABEL_COLUMN_MAX_PX, LABEL_GAP_PX, labelColumnWidth, labelTextWidth, longestWord, NOTICE_MAX_CHARS, RichRow, Section, ViewHeader } from './ui'
 import { BAR_KEY, SETUP_VIEW, viewBoxKey } from './views'
 import { orcaHost } from '../core/test-support'
 
@@ -488,16 +488,19 @@ test('a view built from the blocks draws and answers presses through the guard',
   const built: PanelSection = {
     ...viewOf('errors', 'Errors', 'Errores'),
     render: () => (
-      <Group title="Log" action={<StateBadge tone="failed">3 new</StateBadge>}>
-        {rows.map((row) => (
-          <ListRow key={row} tone="failed" title={row} note="1×" onPress={() => pressed.push(row)} />
-        ))}
-        <Actions>
-          <Button size="sm" onPress={() => pressed.push('seen')}>
-            Mark all seen
-          </Button>
-        </Actions>
-      </Group>
+      <Stack gap="md">
+        <ViewHeader title="Errors" actions={[{ icon: 'check', label: 'Mark all seen', onPress: () => pressed.push('seen') }]} />
+        <Section title="Log" count={rows.length} open onOpenChange={() => undefined}>
+          {rows.map((row) => (
+            <RichRow key={row} title={row} pills={[{ label: '1×', tone: 'failed' }]} onPress={() => pressed.push(row)} />
+          ))}
+          <Actions>
+            <Button size="sm" onPress={() => pressed.push('read')}>
+              Read now
+            </Button>
+          </Actions>
+        </Section>
+      </Stack>
     )
   }
   panel = await mount(panelOver([built]), { host: hostAnswering(ALL_READY), locale: 'en' })
@@ -505,8 +508,9 @@ test('a view built from the blocks draws and answers presses through the guard',
   assert.deepEqual(panel.warnings, [])
   assert.deepEqual(panel.findAll({ type: 'Link' }).map((link) => link.text), rows)
   await panel.press({ type: 'Link', text: 'second' })
-  await panel.press({ role: 'button', text: 'Mark all seen' })
-  assert.deepEqual(pressed, ['second', 'seen'])
+  await panel.press({ type: 'IconButton', label: 'Mark all seen' })
+  await panel.press({ role: 'button', text: 'Read now' })
+  assert.deepEqual(pressed, ['second', 'seen', 'read'])
 })
 
 test('the panel opens on the setup view when the remembered view failed on its last render', async () => {
@@ -823,7 +827,7 @@ function viewWithButtons(id: PanelSection['id'], name: string): PanelSection {
   return {
     ...viewOf(id, name, name),
     render: () => (
-      <Group title={`${name} body`}>
+      <Section title={`${name} body`} open onOpenChange={() => undefined}>
         <Actions>
           <Button size="sm" variant="solid">
             Deploy all
@@ -835,7 +839,7 @@ function viewWithButtons(id: PanelSection['id'], name: string): PanelSection {
             Setup
           </Button>
         </Actions>
-      </Group>
+      </Section>
     )
   }
 }

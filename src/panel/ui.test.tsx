@@ -1,6 +1,8 @@
 // The building blocks of the panel: what each one draws, with Orca's own components only, and
 // that Orca would drop none of their props.
-import { atom, Button, Code, derived, read, RelativeTime, Select, set, Stack, Text, type Gap, type OrcaNode } from 'orca'
+import { atom, Button, derived, read, RelativeTime, Select, set, Stack, Text, type Gap, type OrcaNode } from 'orca'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, relative, sep } from 'node:path'
 import { afterEach, assert, mount, test, type TestPanel } from 'orca/testing'
 import { LABEL_MAX_CHARS, treeCost, VIEW_BUDGET } from './panel'
 import {
@@ -17,9 +19,6 @@ import {
   labelColumnWidth,
   labelTextWidth,
   longestWord,
-  Group,
-  LabelledRow,
-  ListRow,
   MaskedText,
   memo,
   MARK_WIDTH,
@@ -49,6 +48,7 @@ import {
   ViewHeader,
   type StateTone
 } from './ui'
+import * as ui from './ui'
 
 let panel: TestPanel | undefined
 afterEach(() => panel?.unmount())
@@ -109,38 +109,6 @@ test('StateMark is a dot, a hollow ring when off, a spinner while busy, Orca’s
   assert.equal(spinner?.props.labelHidden, true)
 })
 
-test('LabelledRow puts the label on the left and the value on the right, cutting a long text', async () => {
-  let shown = await draw(() => <LabelledRow label="Version">ws-feature-cart</LabelledRow>)
-  const row = shown.find({ type: 'Row' })
-  assert.equal(row?.props.justify, 'between')
-  const texts = shown.findAll({ type: 'Text' })
-  assert.deepEqual(texts.map((item) => item.text), ['Version', 'ws-feature-cart'])
-  assert.equal(texts[0].props.muted, true)
-  assert.ok(texts.every((item) => item.props.truncate === true))
-  shown.unmount()
-  // A badge as the value is drawn as given.
-  shown = await draw(() => (
-    <LabelledRow label="Sandbox">
-      <StateBadge tone="ok">Started</StateBadge>
-    </LabelledRow>
-  ))
-  assert.equal(shown.find({ type: 'Badge' })?.text, 'Started')
-})
-
-test('Group has a small title, an optional action beside it, and its rows under it; no card', async () => {
-  const shown = await draw(() => (
-    <Group title="Workspaces" action={<Button size="xs">Add</Button>}>
-      <Text>main</Text>
-    </Group>
-  ))
-  const title = shown.find({ text: 'Workspaces' })
-  assert.equal(title?.props.weight, 'semibold')
-  assert.equal(title?.props.size, 'sm')
-  assert.ok(shown.find({ role: 'button', text: 'Add' }))
-  assert.ok(shown.find({ text: 'main' }))
-  assert.equal(shown.find({ type: 'Card' }), null)
-})
-
 test('Actions lays its buttons side by side and wraps them when narrow', async () => {
   const shown = await draw(() => (
     <Actions>
@@ -177,73 +145,6 @@ test('ErrorState says what failed and why, and retries only when given a way to'
   // Without a retry, no button.
   shown = await draw(() => <ErrorState title="Failed" message="Why" />)
   assert.equal(shown.find({ role: 'button' }), null)
-})
-
-test('ListRow leads with a state mark and ends with a short note', async () => {
-  let shown = await draw(() => <ListRow tone="busy" title="feature-cart" note="uploading…" noteTone="busy" current />)
-  // The spinner is named by the note, which says the same.
-  assert.equal(shown.find({ type: 'Spinner' })?.props.label, 'uploading…')
-  const name = shown.find({ text: 'feature-cart' })
-  assert.equal(name?.props.weight, 'semibold')
-  assert.equal(name?.props.truncate, true)
-  assert.equal(shown.find({ text: 'uploading…' })?.props.tone, 'accent')
-  shown.unmount()
-  shown = await draw(() => <ListRow tone="off" title="main" note="idle" />)
-  assert.equal(shown.findAll({ type: 'Box' }).find((box) => box.props.width === 10)?.props.border, true)
-  assert.equal(shown.find({ text: 'main' })?.props.weight, 'regular')
-  assert.equal(shown.find({ text: 'idle' })?.props.muted, true)
-  shown.unmount()
-  shown = await draw(() => <ListRow tone="ok" title="main" />)
-  assert.deepEqual(shown.findAll({ type: 'Text' }).map((item) => item.text), ['main'])
-})
-
-test('ListRow opens its item when given a press action, through a link on its name', async () => {
-  let opened = 0
-  let shown = await draw(() => <ListRow tone="failed" title="TypeError in a script" note="3×" noteTone="failed" onPress={() => opened++} />)
-  const link = shown.find({ type: 'Link' })
-  assert.equal(link?.text, 'TypeError in a script')
-  await shown.press({ type: 'Link' })
-  assert.equal(opened, 1)
-  shown.unmount()
-  // Without one, the name is plain text.
-  shown = await draw(() => <ListRow tone="failed" title="TypeError in a script" />)
-  assert.equal(shown.find({ type: 'Link' }), null)
-})
-
-test('ListRow takes a second line, as a muted text or as given, and its own buttons after the note', async () => {
-  let pressed = 0
-  let shown = await draw(() => <ListRow tone="off" title="checkout-fix" detail="bugfix/checkout-total" note="idle" actions={<Button size="xs" onPress={() => pressed++}>Use</Button>} />)
-  const detail = shown.find({ text: 'bugfix/checkout-total' })
-  assert.equal(detail?.props.muted, true)
-  assert.equal(detail?.props.truncate, true)
-  await shown.press({ type: 'Button', text: 'Use' })
-  assert.equal(pressed, 1)
-  shown.unmount()
-  shown = await draw(() => (
-    <ListRow
-      tone="ok"
-      title="show()"
-      detail={
-        <Text size="sm" muted>
-          <Code>Page.js:11</Code>
-        </Text>
-      }
-    />
-  ))
-  assert.ok(shown.find({ type: 'Code', text: 'Page.js:11' }))
-  shown.unmount()
-  shown = await draw(() => (
-    <ListRow
-      tone="ok"
-      title="TypeError"
-      detail={
-        <Text size="sm" muted>
-          <RelativeTime at={Date.now() - 60_000} format="short" />
-        </Text>
-      }
-    />
-  ))
-  assert.ok(shown.find({ type: 'RelativeTime' }))
 })
 
 test('Notice is compact: an icon by its tone, a short title, one line, and one button', async () => {
@@ -860,4 +761,28 @@ test('one growing list of rich rows at their ceiling, a full plain list and a sh
   assert.ok(fullest.nodes <= VIEW_BUDGET.nodes && fullest.bytes <= VIEW_BUDGET.bytes, `${fullest.nodes} nodes, ${fullest.bytes} bytes`)
   // A second growing list of rich rows at the ceiling would not fit: why a view draws one at most.
   assert.ok(fullest.nodes + ceiling.nodes > VIEW_BUDGET.nodes, `${fullest.nodes + ceiling.nodes} nodes`)
+})
+
+test('the old blocks are gone: ui.tsx exports none, and no module of src/ names one', () => {
+  const removed = ['Group', 'LabelledRow', 'ListRow']
+  const exported = Object.keys(ui)
+  for (const name of removed) assert.ok(!exported.includes(name), `ui.tsx still exports ${name}`)
+  const root = join(import.meta.dirname, '..')
+  const offenders: string[] = []
+  const walk = (folder: string) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const path = join(folder, entry.name)
+      if (entry.isDirectory()) walk(path)
+      else if (/\.tsx?$/.test(entry.name)) {
+        const text = readFileSync(path, 'utf8')
+        // An import of one from the blocks, or one drawn as an element.
+        for (const name of removed) {
+          const imported = new RegExp(`import\\s*\\{[^}]*\\b${name}\\b[^}]*\\}\\s*from\\s*'[./]*(panel/)?ui'`)
+          if (imported.test(text) || new RegExp(`<${name}[\\s/>]`).test(text)) offenders.push(`${relative(root, path).split(sep).join('/')}: ${name}`)
+        }
+      }
+    }
+  }
+  walk(root)
+  assert.deepEqual(offenders, [])
 })

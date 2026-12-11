@@ -2,11 +2,6 @@
 // look like one panel. Each block is built only from Orca's own components and holds no text of
 // its own: the caller words everything in Orca's language. CLAUDE.md, "Panel look", says which
 // block goes where.
-//
-// Two generations live here until phase 12.2 has moved every piece's view: the blocks in Orca's
-// style (`ViewHeader`, `RichRow`, `PlainRow`, `Section`, `Control`), which the shell and the setup
-// view use, and the old ones they replace (`Group`, `LabelledRow`, `ListRow`), which only the
-// pieces' views still use and which go with 12.2. The rest is shared by both.
 import { Badge, Box, Button, Callout, Code, Collapsible, EmptyState, IconButton, Input, Link, List, ListItem, read, Row, Spinner, Stack, Text, update, type Atom, type Gap, type IconName, type OrcaNode, type Tone } from 'orca'
 
 /**
@@ -70,40 +65,7 @@ export function StateMark({ tone, label = '' }: { tone: StateTone; label?: strin
   )
 }
 
-/**
- * A label on the left and its value on the right: a text (cut with an ellipsis when it does not
- * fit), a `StateBadge` or a small control. Old block, replaced by `Control` and removed with 12.2.
- */
-export function LabelledRow({ label, children }: { label: string; children?: OrcaNode }) {
-  return (
-    <Row justify="between" align="center" gap="sm">
-      <Text muted truncate>
-        {label}
-      </Text>
-      {typeof children === 'string' || typeof children === 'number' ? <Text truncate>{String(children)}</Text> : children}
-    </Row>
-  )
-}
-
-/**
- * A titled part of a view. Never a card: a view is a list of groups, one under the other. Old
- * block, replaced by `Section` and removed with 12.2.
- */
-export function Group({ title, action, children }: { title: string; action?: OrcaNode; children?: OrcaNode }) {
-  return (
-    <Stack gap="xs">
-      <Row justify="between" align="center" gap="sm">
-        <Text size="sm" weight="semibold" muted>
-          {title}
-        </Text>
-        {action ?? null}
-      </Row>
-      <Stack gap="xs">{children}</Stack>
-    </Stack>
-  )
-}
-
-/** The buttons of a view or a group, side by side, wrapping onto a new line when narrow. */
+/** The buttons of a view or a section, side by side, wrapping onto a new line when narrow. */
 export function Actions({ children }: { children?: OrcaNode }) {
   return (
     <Row gap="sm" wrap>
@@ -248,78 +210,6 @@ export function ErrorState({
   busy?: boolean
 }) {
   return <Notice tone="failed" title={title} detail={message} action={onRetry && retryLabel ? { label: retryLabel, onPress: onRetry, icon: 'refresh', disabled: busy } : undefined} />
-}
-
-/**
- * One item of a list: a state mark, its name (cut when it does not fit), an optional second line
- * (`detail`: a branch, a code version; a text is drawn muted and cut, anything else as given, such
- * as a `Text` holding a `RelativeTime` or a `Code` path), a short note on the right (`uploading…`,
- * `3 new`) and, after it, the item's own small buttons (`actions`, `IconButton`s with a label).
- * `current` sets the name in a heavier weight. With `onPress` the name is a link that opens the
- * item (the log entry, the file at its line). Old block, replaced by `RichRow` and `PlainRow` and
- * removed with 12.2.
- */
-export function ListRow({
-  tone,
-  title,
-  detail,
-  note,
-  noteTone,
-  current = false,
-  onPress,
-  actions
-}: {
-  tone: StateTone
-  title: string
-  detail?: OrcaNode
-  note?: string
-  noteTone?: StateTone
-  current?: boolean
-  onPress?: () => unknown
-  actions?: OrcaNode
-}) {
-  const name = (
-    <Text truncate weight={current ? 'semibold' : 'regular'}>
-      {onPress ? <Link onPress={onPress}>{title}</Link> : title}
-    </Text>
-  )
-  return (
-    <Row justify="between" align="center" gap="sm">
-      <Row align="center" gap="sm">
-        <StateMark tone={tone} label={note ?? title} />
-        {detail ? (
-          <Stack gap="none">
-            {name}
-            {typeof detail === 'string' ? (
-              <Text size="sm" muted truncate>
-                {detail}
-              </Text>
-            ) : (
-              detail
-            )}
-          </Stack>
-        ) : (
-          name
-        )}
-      </Row>
-      {note || actions ? (
-        <Row align="center" gap="xs">
-          {note ? (
-            noteTone && noteTone !== 'off' ? (
-              <Text size="sm" tone={TONES[noteTone]}>
-                {note}
-              </Text>
-            ) : (
-              <Text size="sm" muted>
-                {note}
-              </Text>
-            )
-          ) : null}
-          {actions ?? null}
-        </Row>
-      ) : null}
-    </Row>
-  )
 }
 
 /**
