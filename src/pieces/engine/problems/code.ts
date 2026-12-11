@@ -23,14 +23,16 @@
 // - Template: the literal name of `res.render`, `ISML.renderTemplate`, `new Template`, and the
 //   `template` attribute of `<isinclude>`, `<isdecorate>` and `<ismodule>` when it holds no `${…}`.
 //   Found in any locale folder of a cartridge of the path. Missing everywhere or on some storefronts
-//   only, as `lookup.ts` says (`presence`).
+//   only, as `lookup.ts` says (`presence`); in doubt on every storefront and in no cartridge the
+//   checkout holds, `template_unconfirmed`, with how many cartridges the paths name that it lacks.
 // - Resource key: `Resource.msg` and `Resource.msgf`, the key a literal, with `Resource` the
 //   platform's (a global, or bound to `require('dw/web/Resource')`). The bundle is the one the call
 //   reads as `dw.web.Resource` documents it (`resourceBundle` of `checkout/scan.ts`): `message` for
 //   `msg(key)`, `msg(key, defaultMessage)` and a `null` bundle, else the literal named; a bundle
 //   known only at run time is not read. Found when a cartridge of the path has the key in that
 //   bundle, in any locale, or in a bundle whose file has that very name. A bundle no cartridge has
-//   at all is `bundle_missing` instead.
+//   at all is `bundle_missing` instead. In doubt on every storefront and in no cartridge the
+//   checkout holds: `resource_unconfirmed`, or `bundle_unconfirmed` for a bundle no cartridge has.
 import type * as AST from '../js/ast'
 import { walk, type Node } from '../js/ast'
 import { attribute, walkTemplate } from '../isml/parser'
@@ -242,10 +244,16 @@ export function checkCode(lookup: Lookup, path: string, uses: CodeUses): Problem
     if (!found) templates.set(name, (found = lookup.presence(path, (cartridge) => lookup.hasTemplate(cartridge, name))))
     if (found.kind === 'missing') out.push(problem('template_missing', use, { name }))
     else if (found.kind === 'partial') out.push(problem('template_partial', use, { name, storefronts: storefrontList(found.storefronts) }))
+    else if (found.kind === 'unconfirmed') out.push(problem('template_unconfirmed', use, { name, cartridges: String(found.cartridges) }))
   }
   for (const use of uses.resources) {
     const found = lookup.presence(path, (cartridge) => lookup.hasKey(cartridge, use.bundle, use.key))
     if (found.kind === 'found' || found.kind === 'doubt') continue
+    if (found.kind === 'unconfirmed') {
+      const cartridges = String(found.cartridges)
+      out.push(lookup.bundles.has(use.bundle) ? problem('resource_unconfirmed', use, { key: use.key, bundle: use.bundle, cartridges }) : problem('bundle_unconfirmed', use, { bundle: use.bundle, cartridges }))
+      continue
+    }
     if (!lookup.bundles.has(use.bundle)) {
       // A bundle no cartridge has: one warning for it, whatever the key.
       if (found.kind === 'missing') out.push(problem('bundle_missing', use, { bundle: use.bundle }))

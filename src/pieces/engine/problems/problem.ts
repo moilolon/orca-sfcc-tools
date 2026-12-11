@@ -5,13 +5,21 @@
 import { lineAt, lineStarts } from '../checkout/files'
 
 /**
- * `error`: what the platform refuses or cannot read (a route chain SFRA throws on, a form or
- * `steptypes.json` that does not parse); `warning`: a name that exists nowhere it should; `info`:
- * a name that exists on some storefronts only, the weaker warning.
+ * The severities counted: `error`: what the platform refuses or cannot read (a route chain SFRA
+ * throws on, a form or `steptypes.json` that does not parse); `warning`: a name that exists nowhere
+ * it should; `info`: a name that exists on some storefronts only, the weaker warning.
  */
 export type Severity = 'error' | 'warning' | 'info'
 
 export const SEVERITIES: readonly Severity[] = ['error', 'warning', 'info']
+
+/**
+ * A problem's severity: a counted one, or `unconfirmed`, below `info`: a name not found in this
+ * checkout that may be in a cartridge it does not hold (`lookup.ts`). Counted apart: never in
+ * `countProblems`, in the files with problems, in the cap of a file's other problems or in
+ * `newProblems`.
+ */
+export type ProblemSeverity = Severity | 'unconfirmed'
 
 export type ProblemCounts = Record<Severity, number>
 
@@ -19,10 +27,23 @@ export function emptyCounts(): ProblemCounts {
   return { error: 0, warning: 0, info: 0 }
 }
 
+/** Whether a problem is of a name that cannot be confirmed, counted apart. */
+export function isUnconfirmed(problem: Pick<Problem, 'severity'>): boolean {
+  return problem.severity === 'unconfirmed'
+}
+
+/** The problems of each counted severity; those of names that cannot be confirmed are left out (`countUnconfirmed`). */
 export function countProblems(problems: Iterable<readonly Problem[]>): ProblemCounts {
   const counts = emptyCounts()
-  for (const list of problems) for (const each of list) counts[each.severity]++
+  for (const list of problems) for (const each of list) if (each.severity !== 'unconfirmed') counts[each.severity]++
   return counts
+}
+
+/** How many problems are of names that cannot be confirmed. */
+export function countUnconfirmed(problems: Iterable<readonly Problem[]>): number {
+  let count = 0
+  for (const list of problems) for (const each of list) if (isUnconfirmed(each)) count++
+  return count
 }
 
 /** Every problem the engine reports, with its severity. */
@@ -32,9 +53,12 @@ export const PROBLEM_SEVERITY = {
   unknown_preference: 'warning',
   template_missing: 'warning',
   template_partial: 'info',
+  template_unconfirmed: 'unconfirmed',
   resource_missing: 'warning',
   resource_partial: 'info',
+  resource_unconfirmed: 'unconfirmed',
   bundle_missing: 'warning',
+  bundle_unconfirmed: 'unconfirmed',
   // Route chains (`routes.ts`).
   route_redefined: 'error',
   route_missing: 'error',
@@ -47,12 +71,13 @@ export const PROBLEM_SEVERITY = {
   form_duplicate_id: 'error',
   form_include_missing: 'warning',
   form_include_partial: 'info',
+  form_include_unconfirmed: 'unconfirmed',
   // `steptypes.json` (`steptypes.ts`).
   steptypes_invalid: 'error',
   steptypes_missing_key: 'error',
   steptypes_module_missing: 'error',
   steptypes_duplicate_id: 'error'
-} as const satisfies Record<string, Severity>
+} as const satisfies Record<string, ProblemSeverity>
 
 export type ProblemCode = keyof typeof PROBLEM_SEVERITY
 
@@ -62,13 +87,15 @@ export const PROBLEM_CODES = Object.keys(PROBLEM_SEVERITY) as ProblemCode[]
  * The names a message is made of, each optional: `name` (an attribute, a preference, a template,
  * a form), `type` (an object type), `key` and `bundle` (a resource), `route`, `module`, `id` (a
  * form id or a step type id), `element` and `attribute` (of a form), `reason` (why XML or JSON
- * does not parse, a code), and `storefronts` (where a name is missing, comma-separated).
+ * does not parse, a code), `storefronts` (where a name is missing, comma-separated), and
+ * `cartridges` (for a name that cannot be confirmed: how many distinct cartridges the file's paths
+ * name that the checkout does not hold, a number written out, never their names).
  */
-export type ProblemArgs = Partial<Record<'name' | 'type' | 'key' | 'bundle' | 'route' | 'module' | 'id' | 'element' | 'attribute' | 'reason' | 'storefronts', string>>
+export type ProblemArgs = Partial<Record<'name' | 'type' | 'key' | 'bundle' | 'route' | 'module' | 'id' | 'element' | 'attribute' | 'reason' | 'storefronts' | 'cartridges', string>>
 
 export type Problem = {
   code: ProblemCode
-  severity: Severity
+  severity: ProblemSeverity
   /** The range in the file's text (UTF-16 offsets, `end` exclusive). */
   start: number
   end: number
@@ -118,13 +145,15 @@ export function problemKey(problem: Problem): string {
 
 /**
  * How many problems of `after` are new against `before`: each key counted as many times as it
- * appears, so a second unknown attribute of the same name is new too.
+ * appears, so a second unknown attribute of the same name is new too. A name that cannot be
+ * confirmed is never counted, alone or beside others: it is never notified.
  */
 export function newProblems(before: readonly Problem[], after: readonly Problem[]): number {
   const known = new Map<string, number>()
-  for (const each of before) known.set(problemKey(each), (known.get(problemKey(each)) ?? 0) + 1)
+  for (const each of before) if (!isUnconfirmed(each)) known.set(problemKey(each), (known.get(problemKey(each)) ?? 0) + 1)
   let count = 0
   for (const each of after) {
+    if (isUnconfirmed(each)) continue
     const key = problemKey(each)
     const left = known.get(key) ?? 0
     if (left > 0) known.set(key, left - 1)

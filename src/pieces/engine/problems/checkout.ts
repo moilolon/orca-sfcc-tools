@@ -9,7 +9,7 @@ import { isUnder, type CheckoutFiles } from '../checkout/files'
 import type { DwIndex } from '../dw/index'
 import { checkUses, problemFileKind, readUses, type FileUses } from './analyse'
 import { Lookup, uncheckedPaths, type UncheckedPaths } from './lookup'
-import { countProblems, emptyCounts, SEVERITIES, type Problem, type ProblemCounts } from './problem'
+import { countProblems, countUnconfirmed, emptyCounts, isUnconfirmed, SEVERITIES, type Problem, type ProblemCounts } from './problem'
 import type { StepTypeIds } from './steptypes'
 
 /** How long a pass works before it pauses, so requests waiting on the worker are answered. */
@@ -162,9 +162,23 @@ export class CheckoutProblems {
     return uncheckedPaths(this.index.storefronts())
   }
 
-  /** How many files have problems. */
+  /** How many problems are of names that cannot be confirmed, counted apart from `counts()`. */
+  unconfirmedCount(): number {
+    return countUnconfirmed(this.results.values())
+  }
+
+  /** How many files have problems: one whose only problems are of names that cannot be confirmed is not counted. */
   fileCount(): number {
-    return this.results.size
+    let count = 0
+    for (const problems of this.results.values()) if (problems.some((each) => !isUnconfirmed(each))) count++
+    return count
+  }
+
+  /** How many files have a problem of a name that cannot be confirmed. */
+  unconfirmedFileCount(): number {
+    let count = 0
+    for (const problems of this.results.values()) if (problems.some(isUnconfirmed)) count++
+    return count
   }
 
   /** A short fingerprint of every problem and where it is: two passes that found the same give the same. */

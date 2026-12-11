@@ -139,10 +139,14 @@ test('a name some storefronts lack is the weaker warning naming them; a storefro
       ['resource_partial', 'label.any', 'GardenShop']
     ]
   )
-  // The outlet runs on its storefront only, which is in doubt: no template is missing there.
+  // The outlet runs on its storefront only, which is in doubt: no template is missing there, one no
+  // cartridge of the checkout has is only not confirmed (phase 14).
   assert.deepEqual(
-    (await briefs(check, `${OUTLET}/cartridge/controllers/Cart.js`)).map((each) => each.code),
-    ['route_missing']
+    (await briefs(check, `${OUTLET}/cartridge/controllers/Cart.js`)).map((each) => [each.code, each.args?.cartridges]),
+    [
+      ['template_unconfirmed', '1'],
+      ['route_missing', undefined]
+    ]
   )
   // A chain that extends past a cartridge the checkout lacks is in doubt on that storefront only.
   assert.deepEqual(await briefs(check, `${CORE}/cartridge/controllers/Account.js`), [
@@ -176,16 +180,29 @@ test('how many storefront paths name a cartridge the checkout lacks: none, some,
   assert.deepEqual(none.problems.uncheckedPaths(), { affected: 0, storefronts: 0 })
 })
 
-test('live run: every path names a cartridge the checkout lacks, so a key in no bundle gives no problem, and the notice is told', async () => {
+test('live run: every path names a cartridge the checkout lacks, so a name in no cartridge is never missing, only not confirmed, and the notice is told', async () => {
   // The live run's shape: every storefront's path names one cartridge the checkout does not hold,
-  // so every storefront is in doubt and a key may live in that cartridge: nothing is told.
+  // so every storefront is in doubt and a name may live in that cartridge: none is told missing.
+  // One that no cartridge of the checkout has is told as not confirmed (phase 14), with how many
+  // cartridges the paths name that the checkout lacks.
   const check = await checked({ 'sites/site_template/sites/GardenOutlet/site.xml': outletWithMissingCartridge(), 'sites/site_template/sites/GardenShop/site.xml': shopWithMissingCartridge() })
   const path = `${BASE}/cartridge/scripts/checks/names.js`
   const text = (await check.files.read(path)) ?? ''
   // label.nowhere (product) and label.any (gardenNotes) are in no bundle of the checkout.
   assert.ok(text.includes("'label.nowhere'") && text.includes("'label.any'"))
-  assert.deepEqual(await briefs(check, path), [])
-  assert.deepEqual(check.problems.analyseText(path, text), [])
+  const unconfirmed: Brief[] = [
+    { code: 'template_unconfirmed', line: 12, at: 'checks/nowhere', args: { name: 'checks/nowhere', cartridges: '2' } },
+    { code: 'resource_unconfirmed', line: 16, at: 'label.nowhere', args: { key: 'label.nowhere', bundle: 'product', cartridges: '2' } },
+    { code: 'bundle_unconfirmed', line: 19, at: 'label.any', args: { bundle: 'gardenNotes', cartridges: '2' } }
+  ]
+  assert.deepEqual(await briefs(check, path), unconfirmed)
+  assert.deepEqual(
+    check.problems.analyseText(path, text).map((each) => each.code),
+    unconfirmed.map((each) => each.code)
+  )
+  // No template, key, bundle or form include is told missing anywhere.
+  const names = /^(template|resource|bundle|form_include)_(missing|partial)$/
+  assert.ok(check.problems.entries().every(([, list]) => list.every((each) => !names.test(each.code))))
   // What the view says instead: every storefront's path names a cartridge the checkout lacks.
   assert.deepEqual(check.problems.uncheckedPaths(), { affected: 2, storefronts: 2 })
 })

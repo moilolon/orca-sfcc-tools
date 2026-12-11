@@ -1,7 +1,7 @@
 // What the Problems view lists of the checkout's problems: the files that match a severity and a
 // search, in path order, each with its first problems, until a number of problems is listed. Pure:
 // no Node, no Orca; the worker masks what it hands out.
-import { countProblems, type Problem, type Severity } from './problem'
+import { countProblems, isUnconfirmed, type Problem, type ProblemSeverity, type Severity } from './problem'
 
 /** How many problems the list draws per file; the rest are in the file's detail. */
 export const FILE_PROBLEMS_SHOWN = 5
@@ -10,7 +10,8 @@ export const MAX_LISTED_PROBLEMS = 100
 /** How many problems the view asks for when it says nothing. */
 export const DEFAULT_LISTED_PROBLEMS = 25
 
-export type SeverityFilter = 'all' | Severity
+/** `all` is every counted severity: a name that cannot be confirmed is listed under its own filter alone. */
+export type SeverityFilter = 'all' | ProblemSeverity
 
 export type ListQuery = { severity: SeverityFilter; search: string; limit: number }
 
@@ -21,7 +22,7 @@ export type ListPage = { matching: { problems: number; files: number; listable: 
 /** A query as given, checked: an unknown severity is all of them, a limit is kept within its bounds. */
 export function listQuery(input: unknown): ListQuery {
   const raw = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>
-  const severity = raw.severity === 'error' || raw.severity === 'warning' || raw.severity === 'info' ? raw.severity : 'all'
+  const severity = raw.severity === 'error' || raw.severity === 'warning' || raw.severity === 'info' || raw.severity === 'unconfirmed' ? raw.severity : 'all'
   const search = typeof raw.search === 'string' ? raw.search.slice(0, 200) : ''
   const limit = typeof raw.limit === 'number' && Number.isInteger(raw.limit) && raw.limit > 0 ? Math.min(raw.limit, MAX_LISTED_PROBLEMS) : DEFAULT_LISTED_PROBLEMS
   return { severity, search, limit }
@@ -32,7 +33,7 @@ export function matchProblems(path: string, problems: readonly Problem[], severi
   const words = search.trim().toLowerCase()
   const inPath = words !== '' && path.toLowerCase().includes(words)
   return problems.filter((each) => {
-    if (severity !== 'all' && each.severity !== severity) return false
+    if (severity === 'all' ? isUnconfirmed(each) : each.severity !== severity) return false
     if (words === '' || inPath) return true
     return each.code.includes(words) || Object.values(each.args).some((value) => typeof value === 'string' && value.toLowerCase().includes(words))
   })

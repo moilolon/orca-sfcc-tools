@@ -37,7 +37,7 @@ export const MAX_COLOURED_LINE = 10_000
 export type Typography = { fontFamily?: string; fontSize?: number; fontWeight?: string; lineHeight?: number; fontLigatures?: boolean }
 
 /** A range to underline (7.2's warnings): its tone picks the colour. */
-export type Underline = { from: Pos; to: Pos; tone: 'error' | 'warning' | 'info' }
+export type Underline = { from: Pos; to: Pos; tone: 'error' | 'warning' | 'info' | 'unconfirmed' }
 
 /**
  * A mark in the gutter's mark column (7.3's breakpoints): each kind draws as `ed-mark-<kind>`, and

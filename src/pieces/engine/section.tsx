@@ -60,7 +60,7 @@ let askedFile = 0
 let lastJson = ''
 let lastFileJson = ''
 
-const TONE: Readonly<Record<Severity, StateTone>> = { error: 'failed', warning: 'attention', info: 'off' }
+const TONE: Readonly<Record<Problem['severity'], StateTone>> = { error: 'failed', warning: 'attention', info: 'off', unconfirmed: 'off' }
 
 function text(locale: string, key: EngineMessageKey, vars?: Record<string, string | number>): string {
   return t(messages, locale, key, vars)

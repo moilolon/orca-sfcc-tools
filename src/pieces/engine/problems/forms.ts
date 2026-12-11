@@ -14,7 +14,9 @@
 //   the second, as the platform keeps one element per id in a container.
 // - `<include formid="…" name="x">` names the form definition `x` (`forms/<locale>/x.xml`): looked
 //   for along the storefronts like a template (`lookup.ts`), `form_include_missing` when no
-//   cartridge of any path that counts has it, `form_include_partial` when some lack it.
+//   cartridge of any path that counts has it, `form_include_partial` when some lack it, and
+//   `form_include_unconfirmed` when every path that counts is in doubt and no cartridge the
+//   checkout holds has it.
 import type { Lookup } from './lookup'
 import { Lines, problem, sortProblems, storefrontList, type Problem, type Spot } from './problem'
 import { localName, readXml, type XmlElement } from './xml'
@@ -150,6 +152,7 @@ export function checkForm(lookup: Lookup, path: string, uses: FormUses): Problem
     const found = lookup.presence(path, (cartridge) => lookup.hasForm(cartridge, include.name))
     if (found.kind === 'missing') out.push(problem('form_include_missing', include, { name: include.name }))
     else if (found.kind === 'partial') out.push(problem('form_include_partial', include, { name: include.name, storefronts: storefrontList(found.storefronts) }))
+    else if (found.kind === 'unconfirmed') out.push(problem('form_include_unconfirmed', include, { name: include.name, cartridges: String(found.cartridges) }))
   }
   return out
 }

@@ -9,12 +9,17 @@ import { MAX_PARSED_CHARACTERS } from '../checkout/scan'
 import { checkCode, codeUses, type CodeUses } from './code'
 import { checkForm, formUses, isFormPath, type FormUses } from './forms'
 import type { Lookup } from './lookup'
-import { Lines, sortProblems, type Problem } from './problem'
+import { isUnconfirmed, Lines, sortProblems, type Problem } from './problem'
 import { checkRoutes, hasRouteProblems } from './routes'
 import { checkStepTypes, isStepTypesPath, stepTypesUses, type StepTypeIds, type StepTypesUses } from './steptypes'
 
 /** At most this many problems are kept per file: past it, a file has more than anyone reads. */
 export const MAX_FILE_PROBLEMS = 500
+/**
+ * At most this many problems of names that cannot be confirmed are kept per file, besides its
+ * others: they are cut apart, after them, so they never push an error or a warning out.
+ */
+export const MAX_UNCONFIRMED_PROBLEMS = 100
 
 /** What a file names, read once from its text. A controller keeps its lines, to place its route problems. */
 export type FileUses = (CodeUses & { lines: Lines | null }) | FormUses | StepTypesUses
@@ -62,6 +67,7 @@ export function checkUses(lookup: Lookup, path: string, uses: FileUses, stepType
     out = checkCode(lookup, path, uses)
     if (uses.lines && hasRouteProblems(lookup, path)) out.push(...checkRoutes(lookup, path, uses.lines))
   }
-  sortProblems(out)
-  return out.length > MAX_FILE_PROBLEMS ? out.slice(0, MAX_FILE_PROBLEMS) : out
+  const counted = sortProblems(out.filter((each) => !isUnconfirmed(each))).slice(0, MAX_FILE_PROBLEMS)
+  const unconfirmed = sortProblems(out.filter(isUnconfirmed)).slice(0, MAX_UNCONFIRMED_PROBLEMS)
+  return unconfirmed.length === 0 ? counted : sortProblems([...counted, ...unconfirmed])
 }
