@@ -261,9 +261,51 @@ test('a service logger named in a body or in a sentence is never an entry’s lo
     assert.deepEqual(read, { kind: 'service', service: { logger: null, service: null, category: null, pairs: [['status', 'ERROR'], ['errorCode', '502']] } }, category)
     assert.ok(!JSON.stringify(read).includes(MARKER))
   }
-  // In an error file, an entry with no logger of its own that mentions one stays what it was, to the byte.
-  for (const brackets of [false, true]) {
-    const entry = mentionsService(SERVICE_AT, brackets)
-    assert.deepEqual(readEntry(entry), { kind: 'error', parsed: parseMessage(entry.message) }, `brackets: ${brackets}`)
+  // In an error file, an entry with no logger of its own that mentions one stays what it was, to the
+  // byte. (With brackets after the name, parseMessage reads it as the entry's logger: row 1 of the table.)
+  const entry = mentionsService(SERVICE_AT)
+  assert.deepEqual(readEntry(entry), { kind: 'error', parsed: parseMessage(entry.message) })
+})
+
+// readEntry's table, one test per row (see the comment over readEntry).
+const CUSTOM_ERRORS = 'customerror-blade0-1-appserver-20261126.log'
+const ERRORS = 'error-blade0-1-appserver-20261126.log'
+
+test('row 1: the logger parseMessage reads is a service’s and stands in the head: a service’s entry, whatever its thread', () => {
+  for (const thread of ['request', 'plain', 'spaced', 'job'] as const) {
+    const read = readEntry(serviceHead({ at: SERVICE_AT, thread, file: CUSTOM_ERRORS }))
+    assert.deepEqual(read, { kind: 'service', service: { logger: 'custom.service.example.payment.HEAD', service: 'example.payment', category: 'HEAD', pairs: [['status', 'ERROR'], ['errorCode', '500']] } }, thread)
+    assert.ok(!JSON.stringify(read).includes(MARKER), thread)
+    assert.deepEqual(readEntry(serviceComm(SERVICE_AT, { level: 'ERROR', thread, file: CUSTOM_ERRORS })), { kind: 'payload' }, `${thread}: a payload stays out`)
+  }
+  // Brackets after a name in an error file's text make it the entry's logger as parseMessage reads it.
+  assert.deepEqual(readEntry(mentionsService(SERVICE_AT, true)), { kind: 'service', service: { logger: 'custom.service.example.payment.HEAD', service: 'example.payment', category: 'HEAD', pairs: [] } })
+})
+
+test('row 2: a service word where a logger stands, the logger parseMessage reads after it or none: a service’s entry', () => {
+  // A service id a dotted name cannot hold: parseMessage reads none, or a name of the body or the text.
+  for (const body of [BODIES.json, contextShaped()]) {
+    const read = readEntry(serviceHead({ at: SERVICE_AT, service: ODD_SERVICE, body, file: CUSTOM_ERRORS }))
+    assert.deepEqual(read, { kind: 'service', service: { logger: `custom.service.${ODD_SERVICE}.HEAD`, service: ODD_SERVICE, category: 'HEAD', pairs: [['status', 'ERROR'], ['errorCode', '500']] } })
+    assert.ok(!JSON.stringify(read).includes(MARKER))
+  }
+  assert.deepEqual(readEntry(serviceLog(SERVICE_AT, { service: ODD_SERVICE, thread: 'job', text: contextShaped() })), { kind: 'service', service: { logger: `custom.service.${ODD_SERVICE}.LOG`, service: ODD_SERVICE, category: 'LOG', pairs: [] } })
+  assert.deepEqual(readEntry(oddComm(SERVICE_AT, CUSTOM_ERRORS)), { kind: 'payload' })
+})
+
+test('row 3: in a service log, with no service logger where a logger stands: its pairs of the head alone', () => {
+  const pairsOnly = (pairs: [string, string][]) => ({ kind: 'service', service: { logger: null, service: null, category: null, pairs } })
+  // Another logger before any service word; a service logger named only in a body; no logger at all.
+  assert.deepEqual(readEntry(repeatNotice(SERVICE_AT, 'system')), pairsOnly([['status', 'ERROR'], ['errorCode', '500']]))
+  assert.deepEqual(readEntry(bodyNamesLogger(SERVICE_AT, 'HEAD')), pairsOnly([['status', 'ERROR'], ['errorCode', '502']]))
+  assert.deepEqual(readEntry(bodyNamesLogger(SERVICE_AT, 'COMM', '504')), pairsOnly([['status', 'ERROR'], ['errorCode', '504']]), 'a COMM named in a body drops nothing')
+  assert.deepEqual(readEntry(unknownShape(SERVICE_AT)), pairsOnly([['status', 'ERROR'], ['errorCode', '503']]))
+  // A service word after a stray word is no logger, even in a service log.
+  assert.deepEqual(readEntry({ file: SERVICE_FILE, message: `[worker 7] see custom.service.${MARKER}.HEAD status=ERROR` }), pairsOnly([['status', 'ERROR']]))
+})
+
+test('row 4: in any other file, with no service logger: an error of the log, parsed as before', () => {
+  for (const entry of [repeatNotice(SERVICE_AT, 'system', ERRORS), bodyNamesLogger(SERVICE_AT, 'HEAD', '502', CUSTOM_ERRORS), bodyNamesLogger(SERVICE_AT, 'COMM', '504', CUSTOM_ERRORS), mentionsService(SERVICE_AT)]) {
+    assert.deepEqual(readEntry(entry), { kind: 'error', parsed: parseMessage(entry.message) }, entry.message)
   }
 })

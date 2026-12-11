@@ -1507,3 +1507,20 @@ test('a body or a LOG line’s text shaped like a logger, or naming a service’
   assert.ok(list.rows.some((row) => row.signature === signatureOfIdentity(identityOf(parseMessage(mention.message)))))
   assert.equal(list.rows.length, 5, 'no row of a payload')
 })
+
+test('a service’s HEAD error and its payload on a thread whose name holds a space, in a custom error file, keep nothing of the body', async () => {
+  const custom = 'customerror-blade0-1-appserver-20261126.log'
+  const entries = [
+    ...Object.values(BODIES).map((body, i) => serviceHead({ at: serviceAt(i), thread: 'spaced', body, file: custom })),
+    serviceComm(serviceAt(10), { level: 'ERROR', thread: 'spaced', file: custom })
+  ]
+  const { list, seenText } = await readServices(entries)
+  for (const text of [seenText, JSON.stringify(list)]) {
+    assert.ok(!text.includes(MARKER), 'no marker')
+    assert.ok(!text.includes('errorMessage=') && !text.includes('4111'), 'no body and no payload')
+  }
+  assert.equal(list.rows.length, 1, 'the payload is in no row')
+  assert.equal(list.rows[0].logger, 'custom.service.example.payment.HEAD')
+  assert.equal(list.rows[0].message, 'status=ERROR errorCode=500')
+  assert.equal(list.rows[0].count, Object.values(BODIES).length)
+})

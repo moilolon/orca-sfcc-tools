@@ -318,11 +318,12 @@ function loggerStart(line: string): number {
 const JOB_THREAD = /^\S*JobThread\|\d+\|[^|]*(?:\|[^|\s]*)+$/
 
 /**
- * A service's logger where a logger stands, in the head of a first line (what comes before its
- * first `errorMessage=`): the first `custom.service.` word, when what stands before it is a
- * thread (nothing, one word: pipe fields and their session or a plain thread name, or a job's
- * thread) and no other logger parseMessage finds stands before it. With the text after it in the
- * head. A name further on in a sentence, or anywhere in a failed call's body, is never one.
+ * Row 2 of readEntry's table, the search for a service's logger parseMessage did not read as the
+ * logger: the first `custom.service.` word of the head of a first line (what comes before its
+ * first `errorMessage=`), when what stands before it is a thread (nothing, one word: pipe fields
+ * and their session or a plain thread name, or a job's thread) and no logger parseMessage finds
+ * stands before it. With the text after it in the head. A name further on in a sentence, or
+ * anywhere in a failed call's body, is never one.
  */
 function serviceLoggerIn(head: string, parsedAt: number): { logger: string; text: string } | null {
   const match = /(?:^|[\s|])(custom\.service\.\S+)/.exec(head)
@@ -363,19 +364,41 @@ export function servicePairs(text: string): [string, string][] {
 
 /**
  * One entry as a read takes it. A service entry is one whose logger is `custom.service.<rest>`,
- * whatever its file, or any entry of a `service-` file, whatever logger was found for it or none;
- * of it only a `ServiceEntry` is handed on, read from the head of its first line, what comes
- * before the first `errorMessage=` (never the body after it, nor its later lines, which a body of
- * several lines spills into). Its logger is looked for only in that head, where a logger stands
- * (`serviceLoggerIn`): a dotted name in a body or in a `LOG` line's text that parseMessage takes
- * for a logger never hides it, and a `custom.service.` name in a sentence or a body is never
- * one. One of category `COMM` is left out. Any other entry is parsed as before, to the byte.
+ * whatever its file, or any entry of a `service-` file, whatever logger was found for it or none.
+ * Of it only a `ServiceEntry` is handed on, read from the head of its first line, what comes
+ * before the first `errorMessage=`: never the body after it, nor the entry's later lines (which a
+ * body of several lines spills into), nor its thread. One of category `COMM` is left out.
+ *
+ * The decision, one row per case, first that holds (`line` the first line, `head` its part
+ * before the first `errorMessage=`, "the logger" the one parseMessage reads):
+ *
+ *   | case                                                   | the entry          | its logger, its pairs            |
+ *   |--------------------------------------------------------|--------------------|----------------------------------|
+ *   | 1. the logger is a service's and stands in the head,   | a service's        | that logger; the pairs of the    |
+ *   |    whatever stands before it (any thread)              | (COMM: left out)   | head after it                    |
+ *   | 2. else, a `custom.service.` word stands in the head   | a service's        | that word; the pairs of the head |
+ *   |    where a logger stands (after nothing, one word or a | (COMM: left out)   | after it                         |
+ *   |    job's thread) and the logger, if any, stands after  |                    |                                  |
+ *   |    it (in a body, a LOG line's text, or none: a        |                    |                                  |
+ *   |    service id a dotted name cannot hold)               |                    |                                  |
+ *   | 3. else, in a `service-` file (another logger before   | a service's        | none; the pairs of the head      |
+ *   |    any service word, a service logger named only in a  |                    |                                  |
+ *   |    body or a sentence, or none at all)                 |                    |                                  |
+ *   | 4. else, in any other file                             | an error of the    | parsed as before, to the byte    |
+ *   |                                                        | log                |                                  |
+ *
+ * A body that names a logger stands after `errorMessage=`: neither row 1 nor row 2 reads it. Row
+ * 4 keeps what an error of the log kept before phase 13, even a logger parseMessage read from a
+ * body there (an error file's entry with no logger of its own): no such entry changes signature.
  */
 export function readEntry(entry: Pick<LogEntry, 'file' | 'message'>): ReadEntry {
+  const parsed = parseMessage(entry.message)
   const line = (entry.message.replace(/\r\n?/g, '\n').split('\n')[0] ?? '').trim()
   const head = line.includes(BODY_MARK) ? line.slice(0, line.indexOf(BODY_MARK)) : line
-  const found = serviceLoggerIn(head, loggerStart(line))
-  if (found === null && !isServiceFile(entry.file)) return { kind: 'error', parsed: parseMessage(entry.message) }
+  const at = loggerStart(line)
+  const ownIsService = parsed.logger !== null && parsed.logger.startsWith(SERVICE_LOGGER_PREFIX) && at !== -1 && at + parsed.logger.length <= head.length
+  const found = ownIsService ? { logger: parsed.logger as string, text: head.slice(at + (parsed.logger as string).length) } : serviceLoggerIn(head, at)
+  if (found === null && !isServiceFile(entry.file)) return { kind: 'error', parsed }
   if (found === null) return { kind: 'service', service: { logger: null, service: null, category: null, pairs: servicePairs(head) } }
   const { service, category } = serviceParts(found.logger)
   if (category === PAYLOAD_CATEGORY) return { kind: 'payload' }

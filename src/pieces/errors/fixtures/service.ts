@@ -13,11 +13,12 @@ export const MARKER = 'Zq81PayloadMarker'
 export const SERVICE_FILE = 'service-example-blade0-1-appserver-20261126.log'
 const CUSTOM_FILE = 'customerror-blade0-1-appserver-20261126.log'
 
-/** The threads a service is called on: a request's (its controller named), a plain one, a job's. */
-export type ServiceThread = 'request' | 'plain' | 'job'
+/** The threads a service is called on: a request's (its controller named), a plain one, one whose name holds a space, a job's. */
+export type ServiceThread = 'request' | 'plain' | 'spaced' | 'job'
 
 function threadOf(thread: ServiceThread, controller: string): string {
   if (thread === 'plain') return 'http-nio-8080-exec-7'
+  if (thread === 'spaced') return 'worker pool-3'
   if (thread === 'job') return 'CustomJobThread|5678|Export Orders - Daily|ExportOrders-Send|9'
   return `PipelineCallServlet|1186012345|Sites-Example-Site|${controller}|PipelineCall|k3Jd8sLq0aZx2Vb7Nn4Mc1Pq`
 }
@@ -63,9 +64,9 @@ export function serviceHead(options: HeadOptions): FixtureEntry {
 }
 
 /** A `COMM` line: a request, a response or a call's URL, its payload whole. */
-export function serviceComm(at: string, { level = 'INFO', thread = 'request' as ServiceThread, service = 'example.payment' } = {}): FixtureEntry {
+export function serviceComm(at: string, { level = 'INFO', thread = 'request' as ServiceThread, service = 'example.payment', file = SERVICE_FILE } = {}): FixtureEntry {
   const text = `Request: POST https://api.example.com/v1/pay?card=4111111111111111 {"amount":"59.90","note":"${MARKER}"}`
-  return entry(SERVICE_FILE, at, level, `${threadOf(thread, 'CheckoutServices-PlaceOrder')} custom.service.${service}.COMM [] ${text}`)
+  return entry(file, at, level, `${threadOf(thread, 'CheckoutServices-PlaceOrder')} custom.service.${service}.COMM [] ${text}`)
 }
 
 /** A `LOG` line: what the project's code writes through the service's logger, its own words. */
@@ -109,12 +110,16 @@ export function oddComm(at: string, file = SERVICE_FILE): FixtureEntry {
   return entry(file, at, 'ERROR', `${threadOf('request', 'Cart-Show')} custom.service.${ODD_SERVICE}.COMM [] Response: ${contextShaped()}`)
 }
 
-/** A service log's entry on a thread the reader does not know, whose body names a service's logger. */
-export function bodyNamesLogger(at: string, category: 'HEAD' | 'COMM', errorCode = '502'): FixtureEntry {
-  return entry(SERVICE_FILE, at, 'ERROR', `[worker 7] call failed status=ERROR errorCode=${errorCode} errorMessage=see custom.service.${MARKER}.${category} [] for details`)
+/** An entry on a thread the reader does not know, whose body names a service's logger (a service log's by default). */
+export function bodyNamesLogger(at: string, category: 'HEAD' | 'COMM', errorCode = '502', file = SERVICE_FILE): FixtureEntry {
+  return entry(file, at, 'ERROR', `[worker 7] call failed status=ERROR errorCode=${errorCode} errorMessage=see custom.service.${MARKER}.${category} [] for details`)
 }
 
-/** An error file's entry with no logger whose text mentions a service's logger: an error of the log, as it always was. */
+/**
+ * An error file's entry on a thread the reader does not know whose text names a service's logger:
+ * with no brackets after it parseMessage reads no logger, and it is an error of the log as it
+ * always was; with them, parseMessage reads that name as its logger, and it is a service's entry.
+ */
 export function mentionsService(at: string, brackets = false): FixtureEntry {
   const text = `[worker 7] lookup of custom.service.example.payment.HEAD${brackets ? ' []' : ''} failed after retry`
   return entry('error-blade0-1-appserver-20261126.log', at, 'ERROR', text)
