@@ -11,6 +11,7 @@ import type { ErrorRow, RoleErrors } from './protocol'
 import { scenarios } from './scenarios'
 import { refusedAnswer } from '../../core/refusal'
 import { orcaHost } from '../../core/test-support'
+import { row as rowOf } from '../../panel/testing'
 
 let panel: TestPanel | undefined
 afterEach(() => panel?.unmount())
@@ -78,11 +79,19 @@ test('the list: a short row per error, new ones first, seen ones folded; mark al
   let rows = [row('alpha'), row('beta', { count: 1 }), row('gamma', { markedAt: NOW - 1000 })]
   const { panel, sent } = await open((role) => answer(role, { rows }))
   assert.deepEqual(panel.errors, [])
-  assert.ok(panel.find({ text: 'New' }))
+  assert.ok(panel.find({ type: 'Collapsible', label: 'New (2)' }))
   assert.ok(panel.find({ type: 'Collapsible', label: 'Seen (1)' }))
-  assert.ok(panel.find({ type: 'Link', text: 'TypeError: alpha is undefined' }))
-  assert.ok(panel.find({ text: '4×' }))
-  assert.ok(panel.find({ text: '1×' }))
+  assert.ok(panel.find(rowOf('TypeError: alpha is undefined')))
+  assert.ok(panel.find({ type: 'Badge', text: '4×' }))
+  assert.ok(panel.find({ type: 'Badge', text: '1×' }))
+  // When an error was last seen is on its title's line, held with its count, never a line of its own.
+  const alpha = panel.find(rowOf('TypeError: alpha is undefined'))
+  assert.ok(alpha)
+  const holder = (path: string) => path.slice(0, path.lastIndexOf('/'))
+  const time = panel.findAll({ type: 'RelativeTime' }).find((each) => each.path.startsWith(`${alpha.path}/`))
+  const count = panel.findAll({ type: 'Badge', text: '4×' }).find((each) => each.path.startsWith(`${alpha.path}/`))
+  assert.ok(time && count && holder(time.path) === holder(count.path), 'the time beside the count')
+  assert.equal(panel.findAll({ type: 'Text' }).filter((each) => holder(each.path) === alpha.path).length, 0, 'no line under the title')
   // A row is short: no details folded under it, no frames, no logger.
   assert.equal(panel.find({ type: 'Collapsible', label: 'Details' }), null)
   assert.equal(panel.find({ text: /cart\.js/ }), null)
@@ -94,10 +103,10 @@ test('the list: a short row per error, new ones first, seen ones folded; mark al
 
   // Mark all sends every new signature, and only those.
   rows = rows.map((item) => ({ ...item, markedAt: item.markedAt ?? NOW }))
-  await panel.press({ type: 'Button', text: 'Mark all seen' })
+  await panel.press({ type: 'IconButton', label: 'Mark all seen' })
   assert.deepEqual(sent.at(-1), { name: 'errors.mark', input: { role: 'sandbox', signatures: ['alpha', 'beta'] } })
   assert.ok(panel.find({ text: 'Nothing new' }))
-  assert.equal(panel.find({ type: 'Button', text: 'Mark all seen' }), null)
+  assert.equal(panel.find({ type: 'IconButton', label: 'Mark all seen' }), null)
 
   await panel.press({ type: 'Button', text: 'Read now' })
   assert.deepEqual(sent.at(-1), { name: 'errors.refresh', input: { role: 'sandbox' } })
@@ -105,15 +114,15 @@ test('the list: a short row per error, new ones first, seen ones folded; mark al
 
 test('pressing a row opens its detail in place of the list, remembered, with a way back', async () => {
   const { panel } = await open((role) => answer(role, { rows: [row('alpha'), row('beta')] }))
-  await panel.press({ type: 'Link', text: 'TypeError: alpha is undefined' })
+  await panel.press(rowOf('TypeError: alpha is undefined'))
   assert.equal(panel.persisted.plugin.errorsDetail, 'alpha')
   // The list is gone; the detail is there, the bar still above it.
-  assert.equal(panel.find({ type: 'Link', text: 'TypeError: beta is undefined' }), null)
-  assert.ok(panel.find({ text: 'Stack trace' }))
+  assert.equal(panel.find(rowOf('TypeError: beta is undefined')), null)
+  assert.ok(panel.find({ type: 'Collapsible', label: /^Stack trace/ }))
   assert.ok(panel.find({ type: 'Button', text: 'Setup' }))
   await panel.press({ role: 'button', label: 'All errors' })
   assert.equal(panel.persisted.plugin.errorsDetail, null)
-  assert.ok(panel.find({ type: 'Link', text: 'TypeError: beta is undefined' }))
+  assert.ok(panel.find(rowOf('TypeError: beta is undefined')))
 })
 
 test('the detail: state, count, times, the fields of the first line as rows, and the message with its placeholders as code', async () => {
@@ -139,24 +148,24 @@ test('the detail: state, count, times, the fields of the first line as rows, and
   )
 })
 
-test('the frames: a workspace frame stands out with open and add breakpoint; a platform frame is muted, with neither', async () => {
+test('the frames: a workspace frame is marked as one, with open and add breakpoint; a platform frame has neither', async () => {
   const { panel, sent } = await open((role) => answer(role, { rows: [row('alpha')] }), { detail: 'alpha' })
   // The function, then the file and line as code.
   assert.ok(panel.find({ text: 'total', type: 'Text' }))
   assert.ok(panel.find({ type: 'Code', text: 'app_example/cartridge/scripts/cart.js:12' }))
   assert.ok(panel.find({ type: 'Code', text: 'Engine.java:3' }))
-  assert.equal(panel.find({ type: 'Text', text: 'example.Engine.run' })?.props.muted, true)
-  assert.equal(panel.find({ type: 'Text', text: 'total' })?.props.muted, undefined)
-  // One open and one breakpoint button per workspace frame, plus the header's own.
-  assert.equal(panel.findAll({ role: 'button', label: 'Open file' }).length, 1)
-  assert.equal(panel.findAll({ role: 'button', label: 'Add breakpoint here' }).length, 1)
-  await panel.press({ role: 'button', label: 'Open file' })
+  assert.ok(panel.find({ type: 'Text', text: 'example.Engine.run' }))
+  assert.ok(panel.find({ type: 'Collapsible', label: 'Stack trace (2)' }))
+  // One open and one breakpoint action per workspace frame, plus the header's own.
+  assert.equal(panel.findAll({ role: 'button', label: 'Open file' }).length, 2)
+  assert.equal(panel.findAll({ role: 'button', label: 'Add breakpoint here' }).length, 2)
+  await panel.press(panel.findAll({ role: 'button', label: 'Open file' })[1])
   assert.deepEqual(sent.at(-1), { name: 'errors.open', input: { role: 'sandbox', signature: 'alpha', frame: 0 } })
   // The stub answers that the script is not in the workspace: the view says so.
   assert.match(panel.summary().join('\n'), /File not opened/)
   assert.ok(panel.find({ text: 'That script is not in a cartridge of the workspace.' }))
   // A breakpoint goes to the debugger's store, at the frame's path in the workspace and its line.
-  await panel.press({ role: 'button', label: 'Add breakpoint here' })
+  await panel.press(panel.findAll({ role: 'button', label: 'Add breakpoint here' })[1])
   assert.deepEqual(sent.at(-1), { name: 'debugger.breakpoint', input: { path: 'cartridges/app_example/cartridge/scripts/cart.js', line: 12, on: true } })
   assert.ok(panel.find({ text: 'Breakpoint added at cart.js:12' }))
 })
@@ -164,16 +173,16 @@ test('the frames: a workspace frame stands out with open and add breakpoint; a p
 test('the detail’s own actions: open the top frame’s file, add a breakpoint there, mark seen, forget', async () => {
   let rows = [row('alpha')]
   const { panel, sent } = await open((role) => answer(role, { rows }), { detail: 'alpha' })
-  await panel.press({ type: 'Button', text: 'Open file' })
+  await panel.press({ type: 'IconButton', label: 'Open file' })
   assert.deepEqual(sent.at(-1), { name: 'errors.open', input: { role: 'sandbox', signature: 'alpha', frame: 0 } })
-  await panel.press({ type: 'Button', text: 'Add breakpoint here' })
+  await panel.press({ type: 'IconButton', label: 'Add breakpoint here' })
   assert.deepEqual(sent.at(-1), { name: 'debugger.breakpoint', input: { path: 'cartridges/app_example/cartridge/scripts/cart.js', line: 12, on: true } })
   rows = [row('alpha', { markedAt: NOW })]
-  await panel.press({ type: 'Button', text: 'Mark seen' })
+  await panel.press({ type: 'IconButton', label: 'Mark seen' })
   assert.deepEqual(sent.at(-1), { name: 'errors.mark', input: { role: 'sandbox', signatures: ['alpha'] } })
   assert.ok(panel.find({ type: 'Badge', text: 'Seen' }))
   rows = []
-  await panel.press({ type: 'Button', text: 'Forget' })
+  await panel.press({ type: 'IconButton', label: 'Forget' })
   assert.deepEqual(sent.at(-1), { name: 'errors.forget', input: { role: 'sandbox', signature: 'alpha' } })
   // A forgotten error is gone: the detail closes with it.
   assert.equal(panel.persisted.plugin.errorsDetail, null)
@@ -183,10 +192,10 @@ test('the detail’s own actions: open the top frame’s file, add a breakpoint 
 test('an error with no stack trace, or none in the workspace, offers no file and no breakpoint', async () => {
   const { panel } = await open((role) => answer(role, { rows: [row('alpha', { frames: [] }), row('beta', { frames: [row('x').frames[1]] })] }), { detail: 'alpha' })
   assert.ok(panel.find({ text: 'No stack trace in the entry.' }))
-  assert.equal(panel.find({ role: 'button', text: 'Open file' }), null)
-  assert.equal(panel.find({ role: 'button', text: 'Add breakpoint here' }), null)
+  assert.equal(panel.find({ role: 'button', label: 'Open file' }), null)
+  assert.equal(panel.find({ role: 'button', label: 'Add breakpoint here' }), null)
   await panel.press({ role: 'button', label: 'All errors' })
-  await panel.press({ type: 'Link', text: 'TypeError: beta is undefined' })
+  await panel.press(rowOf('TypeError: beta is undefined'))
   assert.ok(panel.find({ type: 'Code', text: 'Engine.java:3' }))
   assert.equal(panel.find({ role: 'button', label: 'Add breakpoint here' }), null)
 })
@@ -213,7 +222,7 @@ test('a read that failed shows why, worded, with a retry; the rows read before s
   const { panel, sent } = await open((role) => answer(role, { error: 'b2c_timeout', rows: [row('alpha')] }))
   assert.match(panel.summary().join('\n'), /Log not read/)
   assert.ok(panel.find({ text: 'b2c took too long and was stopped.' }))
-  assert.ok(panel.find({ type: 'Link', text: 'TypeError: alpha is undefined' }))
+  assert.ok(panel.find(rowOf('TypeError: alpha is undefined')))
   await panel.press({ type: 'Button', text: 'Retry' })
   assert.deepEqual(sent.at(-1), { name: 'errors.refresh', input: { role: 'sandbox' } })
 })
@@ -228,7 +237,7 @@ test('picking another environment asks the worker for it', async () => {
   const { panel, sent } = await open((role) => answer(role, { rows: role === 'staging' ? [row('stg')] : [] }))
   await panel.select({ label: 'Environment' }, 'staging')
   assert.deepEqual(sent.at(-1), { name: 'errors.list', input: { role: 'staging' } })
-  assert.ok(panel.find({ type: 'Link', text: 'TypeError: stg is undefined' }))
+  assert.ok(panel.find(rowOf('TypeError: stg is undefined')))
   assert.equal(panel.persisted.plugin.errorsRole, 'staging')
 })
 
@@ -245,7 +254,7 @@ test('Read now shows the read running at once, and its rows when the worker tell
   // The read ends: the event brings the list.
   state = { reading: false, rows: [row('late')] }
   await panel.post('errors.changed', { role: 'sandbox', newCount: 1 })
-  assert.ok(panel.find({ type: 'Link', text: 'TypeError: late is undefined' }))
+  assert.ok(panel.find(rowOf('TypeError: late is undefined')))
   assert.ok(panel.find({ type: 'Button', text: 'Read now' }))
 })
 
@@ -284,16 +293,18 @@ test('the worker telling of a change redraws the environment on screen', async (
   assert.ok(panel.find({ type: 'EmptyState', label: 'No errors' }))
   rows = [row('fresh')]
   await panel.post('errors.changed', { role: 'sandbox', newCount: 1 })
-  assert.ok(panel.find({ type: 'Link', text: 'TypeError: fresh is undefined' }))
+  assert.ok(panel.find(rowOf('TypeError: fresh is undefined')))
 })
 
 test('in Spanish', async () => {
   const { panel } = await open((role) => answer(role, { rows: [row('alpha'), row('gamma', { markedAt: NOW })], intervalMinutes: 5 }), { locale: 'es-ES' })
-  for (const words of ['Nuevos', 'Leer ahora']) assert.ok(panel.find({ text: words }), words)
+  assert.ok(panel.find({ type: 'Collapsible', label: 'Nuevos (1)' }))
+  assert.ok(panel.find({ type: 'Button', text: 'Leer ahora' }))
   assert.ok(panel.find({ type: 'Collapsible', label: 'Vistos (1)' }))
   assert.ok(panel.find({ text: /cada 5 min/ }))
-  await panel.press({ type: 'Link', text: 'TypeError: alpha is undefined' })
-  for (const words of ['Mensaje', 'Dónde', 'Traza de pila', 'Controlador', 'Nivel']) assert.ok(panel.find({ text: words }), words)
+  await panel.press(rowOf('TypeError: alpha is undefined'))
+  for (const label of ['Mensaje', 'Resumen', 'Dónde', 'Traza de pila (2)']) assert.ok(panel.find({ type: 'Collapsible', label }), label)
+  for (const words of ['Controlador', 'Nivel', 'Veces']) assert.ok(panel.find({ text: words }), words)
   assert.ok(panel.find({ role: 'button', label: 'Todos los errores' }))
 })
 
@@ -303,7 +314,7 @@ test('every scenario of the piece draws its view without an error, the detail on
     panel = await mount(panelModule, { host, persisted: { plugin: { view: 'errors', ...scenario.persisted?.plugin } } })
     assert.deepEqual(panel.errors, [], name)
     assert.deepEqual(panel.warnings, [], name)
-    assert.equal(Boolean(panel.find({ text: 'Stack trace' })), name.startsWith('errorsDetail'), name)
+    assert.equal(Boolean(panel.find({ type: 'Collapsible', label: /^Stack trace/ })), name.startsWith('errorsDetail'), name)
     panel.unmount()
     panel = undefined
   }

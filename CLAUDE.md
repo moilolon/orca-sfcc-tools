@@ -249,7 +249,10 @@ Changing it needs the owner's yes.
       when Orca may answer, and the project's controls are disabled;
       every label is held to `LABEL_MAX_CHARS`, a test of both languages. The shell knows no piece by name; `src/panel/ui.tsx` holds the blocks
       every view is built from (see *Panel look*); `src/panel/navigation.ts` keeps the view
-      open and gives a view `openSetup()`, for a notice whose fix is in the setup view;
+      open and gives a view `openSetup()`, for a notice whose fix is in the setup view, and
+      `refreshSetup()`, which the refresh of a view whose section says `refreshes` (its header has a
+      refresh of its own: the sandbox's) calls, so its one refresh reads the setup too and the
+      status line leaves its own out; `src/panel/testing.ts` finds a row by its title for the tests;
       `src/panel/checks.ts` merges core's check
       scenarios with every piece's, and `src/panel/panel.check.ts` hands them to Orca.
     - `src/pieces/<piece>/`: `manifest.json`, `section.tsx` (its name, `delivered`, `hasView`,
@@ -372,10 +375,14 @@ Changing it needs the owner's yes.
       after `ANSWER_WITHIN_MS` (20 s, under the view's 90 s) is answered with the state as it is and
       goes on behind it, a later refusal shown as the problem of its action (`pick`, `deploy`,
       `release`, `forget`, …); its state gives each
-      workspace's branch and whether it is of a project in use, which only chooses what the
-      view lists first: the uploading workspace's project; else that of the workspace the plugin
-      works on (`activeWorkspace()`) when it has a configuration file; else every project with
-      one; else all); `testing.ts` holds the fakes
+      workspace's branch; whether its project has a configuration file (`configured`: some
+      workspace of that project has one, asked of every workspace listed with `b2c.hasConfig`,
+      bounded, side by side, a folder that does not answer in time counting as it last answered,
+      and as having one when it never did; the uploading one always), and the view lists only those, no other
+      project, saying so in its empty state when none has one; and whether it is of a project in
+      use, which only chooses what the view lists first: the uploading workspace's project; else
+      that of the workspace the plugin works on (`activeWorkspace()`) when it has a configuration
+      file; else every project with one; else all); `testing.ts` holds the fakes
       its tests share.
     - `src/pieces/errors/`: `reader.ts` parses `logs get` (the shapes of an entry's first line
       are listed at its top: the thread, the logger, a custom logger's `[]` and a system
@@ -465,8 +472,9 @@ Changing it needs the owner's yes.
       reads and writes it too), `workspace.ts` (which workspace is debugged, by
       `activeWorkspace()` like `configRoot()`, its folder named as the `configRoot` of every b2c
       call of a session so credentials and cartridges come from one folder, and how a file is
-      opened, each in one function), `files.ts` (the scripts of the workspace's cartridges, and
-      the cartridges; `isScriptPath` decides from a path whether a breakpoint can go in it),
+      opened, each in one function), `files.ts` (the walk that finds the workspace's cartridges and
+      their scripts; `isScriptPath` decides from a path whether a breakpoint can go in it; read by
+      `debugger.breakpoint`, `debugger.setBreakpoints`, `debugger.file` and `debugger.hover`),
       `inspect.ts` (what the editor may ask the value of: a plain name, `this` or a chain of
       property reads with literal indexes, read by the engine's parser; any call, `new`,
       assignment, update, operator or expression index is refused. What passes is **never
@@ -486,11 +494,13 @@ Changing it needs the owner's yes.
       lines as old ones pairs in order, a line rewritten in place keeping its breakpoint; an
       uneven one pairs by likeness, a line deleted whole dropped. Pure and with no imports: the
       editor's frame loads it too),
-      `source.ts` (one script's lines for the view's source table: read only for a script
-      `files.ts` found and only inside the workspace's folder, cut, masked, never stored; the
-      view shows a window of `WINDOW_LINES` of them at a time), and `fake-adapter.ts`, the
-      scripted adapter its tests use. The open script and folders are kept with the id of the
-      workspace they belong to and let go when another is debugged.
+      and `fake-adapter.ts`, the scripted adapter its tests use. The view lists no scripts and
+      shows no script's lines: breakpoints are set in the editor; it shows the session, while
+      halted the threads, the call stack (the frame shown takes *Add breakpoint here*), the
+      variables and an expression to evaluate, and the breakpoints, each pressed to open it in the
+      editor at its line or remove it, and *Remove all breakpoints* in words at the end of their
+      section (never in the header, where it read as ending the session); their short names
+      (`shortNames`, which compares every path with every other) go through `memo`.
       `debugger.breakpoint` sets or removes one line; the Errors view calls it too, for *Add
       breakpoint here* on a frame. The editor names its own workspace (`workspaceId`) on it and on
       `debugger.setBreakpoints`, and then only a script of its cartridges is taken
@@ -754,12 +764,16 @@ Changing it needs the owner's yes.
       **Problems** view shows one `Notice` (tone `off`, no button): missing names are not
       reported, and how many storefronts of how many use cartridges not in the checkout. It names
       no cartridge, path or host, is in no count, is no problem of a file (no squiggle) and is
-      never notified.
+      never notified; with no problem at all under it, the empty state says only that nothing
+      else was found (`nothingElseTitle`), never *No problems*.
       `analyse.ts` splits a file in two steps: `readUses` (what the text names, parsed once per
       change) and `checkUses` (against `Lookup`, read once per state of the index, its
       `generation`). `checkout.ts` (`CheckoutProblems`) keeps them per file: a pass reads every
       file whose time changed after a build, only the paths named after an update, and checks
-      every file again, pausing every `SLICE_MS`. `list.ts` pages them for the view. The worker
+      every file again, pausing every `SLICE_MS`. `list.ts` pages them for the view, which lists the
+      files as rich rows (the file's name as the title, its path under it, a pill per severity
+      with its count), each followed by its first problems as plain rows that open the file at
+      their line. The worker
       runs one pass at a time after each build, update and change of settings (a ref that did
       not move runs none), posts `engine.problems.changed` when the results changed, and answers
       `engine.problems` (a text, now), `engine.problems.list`, `.file`, `.open` (through
@@ -1257,7 +1271,8 @@ six would scroll the panel sideways). Under it, the status line: one chip per en
 incomplete, minus not configured), its state in the tooltip, opening *Setup*; a `b2c` chip only
 when `b2c` is missing (a cross) or slow to answer (a warning; its version is in *Setup*, never
 here); only when something is wrong, a badge saying what in two or three words with a button to
-*Setup*; and the refresh, while a piece's view is open (*Setup* has it in its header). Then the
+*Setup*; and the refresh, while a piece's view is open, unless its header has one (*Setup*'s and
+the sandbox's do, and theirs reads the setup too: one refresh icon on screen). Then the
 open view: the piece's `render(locale)`, or *Setup*. A piece not delivered is not shown; one with
 no view (`isml`) is only listed in *Setup*. Write a view only with the blocks of
 `src/panel/ui.tsx` and Orca's own components; there is no DOM or CSS, and nothing is drawn with
@@ -1274,13 +1289,23 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   whose state belongs on its own line (a lead, `RowLead`: a state mark, an icon of its own as a
   named icon button, disabled with nothing to open since a button that does nothing is never
   drawn (Orca has no icon outside a button, a list item, a callout or a tree item), or nothing
-  when its pills say the state, so a state is never said twice; a link title with its pills on
-  the same line at its right, a muted subtitle under them, its actions as named icons: one line
-  for a row with no subtitle; the title is never cut, the line wraps and the pills go under the
-  title together);
-  `PlainRow` for every other list (Orca's `ListItem`: an icon, a title, a muted description, its
-  pills under them, as Orca draws a list item's children under its title with no place beside
-  it), always inside a `PlainList` (Orca refuses a `ListItem` outside a `List`); `Control` for
+  when its pills say the state, so a state is never said twice; then Orca's list item, the whole
+  of which opens the item and is tinted while it is the one chosen (`current`, its title bold
+  too), holding the title's line and a muted subtitle under it; its actions as named icons
+  outside it, as a pressable list item holds no other control);
+  `PlainRow` for every other list (Orca's `ListItem`: an icon, the title's line, a muted
+  description under it; a row not pressed may hold one action, a named icon at the end of its
+  title's line after its pills, in the description's place (`RowAction`), so it costs no more, and
+  a row of its list with none leads alike: the Sandbox view's versions left behind), always inside
+  a `PlainList` (Orca refuses a `ListItem` outside a `List`). Both draw the title's line the same way (`titleLine`): the title left-aligned, never
+  cut, in a box of at least `TITLE_MIN_PX` (120 px) that grows to the rest of the line, and its
+  pills at its right, held together, under it only when the line cannot hold that much beside
+  them. The title is never a `Link` (Orca draws one as a button, whose wrapped lines the browser
+  centres) nor the list item's `title` (Orca cuts it and puts the item's children, the pills,
+  under it); a subtitle or description that is a text is cut, any other node drawn as given; a
+  row's time (`at`: when an error was last seen) goes on the title's line, muted and relative,
+  held with the pills, in place of that line, never with it (`RowTime`), so it costs no more;
+  `Control` for
   one setting or fact with its one label, small and muted, lighter than the section's title:
   beside it for a state or a value (label left, a text or a `StateBadge` right); for a `Select`,
   on one line in the section's label column (`column`), the `Select` filling the rest of the line,
@@ -1318,11 +1343,9 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   sides or both of an axis, so the room beside the control is the column's own (`LABEL_GAP_PX`
   past the label's estimate), and the line's gap, `CONTROL_GAP`, is what parts the label from the
   control gone under it.
-- **The old blocks, until 12.2:** the pieces' views are still drawn with `Group` (a titled part,
-  an optional action beside its title), `LabelledRow` (one fact, label left, value right) and
-  `ListRow` (a mark, a name, a second line, a short note, small buttons). They stay in
-  `src/panel/ui.tsx` only until phase 12.2 moves every piece's view to the blocks above, and are
-  removed with it; no new view uses them.
+- **The old blocks are gone:** `Group`, `LabelledRow` and `ListRow` were removed with phase
+  12.2, when every piece's view moved to the blocks above; a test fails when `ui.tsx` exports
+  one again or any module of `src/` imports or draws one.
 - **Problems, the notice pattern:** `Notice` for a problem the status line does not say: an
   icon by its tone (`NOTICE_ICONS`), a title of a few words (`Upload stopped`), at most one line
   on why, and one button that fixes it or leads to the fix (`Retry`, `Deploy all`, `Open setup`,
@@ -1339,22 +1362,24 @@ text characters (no `●`, `→` as a control, ASCII boxes).
 - **Orca's own:** `Button` (`size="sm"` in a bar or header, `xs` on a row; one `solid` for the
   main action, the others `outline`, `ghost` for a quiet one), `IconButton` (always with a
   `label`), `RelativeTime`, `Spinner`, `Progress` and `Skeleton` as they come; `Tree` for a
-  hierarchy (scripts by cartridge and folder, variables); `Table` for many rows of the same
-  shape (a script's lines: its multiple selection holds the breakpoint lines, so they are
-  highlighted, and a check column marks them too; a plain click selects only the row clicked,
-  which `toggledLine` turns into setting or removing that one); `Collapsible` for what is
-  folded away (workspaces of other projects, seen errors, an adapter's own words), through
-  `Section` in a view on the new blocks; `Select` and `Checkbox` for a setting that is a toggle or
+  hierarchy (a halted frame's variables); `Table` for many rows of the same shape (no view
+  draws one today); `Collapsible` for what is folded away (seen errors, an adapter's own
+  words), through `Section` in a view; `Select` and `Checkbox` for a setting that is a toggle or
   a choice among a few, or some of a few, each with its one label (`Control`); `Switch` only where
   its own label, drawn heavy, may stand as the control's one label.
-- **Row costs** (S11): a `RichRow` costs up to 17 nodes today (`RICH_ROW_NODES`: S11 measured 16
-  with the pills under the title, the line holding the title and its pills is one more) and may
-  never cost more than 30 (`RICH_ROW_MAX_NODES`, the ceiling a change of the block is held to); a
-  `PlainRow` with two pills costs 6 (`PLAIN_ROW_NODES`); a test holds each with its longest texts.
+- **Row costs** (S11, then measured again when the title's line moved into the list item): a
+  `RichRow` costs up to 19 nodes today (`RICH_ROW_NODES`: S11 measured 16 with a link title and
+  the pills under it; the title's line is one more, the list and list item in place of the link
+  two more) and may never cost more than 28 (`RICH_ROW_MAX_NODES`, the ceiling a change of the
+  block is held to; it was 30 while a plain row cost 6); a `PlainRow` with two pills and a
+  description costs 12 (`PLAIN_ROW_NODES`; 6 when Orca's list item drew its title and
+  description); a test holds each with its longest texts.
   A view draws at most one list of rich rows that can grow (paged to `MAX_ROWS`), and every other
   such list in it uses plain rows; a short fixed list (the setup view's four environments and its
   pieces) may be rich rows too. One growing list at the ceiling, a full list of plain rows and ten
-  fixed rich rows fit `VIEW_BUDGET` (3,904 nodes of 4,500); a second growing rich list does not.
+  fixed rich rows fit `VIEW_BUDGET` (4,284 nodes of 4,500); a second growing rich list does not.
+  The views at their caps, by Orca's measure: Sandbox 2,714 nodes, Errors 2,239, Debugger 2,385,
+  Problems 1,224 (2,342 for its widest list, 100 files of one problem each), a file's detail 945.
 - **A detail in place of a list:** an item with more than a row can say (an error) opens its
   detail in place of the list, with a back button (`collapse`) at its top and the bar still
   above. Orca gives a components panel no second window, dialog or editor tab to put it in. The
@@ -1365,24 +1390,20 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   - what can grow is capped where it is drawn, never left to the guard:
     - a list draws `PAGE_SIZE` (25) rows, and *Show more* adds a page up to `MAX_ROWS` (100); past
       that, one muted line says how many are not drawn. The breakpoints and the left-behind
-      versions are lists too.
-    - an open folder of the list of scripts draws `FOLDER_ENTRIES` (50), then an item that draws
-      50 more, and the whole tree holds at most `TREE_ITEMS` (600), past which it says to search.
-    - a script's lines are a window of `WINDOW_LINES` (200), moved by page, by a line number or by
-      a search, never a table that grows.
+      versions are lists too, and the threads and the call stack are cut at `MAX_ROWS` the same.
     - a variable's children are cut at `MAX_CHILDREN` (200), with an item saying how many more,
       and only an open variable sends its children.
   - the shell measures each view's tree by Orca's rule (`treeCost`) and, past `VIEW_BUDGET` (448
     KiB or 4,500 nodes), shows that view's error state instead, so the bar, the status line and
     the other views still draw. A section's optional `reset()` closes what is open in its view,
-    kept or not (open folders, pages drawn, windows, open variables), never its data; the error
+    kept or not (pages drawn, a row pressed, open variables), never its data; the error
     state's one button is then *Reset view*, which resets and draws again, so a view is never
     locked by state it keeps across opens.
 - **Cost:** a render reads atoms and draws; it never awaits a request. Orca suspends a panel
   whose answer to its ping (every 10 s, while Orca's window is visible) takes over 5 s, and the
   answer waits for whatever the panel's thread is doing, a draw included; a loaded machine makes
-  a draw 20 to 40 times slower. So what is computed from a long list (a script's rows, the tree of
-  scripts) goes through `memo` of `src/panel/ui.tsx`, built again only when an input changed (one
+  a draw 20 to 40 times slower. So what is computed from a long list (rows built from a long
+  answer) goes through `memo` of `src/panel/ui.tsx`, built again only when an input changed (one
   per language when it holds words). Never Orca's `derived` for that: it is no cache, each `read`
   of it computes again. A worker post or answer that changes nothing sets nothing, and posts that
   arrive while an answer is awaited make one more request, not one each. A view whose draw takes

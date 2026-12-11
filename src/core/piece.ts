@@ -104,6 +104,12 @@ export type PanelSection = {
    */
   readonly hasView: boolean
   /**
+   * Whether the view's header has a refresh of its own. While the view is open the status line
+   * leaves its own refresh out, so one icon refreshes, and the view's refresh reads the setup again
+   * too, with `refreshSetup()` of src/panel/navigation.ts, as the setup view's header does.
+   */
+  readonly refreshes?: boolean
+  /**
    * Runs once when the panel opens, before the first draw: the place to listen to the piece's
    * own events (`plugin.on('sandbox.changed', …)`) and ask for its first state. What it pushes to
    * `ctx.subscriptions`, and the function it may return, are disposed with the panel.

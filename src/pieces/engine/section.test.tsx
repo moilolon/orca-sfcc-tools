@@ -1,6 +1,6 @@
 // The Problems view in the plugin's own panel, over a stubbed worker (the scenarios' invented
-// problems): the counts, the filter and the search, the files with their first problems and the
-// button that opens one at its line, a file's detail in place of the list, each state of the view,
+// problems): the counts, the filter and the search, the files with their first problems, each of
+// which opens the file at its line, a file's detail in place of the list, each state of the view,
 // Spanish, every text within the length limit, and 1,000 problems drawn under the size budget.
 import { afterEach, assert, mount, test, type TestPanel } from 'orca/testing'
 import * as panelModule from '../../panel/panel'
@@ -15,6 +15,7 @@ import { JSON_FAULTS } from './problems/json'
 import type { ProblemsList } from './protocol'
 import { scenarios } from './scenarios'
 import { orcaHost } from '../../core/test-support'
+import { row as rowOf } from '../../panel/testing'
 
 let panel: TestPanel | undefined
 afterEach(() => panel?.unmount())
@@ -48,41 +49,44 @@ test('the list: counts per severity, when it was analysed, the filter and the se
   assert.ok(panel.find({ text: /^Analysed/ }))
   assert.ok(panel.find({ type: 'Select', label: 'Severity' }))
   assert.ok(panel.find({ type: 'Input', label: 'Search the problems' }))
-  // The files, by name, each a link to its detail; their problems worded, each with its line.
-  assert.ok(panel.find({ type: 'Link', text: 'priceHelper.js' }))
-  assert.ok(panel.find({ text: 'No custom attribute gardenSize on Product' }))
-  assert.ok(panel.find({ text: 'Line 12' }))
-  assert.ok(panel.find({ text: 'Template product/quickView missing on some storefronts' }))
-  assert.ok(panel.find({ text: 'Line 34 · GardenShop' }))
+  assert.ok(panel.find({ type: 'Collapsible', label: 'Files (6)' }))
+  // The files, by name, each a link to its detail with its path under it and its counts; their
+  // problems worded, each with its line and its severity.
+  assert.ok(panel.find(rowOf('priceHelper.js')))
+  assert.ok(panel.find({ type: 'Text', text: PRICE_HELPER }), 'the path under the name')
+  assert.equal(panel.find(rowOf('No custom attribute gardenSize on Product'))?.text.endsWith('Line 12'), true)
+  assert.equal(panel.find(rowOf('Template product/quickView missing on some storefronts'))?.text.endsWith('Line 34 · GardenShop'), true)
+  assert.ok(panel.find({ type: 'Badge', text: 'Note' }))
   // A file with more than five problems says how many more, in its detail.
   assert.ok(panel.find({ type: 'Button', text: '1 more in this file' }))
 
-  await panel.press({ role: 'button', label: 'Open at line 12' })
+  await panel.press(rowOf('No custom attribute gardenSize on Product'))
   assert.deepEqual(sent.at(-1), { name: 'engine.problems.open', input: { path: PRICE_HELPER, line: 12, column: 28 } })
 
   await panel.select({ type: 'Select', label: 'Severity' }, 'error')
   assert.equal(panel.persisted.plugin.engineSeverity, 'error')
   assert.deepEqual((sent.filter((each) => each.name === 'engine.problems.list').at(-1)?.input as { severity: string }).severity, 'error')
-  assert.equal(panel.find({ text: 'No custom attribute gardenSize on Product' }), null)
-  assert.ok(panel.find({ text: 'Route QuickView is not declared: SFRA refuses this' }))
+  assert.equal(panel.find(rowOf('No custom attribute gardenSize on Product')), null)
+  assert.ok(panel.find(rowOf('Route QuickView is not declared: SFRA refuses this')))
 
   await panel.select({ type: 'Select', label: 'Severity' }, 'all')
   await panel.type({ type: 'Input', label: 'Search the problems' }, 'steptypes')
-  assert.ok(panel.find({ type: 'Link', text: 'steptypes.json' }))
-  assert.equal(panel.find({ type: 'Link', text: 'priceHelper.js' }), null)
+  assert.ok(panel.find(rowOf('steptypes.json')))
+  assert.equal(panel.find(rowOf('priceHelper.js')), null)
 })
 
 test('a file’s detail opens in place of the list, every problem of it, with a way back', async () => {
   const { panel } = await open('engine')
-  await panel.press({ type: 'Link', text: 'priceHelper.js' })
+  await panel.press(rowOf('priceHelper.js'))
   assert.equal(panel.persisted.plugin.engineFile, PRICE_HELPER)
-  assert.ok(panel.find({ text: 'Key label.sale of product missing on some storefronts' }))
-  assert.equal(panel.find({ type: 'Link', text: 'steptypes.json' }), null)
-  assert.equal(panel.findAll({ role: 'button', label: /^Open at line/ }).length, 6)
+  assert.ok(panel.find(rowOf('Key label.sale of product missing on some storefronts')))
+  assert.equal(panel.find(rowOf('steptypes.json')), null)
+  assert.equal(panel.findAll({ type: 'ListItem' }).length, 6)
+  assert.ok(panel.find({ type: 'Collapsible', label: 'Problems (6)' }))
   assert.ok(panel.find({ type: 'Button', text: 'Setup' }))
   await panel.press({ role: 'button', label: 'Back to the list' })
   assert.equal(panel.persisted.plugin.engineFile, null)
-  assert.ok(panel.find({ type: 'Link', text: 'steptypes.json' }))
+  assert.ok(panel.find(rowOf('steptypes.json')))
 })
 
 test('each state of the view: no workspace, indexing, analysing, failed with a retry, clean, nothing matching, analysing again', async () => {
@@ -116,15 +120,17 @@ test('storefront paths naming cartridges the checkout lacks: one notice says why
     return count
   }
   for (const [locale, title, detail, clean] of [
-    ['en', 'Missing names not reported', '2 of 2 storefronts use cartridges not in this checkout', 'No problems'],
-    ['es', 'No se avisa de los nombres que faltan', '2 de 2 tiendas usan cartridges que no están en este checkout', 'Sin problemas']
+    ['en', 'Missing names not reported', '2 of 2 storefronts use cartridges not in this checkout', 'Nothing else found'],
+    ['es', 'No se avisa de los nombres que faltan', '2 de 2 tiendas usan cartridges que no están en este checkout', 'No se ha encontrado nada más']
   ] as const) {
     const { panel } = await open('engineUnchecked', { locale })
     assert.deepEqual(panel.errors, [], locale)
     assert.equal(panel.findAll({ type: 'Callout', label: title }).length, 1, locale)
     assert.ok(panel.find({ text: detail }), `${locale}: ${detail}`)
-    // A fact, not a problem: the clean state stays, in no count, and no button comes with it.
+    // A fact, not a problem: in no count, and no button comes with it. The empty state under it
+    // says only that nothing else was found, never that there is no problem.
     assert.ok(panel.find({ type: 'EmptyState', label: clean }), locale)
+    assert.equal(panel.find({ type: 'EmptyState', label: locale === 'en' ? 'No problems' : 'Sin problemas' }), null, locale)
     assert.equal(panel.findAll({ type: 'Badge' }).filter((badge) => /^[1-9]/.test(badge.text)).length, 0, locale)
     panel.unmount()
     assert.equal(await buttons('engineUnchecked', locale), await buttons('engineClean', locale), locale)
@@ -140,7 +146,9 @@ test('storefront paths naming cartridges the checkout lacks: one notice says why
 test('Spanish: the counts, the filter and the messages in Spanish', async () => {
   const { panel } = await open('engine', { locale: 'es' })
   assert.deepEqual(panel.errors, [])
-  for (const text of ['5 errores', '8 avisos', '2 notas', 'Product no tiene el atributo personalizado gardenSize', 'Línea 12']) assert.ok(panel.find({ text }), text)
+  for (const text of ['5 errores', '8 avisos', '2 notas']) assert.ok(panel.find({ type: 'Badge', text }), text)
+  assert.equal(panel.find(rowOf('Product no tiene el atributo personalizado gardenSize'))?.text.endsWith('Línea 12'), true)
+  assert.ok(panel.find({ type: 'Collapsible', label: 'Ficheros (6)' }))
 })
 
 test('every text the view and its notice draw fits the limit in both languages, a message with names of a usual length too', () => {
@@ -160,20 +168,66 @@ test('every text the view and its notice draw fits the limit in both languages, 
   }
 })
 
+/** The problems' rows drawn: a list item whose words end with its line (a file's row ends with its path). */
+function problemRows(shown: TestPanel) {
+  return shown.findAll({ type: 'ListItem' }).filter((item) => /\b(Line|Línea) \d+( · .*)?$/.test(item.text))
+}
+
 test('1,000 problems: a page drawn, then pages up to the cap, under the size budget by Orca’s measure', async () => {
   const { panel, sent } = await open('engineMany')
   assert.deepEqual(panel.errors, [])
-  assert.equal(panel.findAll({ role: 'button', label: /^Open at line/ }).length, PAGE_SIZE)
+  assert.equal(problemRows(panel).length, PAGE_SIZE)
   for (;;) {
     const more = panel.findAll({ type: 'Button' }).find((button) => /^Show \d+ more$/.test(button.text))
     if (!more) break
     await panel.press(more)
   }
-  assert.equal(panel.findAll({ role: 'button', label: /^Open at line/ }).length, MAX_ROWS)
+  assert.equal(problemRows(panel).length, MAX_ROWS)
   assert.ok(panel.find({ text: '900 more not shown: narrow the search' }))
   assert.equal((sent.filter((each) => each.name === 'engine.problems.list').at(-1)?.input as { limit: number }).limit, MAX_ROWS)
   const cost = treeCost(panel.tree())
   console.log(`problems at the cap: ${MAX_ROWS} problems, ${Math.round(cost.bytes / 1024)} KiB and ${cost.nodes} nodes by Orca's measure`)
+  assert.ok(cost.bytes < VIEW_BUDGET.bytes && cost.nodes < VIEW_BUDGET.nodes)
+})
+
+test('a file of 300 problems, its detail paged to the cap with the open notice over it, under the size budget by Orca’s measure', async () => {
+  const listOf = scenarios.engineMany.requests?.['engine.problems.list'] as (input: unknown) => ProblemsList
+  const problems = Array.from({ length: 300 }, (_, i) => ({
+    code: 'resource_partial' as const,
+    severity: 'info' as const,
+    start: i * 40,
+    end: i * 40 + 8,
+    line: i + 1,
+    column: 5,
+    args: { key: `label.a.rather.long.resource.key.${i}`, bundle: 'checkout', storefronts: 'GardenShop, GardenOutlet' }
+  }))
+  panel = await mount(panelModule, {
+    host: orcaHost({
+      capabilities: CAPABILITIES,
+      requests: {
+        'core.status': () => READY_STATUS,
+        'engine.problems.list': (input: unknown) => ({ ...listOf(input), unchecked: { affected: 1, storefronts: 2 }, busy: true }),
+        'engine.problems.file': (input: unknown) => {
+          const { path, limit } = input as { path: string; limit: number }
+          return { path, problems: problems.slice(0, limit), total: problems.length, version: 1 }
+        },
+        'engine.problems.open': () => ({ opened: false, reason: 'not_found' })
+      }
+    }),
+    locale: 'es',
+    persisted: { plugin: { view: 'engine', engineFile: PRICE_HELPER } }
+  })
+  assert.deepEqual(panel.errors, [])
+  for (;;) {
+    const more = panel.findAll({ type: 'Button' }).find((button) => /^Mostrar \d+ más$/.test(button.text))
+    if (!more) break
+    await panel.press(more)
+  }
+  assert.equal(panel.findAll({ type: 'ListItem' }).length, MAX_ROWS)
+  await panel.press(panel.findAll({ type: 'ListItem' })[0])
+  assert.equal(panel.findAll({ type: 'Callout' }).length, 1, 'the notice that the file did not open')
+  const cost = treeCost(panel.tree())
+  console.log(`problems, a file's detail at the cap: ${Math.round(cost.bytes / 1024)} KiB and ${cost.nodes} nodes by Orca's measure`)
   assert.ok(cost.bytes < VIEW_BUDGET.bytes && cost.nodes < VIEW_BUDGET.nodes)
 })
 
@@ -222,4 +276,34 @@ test('a flood of worker posts: at most one list asked at a time, one more after 
   assert.equal(asked - askedBefore, 2)
   // The new answer drew once; the one asked after it, the same, drew nothing.
   assert.equal(draws - before, 1)
+})
+
+test('the widest list: 100 files of one problem each, the longest names, under the size budget by Orca’s measure', async () => {
+  // A file's row is a rich row and each problem a plain row: a file of one problem is the most
+  // rows per problem the list draws.
+  const listOf = scenarios.engineMany.requests?.['engine.problems.list'] as (input: unknown) => ProblemsList
+  const base = listOf({ severity: 'all', search: '', limit: MAX_ROWS })
+  const name = (i: number) => `cartridges/app_a_rather_long_cartridge_name/cartridge/scripts/helpers/generated/aVeryLongModuleName${String(i).padStart(3, '0')}.js`
+  const page = Array.from({ length: MAX_ROWS }, (_, i) => ({
+    path: name(i),
+    counts: { error: 0, warning: 1, info: 0 },
+    problems: [{ code: 'resource_partial' as const, severity: 'warning' as const, start: 0, end: 8, line: 10_000 + i, column: 5, args: { key: `label.a.rather.long.resource.key.${i}`, bundle: 'checkout', storefronts: 'GardenShop, GardenOutlet' } }],
+    more: 0
+  }))
+  const list: ProblemsList = { ...base, counts: { error: 0, warning: MAX_ROWS, info: 0 }, files: MAX_ROWS, matching: { problems: MAX_ROWS, files: MAX_ROWS, listable: MAX_ROWS }, page }
+  panel = await mount(panelModule, {
+    host: orcaHost({ capabilities: CAPABILITIES, requests: { 'core.status': () => READY_STATUS, 'engine.problems.list': () => list } }),
+    locale: 'es',
+    persisted: { plugin: { view: 'engine' } }
+  })
+  assert.deepEqual(panel.errors, [])
+  for (;;) {
+    const more = panel.findAll({ type: 'Button' }).find((button) => /^Mostrar \d+ más$/.test(button.text))
+    if (!more) break
+    await panel.press(more)
+  }
+  assert.equal(problemRows(panel).length, MAX_ROWS)
+  const cost = treeCost(panel.tree())
+  console.log(`problems, the widest list: ${MAX_ROWS} files of one problem, ${Math.round(cost.bytes / 1024)} KiB and ${cost.nodes} nodes by Orca's measure`)
+  assert.ok(cost.bytes < VIEW_BUDGET.bytes && cost.nodes < VIEW_BUDGET.nodes, JSON.stringify(cost))
 })

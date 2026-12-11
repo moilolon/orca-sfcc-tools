@@ -28,6 +28,12 @@ export type SandboxWorkspace = {
    * else the focused one's. True for every workspace when neither names a project.
    */
   inProject: boolean
+  /**
+   * Whether its project has a configuration file: a workspace of the project has a dw.json (its
+   * own, or its main checkout's). Always true for the uploading workspace. The view lists only
+   * these: a workspace of a project with none has no sandbox to upload to.
+   */
+  configured: boolean
   /** The code version stored for it, once it has uploaded. */
   codeVersion: string | null
   owner: boolean

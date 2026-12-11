@@ -1,7 +1,7 @@
 // The scripts a breakpoint can go in: inside a cartridge (a folder with a .project file), found
 // by name.
 import { assert, test } from 'orca/testing'
-import { byCartridge, isScriptPath, scriptFiles, type ReadDir } from './files'
+import { isScriptPath, scriptFiles, type ReadDir } from './files'
 
 type Tree = { [name: string]: Tree | string }
 
@@ -45,16 +45,6 @@ test('lists the .js and .ds files of every cartridge, relative to the workspace,
     'cartridges/app_two/cartridge/controllers/Page.js'
   ])
   assert.equal(truncated, false)
-})
-
-test('scripts are grouped by the cartridge that holds them, the longest cartridge path winning', () => {
-  const files = ['c/one/cartridge/a.js', 'c/one/cartridge/b.js', 'c/one-more/cartridge/x.js', 'loose.js']
-  assert.deepEqual(byCartridge(files, ['c/one', 'c/one-more', 'c/empty']), [
-    { path: 'c/one', files: ['c/one/cartridge/a.js', 'c/one/cartridge/b.js'] },
-    { path: 'c/one-more', files: ['c/one-more/cartridge/x.js'] }
-  ])
-  // A workspace that is itself a cartridge holds every file.
-  assert.deepEqual(byCartridge(['a.js', 'x/b.js'], ['']), [{ path: '', files: ['a.js', 'x/b.js'] }])
 })
 
 test('a path is a script a breakpoint can go in when it is a .js or .ds inside a cartridge and outside a skipped folder', () => {

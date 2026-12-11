@@ -132,7 +132,8 @@ export function startSandbox(ctx: PieceContext, timers: Timers = REAL_TIMERS, li
     const { config, instances } = await roles()
     const upload = ownership.snapshot()
     const ids = new Set(listed.workspaces.map((workspace) => workspace.id))
-    const inUse = await projectsInUse(listed, upload.workspaceId)
+    const configuredProjects = await projectsWithConfig(listed)
+    const inUse = await projectsInUse(listed, upload.workspaceId, configuredProjects)
     // Only a whole list says a workspace is gone; even then only a person deletes its version.
     // Only a whole list says a workspace is gone, and not for a project hidden from the sidebar;
     // even then only a person deletes its version.
@@ -152,6 +153,7 @@ export function startSandbox(ctx: PieceContext, timers: Timers = REAL_TIMERS, li
         branch: workspace.branch ?? null,
         local: isLocal(workspace),
         inProject: inUse === null || workspace.id === upload.workspaceId || inUse.has(projectKey(workspace)),
+        configured: workspace.id === upload.workspaceId || configuredProjects.has(projectKey(workspace)),
         codeVersion: ownership.versionOf(workspace.id),
         owner: workspace.id === upload.workspaceId
       })),
@@ -164,12 +166,16 @@ export function startSandbox(ctx: PieceContext, timers: Timers = REAL_TIMERS, li
 
   /** Whether a workspace's folder has a configuration file, asked of b2c at most every CONFIG_TTL_MS. */
   const configured = new Map<string, { at: number; has: Promise<boolean> }>()
+  /** The last answer each folder gave, for a check that does not answer in time. */
+  const lastConfigured = new Map<string, boolean>()
   function hasConfig(workspace: Listing['workspaces'][number]): Promise<boolean> {
     if (!isLocal(workspace)) return Promise.resolve(false)
     const known = configured.get(workspace.path)
     if (known && timers.now() - known.at < CONFIG_TTL_MS) return known.has
     if (configured.size > 1_000) configured.clear()
+    if (lastConfigured.size > 1_000) lastConfigured.clear()
     const has = b2c.hasConfig(workspace.path).catch(() => false)
+    void has.then((value) => void lastConfigured.set(workspace.path, value))
     configured.set(workspace.path, { at: timers.now(), has })
     return has
   }
@@ -186,13 +192,29 @@ export function startSandbox(ctx: PieceContext, timers: Timers = REAL_TIMERS, li
   }
 
   /**
-   * The projects the view lists first, only to choose what is shown, never what uploads: the
-   * uploading workspace's; else the workspace the plugin works on (`activeWorkspace`: the focused
-   * one, or the last one kept) when it has a configuration file; else every project with a
-   * workspace that has one. Only whether the file exists is asked, never what
-   * it holds. Null when no project has one: the view then lists every workspace as one.
+   * The projects with a configuration file: those with a workspace whose folder (or its main
+   * checkout's) has one. Asked side by side, each within HOST_TIMEOUT_MS, so a folder that does not
+   * answer (a network drive gone) never holds the status: it counts as it last answered, and as
+   * having one when it never did, so a slow folder never takes its workspace off the list. Only whether
+   * the file exists is asked, never what it holds; a workspace on another machine is never asked.
    */
-  async function projectsInUse(listed: Listing, ownerId: string | null): Promise<Set<string> | null> {
+  async function projectsWithConfig(listed: Listing): Promise<Set<string>> {
+    const answers = await Promise.all(
+      listed.workspaces.map(async (workspace) => {
+        const has = await bounded<boolean | null>(hasConfig(workspace), null)
+        return (has ?? lastConfigured.get(workspace.path) ?? true) ? projectKey(workspace) : null
+      })
+    )
+    return new Set(answers.filter((key): key is string => key !== null))
+  }
+
+  /**
+   * The projects the view lists first, only to choose the order, never what uploads: the
+   * uploading workspace's; else the workspace the plugin works on (`activeWorkspace`: the focused
+   * one, or the last one kept) when it has a configuration file; else every project with one
+   * (`configured`). Null when no project has one.
+   */
+  async function projectsInUse(listed: Listing, ownerId: string | null, configured: ReadonlySet<string>): Promise<Set<string> | null> {
     const byId = (id: string | null | undefined) => (id ? (listed.workspaces.find((workspace) => workspace.id === id) ?? null) : null)
     const owner = byId(ownerId)
     if (owner) return new Set([projectKey(owner)])
@@ -205,11 +227,7 @@ export function startSandbox(ctx: PieceContext, timers: Timers = REAL_TIMERS, li
     })
     const focused = byId(focusedId)
     if (focused && (await bounded(hasConfig(focused), false))) return new Set([projectKey(focused)])
-    // Asked side by side, each within HOST_TIMEOUT_MS: a folder that does not answer (a network
-    // drive gone) counts as having none, and never holds the status.
-    const answers = await Promise.all(listed.workspaces.map(async (workspace) => ((await bounded(hasConfig(workspace), false)) ? projectKey(workspace) : null)))
-    const projects = new Set(answers.filter((key): key is string => key !== null))
-    return projects.size > 0 ? projects : null
+    return configured.size > 0 ? new Set(configured) : null
   }
 
   async function refresh(): Promise<void> {

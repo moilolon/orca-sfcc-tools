@@ -2,12 +2,7 @@
 // look like one panel. Each block is built only from Orca's own components and holds no text of
 // its own: the caller words everything in Orca's language. CLAUDE.md, "Panel look", says which
 // block goes where.
-//
-// Two generations live here until phase 12.2 has moved every piece's view: the blocks in Orca's
-// style (`ViewHeader`, `RichRow`, `PlainRow`, `Section`, `Control`), which the shell and the setup
-// view use, and the old ones they replace (`Group`, `LabelledRow`, `ListRow`), which only the
-// pieces' views still use and which go with 12.2. The rest is shared by both.
-import { Badge, Box, Button, Callout, Code, Collapsible, EmptyState, IconButton, Input, Link, List, ListItem, Row, Spinner, Stack, Text, type Gap, type IconName, type OrcaNode, type Tone } from 'orca'
+import { Badge, Box, Button, Callout, Code, Collapsible, EmptyState, IconButton, Input, List, ListItem, read, RelativeTime, Row, Spinner, Stack, Text, update, type Atom, type Gap, type IconName, type OrcaNode, type Tone } from 'orca'
 
 /**
  * The plugin's tones, by what they mean rather than by colour: `ok` done or ready, `busy` working
@@ -70,40 +65,7 @@ export function StateMark({ tone, label = '' }: { tone: StateTone; label?: strin
   )
 }
 
-/**
- * A label on the left and its value on the right: a text (cut with an ellipsis when it does not
- * fit), a `StateBadge` or a small control. Old block, replaced by `Control` and removed with 12.2.
- */
-export function LabelledRow({ label, children }: { label: string; children?: OrcaNode }) {
-  return (
-    <Row justify="between" align="center" gap="sm">
-      <Text muted truncate>
-        {label}
-      </Text>
-      {typeof children === 'string' || typeof children === 'number' ? <Text truncate>{String(children)}</Text> : children}
-    </Row>
-  )
-}
-
-/**
- * A titled part of a view. Never a card: a view is a list of groups, one under the other. Old
- * block, replaced by `Section` and removed with 12.2.
- */
-export function Group({ title, action, children }: { title: string; action?: OrcaNode; children?: OrcaNode }) {
-  return (
-    <Stack gap="xs">
-      <Row justify="between" align="center" gap="sm">
-        <Text size="sm" weight="semibold" muted>
-          {title}
-        </Text>
-        {action ?? null}
-      </Row>
-      <Stack gap="xs">{children}</Stack>
-    </Stack>
-  )
-}
-
-/** The buttons of a view or a group, side by side, wrapping onto a new line when narrow. */
+/** The buttons of a view or a section, side by side, wrapping onto a new line when narrow. */
 export function Actions({ children }: { children?: OrcaNode }) {
   return (
     <Row gap="sm" wrap>
@@ -251,78 +213,6 @@ export function ErrorState({
 }
 
 /**
- * One item of a list: a state mark, its name (cut when it does not fit), an optional second line
- * (`detail`: a branch, a code version; a text is drawn muted and cut, anything else as given, such
- * as a `Text` holding a `RelativeTime` or a `Code` path), a short note on the right (`uploading…`,
- * `3 new`) and, after it, the item's own small buttons (`actions`, `IconButton`s with a label).
- * `current` sets the name in a heavier weight. With `onPress` the name is a link that opens the
- * item (the log entry, the file at its line). Old block, replaced by `RichRow` and `PlainRow` and
- * removed with 12.2.
- */
-export function ListRow({
-  tone,
-  title,
-  detail,
-  note,
-  noteTone,
-  current = false,
-  onPress,
-  actions
-}: {
-  tone: StateTone
-  title: string
-  detail?: OrcaNode
-  note?: string
-  noteTone?: StateTone
-  current?: boolean
-  onPress?: () => unknown
-  actions?: OrcaNode
-}) {
-  const name = (
-    <Text truncate weight={current ? 'semibold' : 'regular'}>
-      {onPress ? <Link onPress={onPress}>{title}</Link> : title}
-    </Text>
-  )
-  return (
-    <Row justify="between" align="center" gap="sm">
-      <Row align="center" gap="sm">
-        <StateMark tone={tone} label={note ?? title} />
-        {detail ? (
-          <Stack gap="none">
-            {name}
-            {typeof detail === 'string' ? (
-              <Text size="sm" muted truncate>
-                {detail}
-              </Text>
-            ) : (
-              detail
-            )}
-          </Stack>
-        ) : (
-          name
-        )}
-      </Row>
-      {note || actions ? (
-        <Row align="center" gap="xs">
-          {note ? (
-            noteTone && noteTone !== 'off' ? (
-              <Text size="sm" tone={TONES[noteTone]}>
-                {note}
-              </Text>
-            ) : (
-              <Text size="sm" muted>
-                {note}
-              </Text>
-            )
-          ) : null}
-          {actions ?? null}
-        </Row>
-      ) : null}
-    </Row>
-  )
-}
-
-/**
  * What a masked or normalised text put in place of a value: `#` for a number, `<code>`,
  * `<host>`, `<locale>` and the like, `***` for a value of dw.json.
  */
@@ -458,21 +348,24 @@ export type RowLead = { tone: StateTone; label?: string } | { icon: IconName; la
 
 /**
  * An item of a list with its state on its own line (a workspace, a new error, an environment): a
- * lead (`lead`: a state mark, an icon of its own, or nothing when its pills say the state), its title
- * (a link when `onPress` opens the item), its pills on the same line at its
- * right, a muted subtitle under them (a path, a branch, why it is not ready; a text is cut,
- * anything else drawn as given, such as a `Text` holding a `RelativeTime`), and its own actions as
- * icons on the right. The title is never cut: a long one wraps, and when the title and its pills do
- * not fit one line the pills go under it, together. A path is the subtitle with the file's name as
- * the title, so a name is never cut in two. It costs up to `RICH_ROW_NODES` nodes, never past
- * `RICH_ROW_MAX_NODES`: a view draws at most one list of them that can grow (paged to `MAX_ROWS`),
- * every other such list `PlainRow`s; a short fixed list (the setup view's environments and pieces)
- * may be rich rows too.
+ * lead (`lead`: a state mark, an icon of its own, or nothing when its pills say the state), then
+ * Orca's list item (`ListItem`), which the whole of opens the item when `onPress` is given and is
+ * tinted when `current`: in it the title's line (`titleLine`: the title, never cut, its pills at
+ * the right) and a muted subtitle under it (a path, a branch, why it is not ready; a text is cut,
+ * anything else drawn as given), or in its place a time (`at`: when it last happened) on the
+ * title's line, before the pills; then its own actions as
+ * icons on the right, outside the list item, which may hold no other control. The title is no
+ * `Link`: Orca draws a link as a button, whose wrapped lines the browser centres. A path is the
+ * subtitle with the file's name as the title, so a name is never cut in two. It costs up to
+ * `RICH_ROW_NODES` nodes, never past `RICH_ROW_MAX_NODES`: a view draws at most one list of them
+ * that can grow (paged to `MAX_ROWS`), every other such list `PlainRow`s; a short fixed list (the
+ * setup view's environments and pieces) may be rich rows too.
  */
 export function RichRow({
   lead,
   title,
   subtitle,
+  at,
   pills = [],
   actions = [],
   current = false,
@@ -480,12 +373,11 @@ export function RichRow({
 }: {
   lead?: RowLead
   title: string
-  subtitle?: OrcaNode
   pills?: readonly Pill[]
   actions?: readonly IconAction[]
   current?: boolean
   onPress?: () => unknown
-}) {
+} & RowTime<'subtitle'>) {
   const sub = subtitle === undefined || subtitle === null || subtitle === '' ? null : typeof subtitle === 'string' ? (
     <Text size="sm" muted truncate>
       {subtitle}
@@ -493,25 +385,20 @@ export function RichRow({
   ) : (
     subtitle
   )
-  // One pill sits on the title's line as it is; two are held together, so they wrap as one.
-  const trailing = pills.length === 0 ? null : pills.length === 1 ? pillsOf(pills) : (
-    <Row align="center" gap="xs">
-      {pillsOf(pills)}
-    </Row>
-  )
   return (
-    <Row align="center" gap="sm">
+    <Row align="center" gap="xs">
       {lead === undefined ? null : 'tone' in lead ? (
         <StateMark tone={lead.tone} label={lead.label ?? title} />
       ) : (
         <IconButton icon={lead.icon} size="xs" variant="ghost" label={lead.label} disabled={!lead.onPress} onPress={lead.onPress} />
       )}
       <Box grow minWidth={0}>
-        <Row justify="between" align="center" gap="xs" wrap>
-          <Text weight={current ? 'semibold' : 'regular'}>{onPress ? <Link onPress={onPress}>{title}</Link> : title}</Text>
-          {trailing}
-        </Row>
-        {sub}
+        <List label={title}>
+          <ListItem current={current} onPress={onPress}>
+            {titleLine(title, pills, current, at)}
+            {sub}
+          </ListItem>
+        </List>
       </Box>
       {iconActions(actions, 'xs')}
     </Row>
@@ -519,54 +406,113 @@ export function RichRow({
 }
 
 /**
- * The most nodes a `RichRow` costs: its mark, a link title on a line of its own with two pills
- * held together, a subtitle and two actions. S11 measured 16 with the pills under the title; the
- * line that holds the title and its pills is one more. A test holds the block to it.
+ * The least width the title of a row keeps on its line before its pills go under it: a title has
+ * that much room, or more, beside its pills; on a narrower line they go under it, together.
  */
-export const RICH_ROW_NODES = 17
+export const TITLE_MIN_PX = 120
+
+/**
+ * A row's time (`at`, milliseconds since the epoch) or the line under its title (`K`: a rich row's
+ * subtitle, a plain row's description), never both: the time is drawn on the title's line in that
+ * line's place, so a row with it costs no more than one with the line.
+ */
+export type RowTime<K extends string> = ({ at?: undefined } & { [key in K]?: OrcaNode }) | ({ at: number } & { [key in K]?: undefined })
+
+/**
+ * The title's line of a row: the title, which wraps and is never cut, left-aligned, then its time
+ * (`at`, muted and relative), its pills and a plain row's action (`action`, a named icon) at the
+ * right of its first line, held together, the action last, at the row's end. The title
+ * stands in a box of `TITLE_MIN_PX` that grows to the rest of the line, so a long title wraps beside
+ * them rather than push them under it, and they go under it only when the line cannot hold that
+ * much beside them.
+ */
+function titleLine(title: string, pills: readonly Pill[], current: boolean, at?: number, action?: IconAction): OrcaNode {
+  // One thing sits on the title's line as it is; more are held together, so they wrap as one.
+  const time = at === undefined ? [] : [<RelativeTime key="at" at={at} format="short" muted />]
+  const actions = action === undefined ? [] : [action]
+  const count = time.length + pills.length + actions.length
+  const trailing = count === 0 ? null : count === 1 ? [...time, pillsOf(pills), iconActions(actions, 'xs')] : (
+    <Row align="center" gap="xs">
+      {time}
+      {pillsOf(pills)}
+      {iconActions(actions, 'xs')}
+    </Row>
+  )
+  return (
+    <Row align="start" gap="xs" wrap>
+      <Box grow width={TITLE_MIN_PX}>
+        <Text weight={current ? 'semibold' : 'regular'}>{title}</Text>
+      </Box>
+      {trailing}
+    </Row>
+  )
+}
+
+/**
+ * The most nodes a `RichRow` costs: its mark, its list and list item, the title's line (the title in
+ * its box, two pills held together), a subtitle and two actions. A test holds the block to it.
+ */
+export const RICH_ROW_NODES = 19
 
 /**
  * The most nodes a `RichRow` may ever cost, the ceiling a change of the block is held to: one list
  * of `MAX_ROWS` rows at it, a full list of `PlainRow`s and a short fixed list of ten rich rows (the
- * setup view's environments and pieces) fit `VIEW_BUDGET` (about 3,900 nodes of 4,500), and a
- * second growing list of rich rows at it would not.
+ * setup view's environments and pieces) fit `VIEW_BUDGET` (4,284 nodes of 4,500), and a second
+ * growing list of rich rows at it would not. It was 30 while a plain row cost 6; at 12 the same
+ * lists at 30 would cost 4,504.
  */
-export const RICH_ROW_MAX_NODES = 30
+export const RICH_ROW_MAX_NODES = 28
 
 /**
- * An item of a list that is read more than acted on (a seen error, a breakpoint): Orca's own list
- * item, an icon, its title, a muted description and its pills under them. Orca draws a list item's
- * children under its title and has no place beside it, so a row whose state belongs on its own line
- * is a `RichRow`. With `onPress` the whole row opens the item, so it holds no other control. It
- * costs up to `PLAIN_ROW_NODES` nodes with two pills.
+ * An item of a list that is read more than acted on (a seen error, a breakpoint, a problem): Orca's
+ * list item, an icon, the title's line (`titleLine`: the title, its pills at the right) and a muted
+ * description under it (a text is cut, anything else drawn as given), or in its place a time
+ * (`at`) on the title's line, before the pills. The title is drawn here, not as the list item's `title`, which Orca
+ * cuts and puts its children under, so its pills would take a line of their own. With `onPress`
+ * the whole row opens the item, so it holds no other control; without it, the row may hold one
+ * action (`action`, a named icon) at the end of its title's line, after its pills, in place of the
+ * description (`RowAction`), so it costs no more; a row of the same list with none leads alike, its
+ * title at the same place. `current` tints it and sets its title in bold. It costs up to
+ * `PLAIN_ROW_NODES` nodes with two pills and a description.
  */
 export function PlainRow({
   title,
   description,
+  at,
   icon,
   pills = [],
   current = false,
   disabled = false,
-  onPress
+  onPress,
+  action
 }: {
   title: string
-  description?: string
   icon?: IconName
   pills?: readonly Pill[]
   current?: boolean
   disabled?: boolean
-  onPress?: () => unknown
-}) {
+} & RowAction &
+  RowTime<'description'>) {
   return (
-    <ListItem title={title} description={description || undefined} icon={icon} current={current} disabled={disabled} onPress={onPress}>
-      {pills.length > 0 ? (
-        <Row align="center" gap="xs" wrap>
-          {pillsOf(pills)}
-        </Row>
-      ) : null}
+    <ListItem icon={icon} current={current} disabled={disabled} onPress={onPress}>
+      {titleLine(title, pills, current, at, action)}
+      {description === undefined || description === null || description === '' ? null : typeof description === 'string' ? (
+        <Text size="sm" muted truncate>
+          {description}
+        </Text>
+      ) : (
+        description
+      )}
     </ListItem>
   )
 }
+
+/**
+ * How a `PlainRow` is acted on: the whole row pressed (`onPress`), or one action of its own at the
+ * end of its title's line (`action`), never both, as a pressed list item holds no other control. A
+ * row with an action has no description: the action takes its place, so the row costs no more.
+ */
+export type RowAction = { onPress?: () => unknown; action?: undefined } | { onPress?: undefined; action: IconAction; description?: undefined }
 
 /**
  * The list `PlainRow`s go in: Orca draws a list item only as a direct child of a list, and refuses
@@ -576,8 +522,12 @@ export function PlainList({ label, children }: { label: string; children?: OrcaN
   return <List label={label}>{children}</List>
 }
 
-/** The most nodes a `PlainRow` with two pills costs (S11). A test holds the block to it. */
-export const PLAIN_ROW_NODES = 6
+/**
+ * The most nodes a `PlainRow` costs, with two pills and a description: its list item, the title's
+ * line (the title in its box, two pills held together) and the description. A test holds the block
+ * to it.
+ */
+export const PLAIN_ROW_NODES = 12
 
 /**
  * A section's title with its count written in it, as Orca's folded sections show it: `Workspaces
@@ -634,6 +584,17 @@ export function Section({
       )}
     </Collapsible>
   )
+}
+
+/**
+ * Which sections of a view are folded away, by name, in a persisted atom of the view's own (so a
+ * scenario can fold one): every section is open until the person folds it.
+ */
+export type FoldedSections = Atom<Readonly<Record<string, boolean>>>
+
+/** The `open` and `onOpenChange` of the section `name` of a view, kept in its `folded` atom. */
+export function folding(folded: FoldedSections, name: string): { open: boolean; onOpenChange: (open: boolean) => void } {
+  return { open: read(folded)[name] !== true, onOpenChange: (open) => update(folded, (previous) => ({ ...previous, [name]: !open })) }
 }
 
 /** The room between two sections of a view, nested or not, the widest of the rhythm. */

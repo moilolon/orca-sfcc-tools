@@ -122,6 +122,8 @@ export class FakeB2c implements B2c {
   refuseActiveActivation = false
   /** The workspace folders that have a configuration file. */
   configured = new Set<string>()
+  /** The workspace folders whose check for a configuration file never answers (a drive gone). */
+  unanswered = new Set<string>()
   /** The sandbox host when no `files` are given: changed by `changeSandbox`. */
   sandboxHost = SANDBOX_HOST
   /** The names `configs` lists and the one chosen, as `instances()` gives them. */
@@ -161,6 +163,7 @@ export class FakeB2c implements B2c {
   }
 
   async hasConfig(root: string): Promise<boolean> {
+    if (this.unanswered.has(root)) return new Promise<boolean>(() => undefined)
     return this.configured.has(root)
   }
 

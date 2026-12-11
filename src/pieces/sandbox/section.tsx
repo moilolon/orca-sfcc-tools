@@ -1,15 +1,39 @@
-// The sandbox piece's view, listed in src/panel/sections.ts: the sandbox's state with start and
-// stop beside it, then the workspaces: the one that uploads first, with its code version, its
-// upload state and its actions; the other workspaces of its project, each with a button to make it
-// the one that uploads; the workspaces of other projects folded away. Built only from the blocks of
-// src/panel/ui.tsx and Orca's components. It shows workspace names, branches and code versions,
-// never a host, a path or anything b2c printed: failures arrive as codes and are worded here.
-import { atom, Button, Code, Collapsible, IconButton, read, RelativeTime, Row, set, Stack, Text, type OrcaNode, type PanelContext } from 'orca'
+// The sandbox piece's view, listed in src/panel/sections.ts: a header with the refresh (the view's
+// one: it reads the sandbox's state and the setup, and the status line leaves its own out); the
+// sandbox's state with start and stop beside it; then the workspaces of the projects with a
+// configuration file: the one that uploads first, with its code version, its upload state and its
+// actions, then the others, each with an action to make it the one that uploads; then the versions
+// left behind and those that cannot be deleted. Built only from the blocks of src/panel/ui.tsx and
+// Orca's components. It shows workspace names, branches and code versions, never a host, a path or
+// anything b2c printed: failures arrive as codes and are worded here.
+import { atom, Button, Code, read, RelativeTime, set, Stack, Text, type OrcaNode, type PanelContext } from 'orca'
 import { t } from '../../core/i18n'
 import type { PanelSection } from '../../core/piece'
 import { plugin } from '../../panel/bridge'
-import { openSetup } from '../../panel/navigation'
-import { Actions, Empty, ErrorState, Group, ListRow, MAX_ROWS, Notice, NoticeLine, PAGE_SIZE, ShowMore, StateMark, type NoticeAction, type StateTone } from '../../panel/ui'
+import { openSetup, refreshSetup } from '../../panel/navigation'
+import {
+  Actions,
+  Control,
+  Empty,
+  ErrorState,
+  folding,
+  MAX_ROWS,
+  Notice,
+  NoticeLine,
+  PAGE_SIZE,
+  PlainList,
+  PlainRow,
+  RichRow,
+  Section,
+  ShowMore,
+  StateBadge,
+  ViewHeader,
+  VIEW_GAP,
+  type FoldedSections,
+  type IconAction,
+  type NoticeAction,
+  type StateTone
+} from '../../panel/ui'
 import { messages, wordSandboxError, type SandboxMessageKey } from './i18n'
 import type { SandboxAction, SandboxStatus, SandboxWorkspace, UploadState } from './protocol'
 
@@ -20,15 +44,16 @@ const loadError = atom<string | null>(null)
 const pending = atom<string | null>(null)
 /** The last action refused, with why (an error code), until the next action or a dismissal. */
 const refused = atom<{ name: ActionName; code: string; workspaceId?: string } | null>(null)
-/** The workspace whose *Use* was pressed, waiting for the confirming *Upload from here*. */
+/** The workspace whose *Use* was pressed, waiting for the confirming *Deploy and upload*. */
 const chosen = atom<string | null>(null)
-/** The left-behind version whose delete was pressed, waiting for the confirming *Delete*. */
+/** The left-behind version whose row was pressed, waiting for the confirming *Delete version*. */
 const chosenLeftover = atom<string | null>(null)
-/** The version that cannot be deleted whose forget was pressed, waiting for the confirming *Forget*. */
+/** The version that cannot be deleted whose row was pressed, waiting for the confirming *Forget version*. */
 const chosenStuck = atom<string | null>(null)
-/** How many workspaces of the project, and of other projects, are drawn: a long list is paged. */
-const shownInProject = atom(PAGE_SIZE)
-const shownElsewhere = atom(PAGE_SIZE)
+/** How many workspaces are drawn: a long list is paged. */
+const shownWorkspaces = atom(PAGE_SIZE)
+/** The sections folded away, by name; kept, so a scenario can fold one. */
+const folded: FoldedSections = atom<Readonly<Record<string, boolean>>>('sandboxFolded', {}, { persist: 'plugin' })
 /** The last state as JSON, so a post that changes nothing draws nothing. */
 let lastJson = ''
 
@@ -73,6 +98,15 @@ async function load(): Promise<void> {
   }
 }
 
+/**
+ * The header's refresh, the view's one: the sandbox's state read again (`sandbox list`), and the
+ * setup with it (the environments, b2c's version), as the status line's refresh would.
+ */
+function refreshBoth(): void {
+  refreshSetup()
+  void act('sandbox.refresh')
+}
+
 /** `workspaceId` names the workspace of a pick or a forget, and the code version of a dropDelete. */
 async function act(name: ActionName, workspaceId?: string): Promise<void> {
   set(pending, name)
@@ -102,7 +136,7 @@ const SANDBOX_STATES: Record<SandboxStatus['sandbox']['state'], { key: SandboxMe
   unknown: { key: 'stateUnknown', tone: 'attention' }
 }
 
-/** What the upload is doing, in a word beside the owner's name. */
+/** What the upload is doing, in a pill beside the owner's name. */
 const UPLOAD_STATES: Record<UploadState, { key: SandboxMessageKey; tone: StateTone }> = {
   none: { key: 'uploadNone', tone: 'off' },
   deploying: { key: 'uploadDeploying', tone: 'busy' },
@@ -130,55 +164,63 @@ function Refusal({ refusal, locale }: { refusal: { name: ActionName; code: strin
   return <Notice tone="failed" title={w(`refused.${refusal.name}`)} detail={wordSandboxError(locale, refusal.code)} action={action} />
 }
 
-function SandboxGroup({ current, locale, ready, busy }: { current: SandboxStatus; locale: string; ready: boolean; busy: boolean }) {
+/** The sandbox's state, when it was last read, and start or stop beside it. */
+function InstancePart({ current, locale, ready, busy }: { current: SandboxStatus; locale: string; ready: boolean; busy: boolean }) {
   const w = (key: SandboxMessageKey) => t(messages, locale, key)
   const { state, following, reason, checkedAt } = current.sandbox
   const shown = following === 'start' ? { key: 'stateStarting' as const, tone: 'busy' as const } : following === 'stop' ? { key: 'stateStopping' as const, tone: 'busy' as const } : SANDBOX_STATES[state]
   const settled = ready && !following
   return (
-    <Group title={w('groupSandbox')} action={<IconButton icon="refresh" size="sm" variant="ghost" label={w('refresh')} disabled={busy} onPress={() => void act('sandbox.refresh')} />}>
-      <Row justify="between" align="center" gap="sm">
-        <Row align="center" gap="sm">
-          <StateMark tone={shown.tone} label={w(shown.key)} />
-          <Text weight="medium">{w(shown.key)}</Text>
-          {checkedAt ? (
-            <Text size="sm" muted>
-              <RelativeTime at={checkedAt} format="short" />
-            </Text>
-          ) : null}
-        </Row>
-        {settled && state === 'stopped' ? (
-          <Button size="xs" variant="solid" icon="play" disabled={busy} onPress={() => void act('sandbox.start')}>
-            {w('start')}
-          </Button>
-        ) : settled && state === 'started' ? (
-          <Button size="xs" variant="outline" icon="stop" disabled={busy} onPress={() => void act('sandbox.stop')}>
-            {w('stop')}
-          </Button>
-        ) : null}
-      </Row>
+    <Section title={w('groupSandbox')} {...folding(folded, 'instance')}>
+      <Control label={w('stateLabel')} beside>
+        <StateBadge tone={shown.tone}>{w(shown.key)}</StateBadge>
+      </Control>
+      {checkedAt ? (
+        <Control label={w('checkedLabel')} beside>
+          <Text truncate>
+            <RelativeTime at={checkedAt} format="short" />
+          </Text>
+        </Control>
+      ) : null}
       {state === 'unknown' && reason && ready ? (
         <NoticeLine tone="attention" text={wordSandboxError(locale, reason)} action={{ label: w('retry'), icon: 'refresh', disabled: busy, onPress: () => void act('sandbox.refresh') }} />
       ) : null}
-    </Group>
+      {settled && state === 'stopped' ? (
+        <Actions>
+          <Button size="xs" variant="solid" icon="play" disabled={busy} onPress={() => void act('sandbox.start')}>
+            {w('start')}
+          </Button>
+        </Actions>
+      ) : settled && state === 'started' ? (
+        <Actions>
+          <Button size="xs" variant="outline" icon="stop" disabled={busy} onPress={() => void act('sandbox.stop')}>
+            {w('stop')}
+          </Button>
+        </Actions>
+      ) : null}
+    </Section>
   )
 }
 
-/** When the owner last uploaded, or deployed, in one muted line. */
-function OwnerTimes({ current, locale }: { current: SandboxStatus; locale: string }) {
+/** The owner's code version and when it last uploaded, or deployed, in one muted line. */
+function ownerLine(current: SandboxStatus, locale: string): OrcaNode {
   const w = (key: SandboxMessageKey, vars?: Record<string, string | number>) => t(messages, locale, key, vars)
-  const { lastUploadAt, lastDeployAt, files } = current.upload
+  const { codeVersion, lastUploadAt, lastDeployAt, files } = current.upload
   const at = lastUploadAt ?? lastDeployAt
-  if (!at) return null
+  if (!codeVersion && !at) return undefined
   return (
     <Text size="sm" muted truncate>
-      {lastUploadAt ? w('lastUpload') : w('lastDeploy')} <RelativeTime at={at} format="short" />
-      {files > 0 ? ` · ${w('files', { count: files })}` : ''}
+      {codeVersion ? <Code>{codeVersion}</Code> : null}
+      {codeVersion && at ? ' · ' : ''}
+      {at ? (lastUploadAt ? w('lastUpload') : w('lastDeploy')) : ''}
+      {at ? ' ' : ''}
+      {at ? <RelativeTime at={at} format="short" /> : null}
+      {at && files > 0 ? ` · ${w('files', { count: files })}` : ''}
     </Text>
   )
 }
 
-/** The workspace that uploads: its row, its state, what went wrong, and its actions. */
+/** The workspace that uploads: its row with its state and its actions, then what went wrong. */
 function Owner({ current, workspace, locale, ready, busy }: { current: SandboxStatus; workspace: SandboxWorkspace | null; locale: string; ready: boolean; busy: boolean }) {
   const w = (key: SandboxMessageKey) => t(messages, locale, key)
   const { upload } = current
@@ -190,23 +232,15 @@ function Owner({ current, workspace, locale, ready, busy }: { current: SandboxSt
   // Reloading activates the version: only one whose last full deploy ended, while it is watched.
   const reloadable = upload.deployed && (upload.state === 'watching' || upload.state === 'uploading')
   const deploy: NoticeAction = { label: w('deployAgain'), icon: 'upload', disabled: busy || !ready, onPress: () => void act('sandbox.deploy') }
+  const actions: IconAction[] = []
+  // A failure's notice holds the deploy, its one fix: the row does not offer it twice.
+  if (!failed) actions.push({ icon: 'upload', label: w('deployAgain'), disabled: busy || deploying || !ready, onPress: () => void act('sandbox.deploy') })
+  if (reloadable) actions.push({ icon: 'refresh', label: upload.reloading ? w('reloading') : w('reload'), disabled: busy || upload.reloading || !ready, onPress: () => void act('sandbox.reload') })
+  // A lost workspace's notice holds the release.
+  if (!lost) actions.push({ icon: 'stop', label: w('release'), disabled: busy, onPress: () => void act('sandbox.release') })
   return (
     <Stack gap="xs">
-      <ListRow
-        tone={shown.tone}
-        title={upload.workspaceName ?? workspace?.name ?? ''}
-        detail={
-          upload.codeVersion ? (
-            <Text size="sm" muted truncate>
-              <Code>{upload.codeVersion}</Code>
-            </Text>
-          ) : undefined
-        }
-        note={w(shown.key)}
-        noteTone={shown.tone}
-        current
-      />
-      <OwnerTimes current={current} locale={locale} />
+      <RichRow title={upload.workspaceName ?? workspace?.name ?? ''} subtitle={ownerLine(current, locale)} pills={[{ label: w(shown.key), tone: shown.tone }]} actions={actions} current />
       {lost ? (
         <Notice tone="attention" title={w('uploadNotFound')} detail={wordSandboxError(locale, upload.reason ?? 'action_failed')} action={{ label: w('release'), icon: 'stop', disabled: busy, onPress: () => void act('sandbox.release') }} />
       ) : needed ? (
@@ -215,157 +249,165 @@ function Owner({ current, workspace, locale, ready, busy }: { current: SandboxSt
         <Notice tone="failed" title={w('failedTitle')} detail={wordSandboxError(locale, upload.reason ?? 'action_failed')} action={deploy} />
       ) : null}
       {upload.restored && (upload.state === 'watching' || upload.state === 'uploading') ? <NoticeLine tone="attention" text={w('restoredHint')} /> : null}
-      <Actions>
-        {failed ? null : (
-          <Button size="xs" variant="outline" icon="upload" disabled={busy || deploying || !ready} onPress={() => void act('sandbox.deploy')}>
-            {w('deployAgain')}
-          </Button>
-        )}
-        {reloadable ? (
-          <Button size="xs" variant="outline" icon="refresh" disabled={busy || upload.reloading || !ready} onPress={() => void act('sandbox.reload')}>
-            {upload.reloading ? w('reloading') : w('reload')}
-          </Button>
-        ) : null}
-        {lost ? null : (
-          <Button size="xs" variant="outline" icon="stop" disabled={busy} onPress={() => void act('sandbox.release')}>
-            {w('release')}
-          </Button>
-        )}
-      </Actions>
     </Stack>
   )
 }
 
 /**
- * Any other workspace: its name, its branch, and a button to make it the one that uploads, which
- * asks once more before it deploys. A workspace on another machine is listed, never picked.
+ * Any other workspace: its name, its branch, and an action to make it the one that uploads, which
+ * asks once more, beside it, before it deploys. A workspace on another machine is listed, never
+ * picked.
  */
 function OtherRow({ workspace, locale, ready, busy }: { workspace: SandboxWorkspace; locale: string; ready: boolean; busy: boolean }) {
   const w = (key: SandboxMessageKey, vars?: Record<string, string | number>) => t(messages, locale, key, vars)
+  const branch = workspace.branch ?? undefined
+  if (!workspace.local) return <RichRow title={workspace.name} subtitle={branch} pills={[{ label: w('noteRemote'), tone: 'off' }]} />
   const confirming = read(chosen) === workspace.id
-  if (!workspace.local) return <ListRow tone="off" title={workspace.name} detail={workspace.branch ?? undefined} note={w('noteRemote')} />
-  const actions = confirming ? (
-    <Row align="center" gap="xs">
-      <Button size="xs" variant="solid" icon="upload" disabled={busy || !ready} onPress={() => void act('sandbox.pick', workspace.id)}>
-        {w('uploadFromThis')}
-      </Button>
-      <IconButton icon="close" size="xs" variant="ghost" label={w('cancel')} onPress={() => set(chosen, null)} />
-    </Row>
-  ) : (
-    <Button size="xs" variant="outline" disabled={busy || !ready} tooltip={w('useTooltip', { name: workspace.name })} onPress={() => set(chosen, workspace.id)}>
-      {w('use')}
-    </Button>
-  )
-  return <ListRow tone="off" title={workspace.name} detail={workspace.branch ?? undefined} current={confirming} actions={actions} />
-}
-
-/** Local ones first, then those on another machine; by name within each. */
-function ordered(list: readonly SandboxWorkspace[]): SandboxWorkspace[] {
-  return [...list].sort((a, b) => Number(!a.local) - Number(!b.local) || a.name.localeCompare(b.name))
-}
-
-function WorkspacesGroup({ current, locale, ready, busy }: { current: SandboxStatus; locale: string; ready: boolean; busy: boolean }) {
-  const w = (key: SandboxMessageKey, vars?: Record<string, string | number>) => t(messages, locale, key, vars)
-  const owner = current.upload.workspaceId ? (current.workspaces.find((workspace) => workspace.id === current.upload.workspaceId) ?? null) : null
-  const others = current.workspaces.filter((workspace) => workspace.id !== current.upload.workspaceId)
-  const inProject = ordered(others.filter((workspace) => workspace.inProject))
-  const elsewhere = ordered(others.filter((workspace) => !workspace.inProject))
-  const rows = (list: readonly SandboxWorkspace[], shown: number) => list.slice(0, shown).map((workspace) => <OtherRow key={workspace.id} workspace={workspace} locale={locale} ready={ready} busy={busy} />)
-  const more = (left: number) => w('showMore', { count: left })
-  const capped = (left: number) => w('notShown', { count: left })
-  const inProjectShown = read(shownInProject)
-  const elsewhereShown = read(shownElsewhere)
+  const row = <RichRow title={workspace.name} subtitle={branch} current={confirming} actions={confirming ? [] : [{ icon: 'upload', label: w('useTooltip', { name: workspace.name }), disabled: busy || !ready, onPress: () => set(chosen, workspace.id) }]} />
+  if (!confirming) return row
   return (
-    <Group title={w('groupWorkspaces')}>
-      {current.upload.workspaceId ? (
-        <Owner current={current} workspace={owner} locale={locale} ready={ready} busy={busy} />
-      ) : current.workspaces.length > 0 ? (
-        <NoticeLine tone="off" text={w('noOwner')} />
-      ) : null}
-      {current.workspaces.length === 0 ? <Empty title={w('noWorkspacesTitle')} guidance={w('noWorkspacesGuidance')} icon="folder" /> : rows(inProject, inProjectShown)}
-      <ShowMore shown={inProjectShown} total={inProject.length} label={more} capped={capped} onPress={() => set(shownInProject, inProjectShown + PAGE_SIZE)} />
-      {elsewhere.length > 0 ? (
-        <Collapsible title={w('otherProjects', { count: elsewhere.length })}>
-          <Stack gap="xs">
-            {rows(elsewhere, elsewhereShown)}
-            <ShowMore shown={elsewhereShown} total={elsewhere.length} label={more} capped={capped} onPress={() => set(shownElsewhere, elsewhereShown + PAGE_SIZE)} />
-          </Stack>
-        </Collapsible>
-      ) : null}
+    <Stack gap="xs">
+      {row}
+      <Actions>
+        <Button size="xs" variant="solid" icon="upload" disabled={busy || !ready} onPress={() => void act('sandbox.pick', workspace.id)}>
+          {w('uploadFromThis')}
+        </Button>
+        <Button size="xs" variant="ghost" icon="close" onPress={() => set(chosen, null)}>
+          {w('cancel')}
+        </Button>
+      </Actions>
+    </Stack>
+  )
+}
+
+/** The project in use first, then local ones before those on another machine; by name within each. */
+function ordered(list: readonly SandboxWorkspace[]): SandboxWorkspace[] {
+  return [...list].sort((a, b) => Number(!a.inProject) - Number(!b.inProject) || Number(!a.local) - Number(!b.local) || a.name.localeCompare(b.name))
+}
+
+/** The workspaces of the projects with a configuration file, the owner first. */
+function WorkspacesPart({ current, locale, ready, busy }: { current: SandboxStatus; locale: string; ready: boolean; busy: boolean }) {
+  const w = (key: SandboxMessageKey, vars?: Record<string, string | number>) => t(messages, locale, key, vars)
+  const ownerId = current.upload.workspaceId
+  const owner = ownerId ? (current.workspaces.find((workspace) => workspace.id === ownerId) ?? null) : null
+  const others = ordered(current.workspaces.filter((workspace) => workspace.id !== ownerId && workspace.configured))
+  const shown = read(shownWorkspaces)
+  const count = others.length + (ownerId ? 1 : 0)
+  return (
+    <Section title={w('groupWorkspaces')} count={count} {...folding(folded, 'workspaces')}>
+      {ownerId ? <Owner current={current} workspace={owner} locale={locale} ready={ready} busy={busy} /> : others.length > 0 ? <NoticeLine tone="off" text={w('noOwner')} /> : null}
+      {count === 0 ? (
+        <Empty title={w('noWorkspacesTitle')} guidance={w(current.workspaces.length === 0 ? 'noWorkspacesGuidance' : 'noConfiguredGuidance')} icon="folder" />
+      ) : (
+        others.slice(0, shown).map((workspace) => <OtherRow key={workspace.id} workspace={workspace} locale={locale} ready={ready} busy={busy} />)
+      )}
+      <ShowMore
+        shown={shown}
+        total={others.length}
+        label={(left) => w('showMore', { count: left })}
+        capped={(left) => w('notShown', { count: left })}
+        onPress={() => set(shownWorkspaces, shown + PAGE_SIZE)}
+      />
       {current.pendingDeletes > 0 ? <NoticeLine tone="off" text={w('pendingDeletes', { count: current.pendingDeletes })} /> : null}
-    </Group>
+    </Section>
+  )
+}
+
+/** The confirming button of a choice made by pressing a row, and its *Cancel*. */
+function Confirm({ label, icon, disabled, onConfirm, onCancel, locale }: { label: string; icon: 'delete' | 'close'; disabled: boolean; onConfirm: () => void; onCancel: () => void; locale: string }) {
+  return (
+    <Actions>
+      <Button size="xs" variant="solid" icon={icon} disabled={disabled} onPress={onConfirm}>
+        {label}
+      </Button>
+      <Button size="xs" variant="ghost" icon="close" onPress={onCancel}>
+        {t(messages, locale, 'cancel')}
+      </Button>
+    </Actions>
+  )
+}
+
+/** The line under a list of `MAX_ROWS` that says how many more were not drawn. */
+function NotShown({ total, locale }: { total: number; locale: string }) {
+  if (total <= MAX_ROWS) return null
+  return (
+    <Text size="sm" muted>
+      {t(messages, locale, 'notShown', { count: total - MAX_ROWS })}
+    </Text>
   )
 }
 
 /**
- * Versions of workspaces no longer listed: deleted only by a press on its button, then on the
- * confirming one. One whose project is hidden from the sidebar (or may be) has no button: the
- * list may leave its workspace out.
+ * Versions of workspaces no longer listed: deleted only by its row's delete, a named icon at the
+ * row's end, then the confirming button under the list. One whose project is hidden from the
+ * sidebar (or may be) has no delete, its pill saying why: the list may leave its workspace out.
+ * Nothing leads a row, so every name starts at one place.
  */
-function LeftoversGroup({ current, locale, ready, busy }: { current: SandboxStatus; locale: string; ready: boolean; busy: boolean }) {
-  const w = (key: SandboxMessageKey) => t(messages, locale, key)
+function LeftoversPart({ current, locale, ready, busy }: { current: SandboxStatus; locale: string; ready: boolean; busy: boolean }) {
+  const w = (key: SandboxMessageKey, vars?: Record<string, string | number>) => t(messages, locale, key, vars)
   if (current.leftovers.length === 0) return null
   const picked = read(chosenLeftover)
+  const chosenRow = current.leftovers.find((leftover) => leftover.workspaceId === picked && leftover.checkable) ?? null
   return (
-    <Group title={w('groupLeftovers')}>
-      {current.leftovers.slice(0, MAX_ROWS).map((leftover) => {
-        if (!leftover.checkable) return <ListRow key={leftover.workspaceId} tone="off" title={leftover.codeVersion} note={w('noteHiddenProject')} />
-        const confirming = picked === leftover.workspaceId
-        const actions = confirming ? (
-          <Row align="center" gap="xs">
-            <Button size="xs" variant="solid" icon="delete" disabled={busy || !ready} onPress={() => void act('sandbox.forget', leftover.workspaceId)}>
-              {w('deleteVersion')}
-            </Button>
-            <IconButton icon="close" size="xs" variant="ghost" label={w('cancel')} onPress={() => set(chosenLeftover, null)} />
-          </Row>
-        ) : (
-          <IconButton icon="delete" size="xs" variant="ghost" label={w('deleteVersion')} disabled={busy || !ready} onPress={() => set(chosenLeftover, leftover.workspaceId)} />
-        )
-        return <ListRow key={leftover.workspaceId} tone={confirming ? 'attention' : 'off'} title={leftover.codeVersion} note={w('noteNotListed')} current={confirming} actions={actions} />
-      })}
-      {current.leftovers.length > MAX_ROWS ? (
-        <Text size="sm" muted>
-          {t(messages, locale, 'notShown', { count: current.leftovers.length - MAX_ROWS })}
-        </Text>
+    <Section title={w('groupLeftovers')} count={current.leftovers.length} {...folding(folded, 'leftovers')}>
+      <PlainList label={w('groupLeftovers')}>
+        {current.leftovers.slice(0, MAX_ROWS).map((leftover) =>
+          leftover.checkable ? (
+            <PlainRow
+              key={leftover.workspaceId}
+              title={leftover.codeVersion}
+              pills={[{ label: w('noteNotListed'), tone: picked === leftover.workspaceId ? 'attention' : 'off' }]}
+              current={picked === leftover.workspaceId}
+              action={{ icon: 'delete', label: w('deleteTooltip', { name: leftover.codeVersion }), disabled: busy || !ready, onPress: () => set(chosenLeftover, leftover.workspaceId) }}
+            />
+          ) : (
+            <PlainRow key={leftover.workspaceId} title={leftover.codeVersion} pills={[{ label: w('noteHiddenProject'), tone: 'off' }]} />
+          )
+        )}
+      </PlainList>
+      <NotShown total={current.leftovers.length} locale={locale} />
+      {chosenRow ? (
+        <Confirm label={w('deleteVersion')} icon="delete" disabled={busy || !ready} onConfirm={() => void act('sandbox.forget', chosenRow.workspaceId)} onCancel={() => set(chosenLeftover, null)} locale={locale} />
       ) : null}
-    </Group>
+    </Section>
   )
 }
 
 /**
  * Queued versions whose workspace's dw.json is gone: never deleted with another file, so a person
- * may only forget one, by its button and then the confirming one. It may stay on its sandbox.
+ * may only forget one, by a press on its row and then on the confirming button. It may stay on its
+ * sandbox.
  */
-function StuckGroup({ current, locale, busy }: { current: SandboxStatus; locale: string; busy: boolean }) {
+function StuckPart({ current, locale, busy }: { current: SandboxStatus; locale: string; busy: boolean }) {
   const w = (key: SandboxMessageKey) => t(messages, locale, key)
   const stuck = current.stuckDeletes ?? []
   if (stuck.length === 0) return null
   const picked = read(chosenStuck)
+  const chosenVersion = stuck.includes(picked ?? '') ? picked : null
   return (
-    <Group title={w('groupStuck')}>
-      {stuck.slice(0, MAX_ROWS).map((version) => {
-        const confirming = picked === version
-        const actions = confirming ? (
-          <Row align="center" gap="xs">
-            <Button size="xs" variant="solid" icon="close" disabled={busy} onPress={() => void act('sandbox.dropDelete', version)}>
-              {w('forgetVersion')}
-            </Button>
-            <IconButton icon="close" size="xs" variant="ghost" label={w('cancel')} onPress={() => set(chosenStuck, null)} />
-          </Row>
-        ) : (
-          <IconButton icon="close" size="xs" variant="ghost" label={w('forgetVersion')} disabled={busy} onPress={() => set(chosenStuck, version)} />
-        )
-        return <ListRow key={version} tone="attention" title={version} note={w('noteConfigGone')} current={confirming} actions={actions} />
-      })}
-      {stuck.length > MAX_ROWS ? (
+    <Section title={w('groupStuck')} count={stuck.length} {...folding(folded, 'stuck')}>
+      <PlainList label={w('groupStuck')}>
+        {stuck.slice(0, MAX_ROWS).map((version) => (
+          <PlainRow
+            key={version}
+            icon="close"
+            title={version}
+            pills={[{ label: w('noteConfigGone'), tone: 'attention' }]}
+            current={picked === version}
+            disabled={busy}
+            onPress={() => set(chosenStuck, version)}
+          />
+        ))}
+      </PlainList>
+      <NotShown total={stuck.length} locale={locale} />
+      {chosenVersion !== null ? (
+        <Confirm label={w('forgetVersion')} icon="close" disabled={busy} onConfirm={() => void act('sandbox.dropDelete', chosenVersion)} onCancel={() => set(chosenStuck, null)} locale={locale} />
+      ) : (
         <Text size="sm" muted>
-          {t(messages, locale, 'notShown', { count: stuck.length - MAX_ROWS })}
+          {w('stuckGuidance')}
         </Text>
-      ) : null}
-      <Text size="sm" muted>
-        {w('stuckGuidance')}
-      </Text>
-    </Group>
+      )}
+    </Section>
   )
 }
 
@@ -391,16 +433,17 @@ export function renderSandbox(locale: string): OrcaNode {
   const refusal = read(refused)
   const problem = current.problem
   return (
-    <Stack gap="md">
+    <Stack gap={VIEW_GAP}>
+      <ViewHeader title={w('title')} actions={[{ icon: 'refresh', label: w('refresh'), disabled: busy, onPress: refreshBoth }]} />
       {refusal ? <Refusal refusal={refusal} locale={locale} /> : null}
       {!ready ? <NoticeLine tone="attention" text={w('notReady')} action={{ label: w('openSetup'), icon: 'settings', onPress: openSetup }} /> : null}
       {ready && problem && problem.action !== 'status' ? (
         <Notice tone="attention" title={w(`problem.${problem.action}`)} detail={wordSandboxError(locale, problem.code)} action={problemFix(problem.action, locale, busy)} />
       ) : null}
-      <SandboxGroup current={current} locale={locale} ready={ready} busy={busy} />
-      <WorkspacesGroup current={current} locale={locale} ready={ready} busy={busy} />
-      <LeftoversGroup current={current} locale={locale} ready={ready} busy={busy} />
-      <StuckGroup current={current} locale={locale} busy={busy} />
+      <InstancePart current={current} locale={locale} ready={ready} busy={busy} />
+      <WorkspacesPart current={current} locale={locale} ready={ready} busy={busy} />
+      <LeftoversPart current={current} locale={locale} ready={ready} busy={busy} />
+      <StuckPart current={current} locale={locale} busy={busy} />
     </Stack>
   )
 }
@@ -411,6 +454,7 @@ export const section: PanelSection = {
   title: (locale) => t(messages, locale, 'title'),
   delivered: true,
   hasView: true,
+  refreshes: true,
   setup(ctx: PanelContext) {
     lastJson = ''
     ctx.subscriptions.push(plugin.on('sandbox.changed', (next) => keepStatus(next)))
@@ -422,8 +466,7 @@ export const section: PanelSection = {
 
 /** Closes what is open in the view: the pages of workspaces drawn and any choice waiting to be confirmed. */
 export function resetSandboxView(): void {
-  set(shownInProject, PAGE_SIZE)
-  set(shownElsewhere, PAGE_SIZE)
+  set(shownWorkspaces, PAGE_SIZE)
   set(chosen, null)
   set(chosenLeftover, null)
   set(chosenStuck, null)

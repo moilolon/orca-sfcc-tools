@@ -10,10 +10,9 @@ import { posix, win32 } from 'node:path'
 import type { RoleState } from '../../core/instances'
 import type { Disposable, PieceContext, Workspace, WorkerPiece } from '../../core/piece'
 import { createBreakpoints, BreakpointsError, normalizePath, type BreakpointFile } from './breakpoints'
-import { byCartridge, isScriptPath, scriptFiles, type ReadDir } from './files'
+import { isScriptPath, scriptFiles, type ReadDir } from './files'
 import { plainRead } from './inspect'
 import { remapLines, textLines } from './line-diff'
-import { readSource, SourceError, type SourceFileSystem } from './source'
 import { messages } from './i18n'
 import type { DebuggerFileState, DebuggerHoverValue, DebuggerState, DebugWorkspaceState, StepKind, Variable } from './protocol'
 import { createSession, SessionError, type SessionSnapshot } from './session'
@@ -25,9 +24,9 @@ import { debugWorkspace, isLocal, openFile } from './workspace'
 const UNCLEAN_KEY = 'unclean'
 /** Panel posts are at most this often: state changes in between are folded into one. */
 const COALESCE_MS = 200
-/** How long the list of a workspace's scripts is reused before it is read again. */
+/** How long the walk of a workspace's scripts is reused before it is read again. */
 const FILES_TTL_MS = 30_000
-/** Workspaces whose lists of scripts are kept at once (the debugged one and the editors' ones). */
+/** Workspaces whose walks of scripts are kept at once (the debugged one and the editors' ones). */
 const FILES_KEPT = 4
 /** What the editor's hover is sent of a value at most, once masked. */
 export const HOVER_MAX_TEXT = 1_000
@@ -73,8 +72,6 @@ export type DebuggerOptions = {
   readDir?: ReadDir
   /** How a file is opened at a line; default src/core/open-file.ts. */
   openFile?: OpenFile
-  /** How a script's lines are read for its source view; default the local disk. */
-  sourceFs?: SourceFileSystem
   /** How a saved file's text before the save is read, to move its breakpoints; default the local disk. */
   readText?: (file: string) => Promise<string | null>
   /** How long, and how often, the file is looked at for a save's text before its breakpoints move. */
@@ -85,7 +82,7 @@ export type DebuggerOptions = {
 const STEP_KINDS: readonly StepKind[] = ['continue', 'over', 'in', 'out']
 
 function codeOf(error: unknown): string {
-  if (error instanceof DebuggerError || error instanceof SessionError || error instanceof BreakpointsError || error instanceof DapError || error instanceof SourceError) return error.code
+  if (error instanceof DebuggerError || error instanceof SessionError || error instanceof BreakpointsError || error instanceof DapError) return error.code
   if (error && typeof error === 'object' && 'code' in error && typeof (error as { code: unknown }).code === 'string') return (error as { code: string }).code
   return 'action_failed'
 }
@@ -565,30 +562,6 @@ export function activateDebugger(ctx: PieceContext, options: DebuggerOptions = {
         await breakpoints.clear(workspace.id)
         for (const file of before) await synced(workspace.id, { path: file.path, lines: [] })
         return current()
-      })
-    ),
-    ctx.orca.panels.handle('debugger.scripts', () =>
-      guarded(async () => {
-        const workspace = await localWorkspace()
-        const all = await scriptsOf(workspace)
-        return {
-          cartridges: byCartridge(all.files, all.cartridges).map(({ path, files }) => ({ name: path.slice(path.lastIndexOf('/') + 1) || workspace.name, path, files })),
-          truncated: all.truncated
-        }
-      })
-    ),
-    ctx.orca.panels.handle('debugger.source', (input) =>
-      guarded(async () => {
-        const workspace = await localWorkspace()
-        const path = normalizePath(input?.path)
-        // Only a script the walk of the cartridges found: never any other file of the workspace.
-        if (!path || !(await scriptsOf(workspace)).files.includes(path)) throw new DebuggerError('invalid_path')
-        const { lines, truncated } = await readSource(workspace.path, path, options.sourceFs)
-        // Masked like anything else the panel shows, joined so it is masked once.
-        let masked = lines.length === 0 ? [] : (await ctx.b2c.mask(lines.join('\n'))).split('\n')
-        // Lines must keep their numbers: should masking ever join two, each is masked alone.
-        if (masked.length !== lines.length) masked = await Promise.all(lines.map((line) => ctx.b2c.mask(line)))
-        return { path, lines: masked, truncated }
       })
     ),
     // Observed only: never changes or refuses the save; waits at most REMAP_HOOK_MS for the read.

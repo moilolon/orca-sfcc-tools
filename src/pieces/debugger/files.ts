@@ -58,22 +58,6 @@ export async function scriptFiles(root: string, readDir: ReadDir = defaultReadDi
   return { files, truncated, cartridges }
 }
 
-/** The script files grouped by the cartridge that holds them; a cartridge with none is left out. */
-export function byCartridge(files: readonly string[], cartridges: readonly string[]): { path: string; files: string[] }[] {
-  // The longest cartridge path that holds a file wins, so a cartridge's files are only its own.
-  const roots = [...cartridges].sort((a, b) => b.length - a.length)
-  const groups = new Map<string, string[]>()
-  for (const file of files) {
-    const root = roots.find((path) => path === '' || file.startsWith(`${path}/`))
-    if (root === undefined) continue
-    const list = groups.get(root) ?? []
-    list.push(file)
-    groups.set(root, list)
-  }
-  return cartridges.filter((path) => groups.has(path)).map((path) => ({ path, files: groups.get(path) ?? [] }))
-}
-
-
 /**
  * Whether a path (relative to the workspace, `/` between its parts) is a script a breakpoint can go
  * in: a `.js` or `.ds` file inside one of `cartridges` (as `scriptFiles` found them), within the

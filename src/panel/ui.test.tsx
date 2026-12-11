@@ -1,6 +1,8 @@
 // The building blocks of the panel: what each one draws, with Orca's own components only, and
 // that Orca would drop none of their props.
-import { atom, Button, Code, derived, read, RelativeTime, Select, set, Stack, Text, type Gap, type OrcaNode } from 'orca'
+import { atom, Button, derived, read, RelativeTime, Select, set, Stack, Text, type Gap, type OrcaNode } from 'orca'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, relative, sep } from 'node:path'
 import { afterEach, assert, mount, test, type TestPanel } from 'orca/testing'
 import { LABEL_MAX_CHARS, treeCost, VIEW_BUDGET } from './panel'
 import {
@@ -17,9 +19,6 @@ import {
   labelColumnWidth,
   labelTextWidth,
   longestWord,
-  Group,
-  LabelledRow,
-  ListRow,
   MaskedText,
   memo,
   MARK_WIDTH,
@@ -44,11 +43,14 @@ import {
   StateBadge,
   StateMark,
   TextField,
+  TITLE_MIN_PX,
   TONES,
   VIEW_GAP,
   ViewHeader,
   type StateTone
 } from './ui'
+import * as ui from './ui'
+import { row as rowOf } from './testing'
 
 let panel: TestPanel | undefined
 afterEach(() => panel?.unmount())
@@ -109,38 +111,6 @@ test('StateMark is a dot, a hollow ring when off, a spinner while busy, Orca’s
   assert.equal(spinner?.props.labelHidden, true)
 })
 
-test('LabelledRow puts the label on the left and the value on the right, cutting a long text', async () => {
-  let shown = await draw(() => <LabelledRow label="Version">ws-feature-cart</LabelledRow>)
-  const row = shown.find({ type: 'Row' })
-  assert.equal(row?.props.justify, 'between')
-  const texts = shown.findAll({ type: 'Text' })
-  assert.deepEqual(texts.map((item) => item.text), ['Version', 'ws-feature-cart'])
-  assert.equal(texts[0].props.muted, true)
-  assert.ok(texts.every((item) => item.props.truncate === true))
-  shown.unmount()
-  // A badge as the value is drawn as given.
-  shown = await draw(() => (
-    <LabelledRow label="Sandbox">
-      <StateBadge tone="ok">Started</StateBadge>
-    </LabelledRow>
-  ))
-  assert.equal(shown.find({ type: 'Badge' })?.text, 'Started')
-})
-
-test('Group has a small title, an optional action beside it, and its rows under it; no card', async () => {
-  const shown = await draw(() => (
-    <Group title="Workspaces" action={<Button size="xs">Add</Button>}>
-      <Text>main</Text>
-    </Group>
-  ))
-  const title = shown.find({ text: 'Workspaces' })
-  assert.equal(title?.props.weight, 'semibold')
-  assert.equal(title?.props.size, 'sm')
-  assert.ok(shown.find({ role: 'button', text: 'Add' }))
-  assert.ok(shown.find({ text: 'main' }))
-  assert.equal(shown.find({ type: 'Card' }), null)
-})
-
 test('Actions lays its buttons side by side and wraps them when narrow', async () => {
   const shown = await draw(() => (
     <Actions>
@@ -177,73 +147,6 @@ test('ErrorState says what failed and why, and retries only when given a way to'
   // Without a retry, no button.
   shown = await draw(() => <ErrorState title="Failed" message="Why" />)
   assert.equal(shown.find({ role: 'button' }), null)
-})
-
-test('ListRow leads with a state mark and ends with a short note', async () => {
-  let shown = await draw(() => <ListRow tone="busy" title="feature-cart" note="uploading…" noteTone="busy" current />)
-  // The spinner is named by the note, which says the same.
-  assert.equal(shown.find({ type: 'Spinner' })?.props.label, 'uploading…')
-  const name = shown.find({ text: 'feature-cart' })
-  assert.equal(name?.props.weight, 'semibold')
-  assert.equal(name?.props.truncate, true)
-  assert.equal(shown.find({ text: 'uploading…' })?.props.tone, 'accent')
-  shown.unmount()
-  shown = await draw(() => <ListRow tone="off" title="main" note="idle" />)
-  assert.equal(shown.findAll({ type: 'Box' }).find((box) => box.props.width === 10)?.props.border, true)
-  assert.equal(shown.find({ text: 'main' })?.props.weight, 'regular')
-  assert.equal(shown.find({ text: 'idle' })?.props.muted, true)
-  shown.unmount()
-  shown = await draw(() => <ListRow tone="ok" title="main" />)
-  assert.deepEqual(shown.findAll({ type: 'Text' }).map((item) => item.text), ['main'])
-})
-
-test('ListRow opens its item when given a press action, through a link on its name', async () => {
-  let opened = 0
-  let shown = await draw(() => <ListRow tone="failed" title="TypeError in a script" note="3×" noteTone="failed" onPress={() => opened++} />)
-  const link = shown.find({ type: 'Link' })
-  assert.equal(link?.text, 'TypeError in a script')
-  await shown.press({ type: 'Link' })
-  assert.equal(opened, 1)
-  shown.unmount()
-  // Without one, the name is plain text.
-  shown = await draw(() => <ListRow tone="failed" title="TypeError in a script" />)
-  assert.equal(shown.find({ type: 'Link' }), null)
-})
-
-test('ListRow takes a second line, as a muted text or as given, and its own buttons after the note', async () => {
-  let pressed = 0
-  let shown = await draw(() => <ListRow tone="off" title="checkout-fix" detail="bugfix/checkout-total" note="idle" actions={<Button size="xs" onPress={() => pressed++}>Use</Button>} />)
-  const detail = shown.find({ text: 'bugfix/checkout-total' })
-  assert.equal(detail?.props.muted, true)
-  assert.equal(detail?.props.truncate, true)
-  await shown.press({ type: 'Button', text: 'Use' })
-  assert.equal(pressed, 1)
-  shown.unmount()
-  shown = await draw(() => (
-    <ListRow
-      tone="ok"
-      title="show()"
-      detail={
-        <Text size="sm" muted>
-          <Code>Page.js:11</Code>
-        </Text>
-      }
-    />
-  ))
-  assert.ok(shown.find({ type: 'Code', text: 'Page.js:11' }))
-  shown.unmount()
-  shown = await draw(() => (
-    <ListRow
-      tone="ok"
-      title="TypeError"
-      detail={
-        <Text size="sm" muted>
-          <RelativeTime at={Date.now() - 60_000} format="short" />
-        </Text>
-      }
-    />
-  ))
-  assert.ok(shown.find({ type: 'RelativeTime' }))
 })
 
 test('Notice is compact: an icon by its tone, a short title, one line, and one button', async () => {
@@ -391,7 +294,18 @@ test('ViewHeader holds a title, a muted subtitle under it, both cut, and its act
   assert.equal(shown.find({ type: 'IconButton' }), null)
 })
 
-test('RichRow: a mark, a link title with its pills on its line, a muted subtitle, and its actions as named icons', async () => {
+/** The types of a node's children, in order. */
+function childTypes(node: unknown): unknown[] | undefined {
+  return node && typeof node === 'object' && 'children' in node ? (node as { children?: unknown[] }).children?.map((child) => (typeof child === 'object' && child ? (child as { type: string }).type : child)) : undefined
+}
+
+/** The child of a node at `index`, or undefined. */
+function childOf(node: unknown, index: number): { type: string; props?: Record<string, unknown>; children?: unknown[] } | undefined {
+  const child = node && typeof node === 'object' && 'children' in node ? (node as { children?: unknown[] }).children?.[index] : undefined
+  return child && typeof child === 'object' ? (child as { type: string; props?: Record<string, unknown>; children?: unknown[] }) : undefined
+}
+
+test('RichRow: a mark, a list item that opens it with its title and pills on one line, a muted subtitle, and its actions as named icons', async () => {
   const pressed: string[] = []
   let shown = await draw(() => (
     <RichRow
@@ -413,14 +327,23 @@ test('RichRow: a mark, a link title with its pills on its line, a muted subtitle
   assert.ok(row && typeof row === 'object' && row.type === 'Row', 'one row')
   const mark = row.children?.[0]
   assert.ok(mark && typeof mark === 'object' && mark.type === 'Box' && mark.props?.width === MARK_WIDTH, 'it leads with a state mark')
-  assert.ok(shown.find({ type: 'Link', text: 'CartHelpers.js' }), 'the title is a link')
-  // The title and its pills share a line, the pills at its right, held together; when they do not
-  // fit, the line wraps, so the title is never cut and the pills go under it as one.
-  const body = row.children?.[1]
-  assert.ok(body && typeof body === 'object' && body.type === 'Box', 'then its body')
-  const line = body.children?.[0]
-  assert.ok(line && typeof line === 'object' && line.type === 'Row' && line.props?.justify === 'between' && line.props?.wrap === true, 'a line for the title and its pills')
-  assert.deepEqual(line.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Text', 'Row'])
+  // No link: Orca draws one as a button, whose wrapped lines the browser centres. The row's list
+  // item is what opens it, left-aligned as every list item is.
+  assert.equal(shown.find({ type: 'Link' }), null, 'the title is no link')
+  assert.ok(shown.find(rowOf('CartHelpers.js'))?.props.onPress, 'its list item opens it')
+  // The title and its pills share a line, the pills at its right, held together; the title keeps
+  // TITLE_MIN_PX beside them and grows to the rest, so a long title wraps beside them, and only a
+  // line narrower than that puts them under it, as one. The title is never cut.
+  const body = childOf(row, 1)
+  assert.ok(body?.type === 'Box', 'then its body')
+  assert.deepEqual(childTypes(body), ['List'])
+  const item = childOf(childOf(body, 0), 0)
+  assert.equal(item?.type, 'ListItem')
+  assert.deepEqual(childTypes(item), ['Row', 'Text'], 'the title’s line, then the subtitle under it')
+  const line = childOf(item, 0)
+  assert.ok(line?.props?.wrap === true && line.props.align === 'start', 'a line for the title and its pills, at the top of the title')
+  assert.deepEqual(childTypes(line), ['Box', 'Row'])
+  assert.deepEqual([childOf(line, 0)?.props?.width, childOf(line, 0)?.props?.grow], [TITLE_MIN_PX, true])
   assert.equal(shown.find({ type: 'Text', text: 'CartHelpers.js' })?.props.truncate, undefined, 'the title wraps, never cut')
   const subtitle = shown.find({ type: 'Text', text: 'app_custom/cartridge/scripts/helpers' })
   assert.equal(subtitle?.props.muted, true)
@@ -430,11 +353,12 @@ test('RichRow: a mark, a link title with its pills on its line, a muted subtitle
     ['new', 'warning']
   ])
   assert.deepEqual(shown.findAll({ type: 'IconButton' }).map((item) => item.label), ['Deploy', 'Forget'])
-  await shown.press({ type: 'Link', text: 'CartHelpers.js' })
+  await shown.press(rowOf('CartHelpers.js'))
   await shown.press({ role: 'button', label: 'Forget' })
   assert.deepEqual(pressed, ['open', 'forget'])
   shown.unmount()
-  // Without a press, the title is plain text; a subtitle may be any node, drawn as given.
+  // Without a press, the list item opens nothing; current, it is tinted and its title bold; a
+  // subtitle may be any node, drawn as given.
   shown = await draw(() => (
     <RichRow
       lead={{ tone: 'ok' }}
@@ -447,7 +371,7 @@ test('RichRow: a mark, a link title with its pills on its line, a muted subtitle
       }
     />
   ))
-  assert.equal(shown.find({ type: 'Link' }), null)
+  assert.deepEqual([shown.find(rowOf('main'))?.props.onPress, shown.find(rowOf('main'))?.props.current], [undefined, true])
   assert.equal(shown.find({ type: 'Text', text: 'main' })?.props.weight, 'semibold')
   assert.ok(shown.find({ type: 'RelativeTime' }))
   shown.unmount()
@@ -458,10 +382,9 @@ test('RichRow: a mark, a link title with its pills on its line, a muted subtitle
   assert.ok(one && typeof one === 'object')
   assert.deepEqual(one.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Box'])
   assert.equal(shown.find({ type: 'Spinner' }), null)
-  const oneBody = one.children?.[0]
-  const oneLine = oneBody && typeof oneBody === 'object' ? oneBody.children?.[0] : undefined
-  assert.ok(oneLine && typeof oneLine === 'object', 'a line for the title and its pill')
-  assert.deepEqual(oneLine.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Text', 'Badge'])
+  const oneLine = childOf(childOf(childOf(childOf(one, 0), 0), 0), 0)
+  assert.ok(oneLine, 'a line for the title and its pill')
+  assert.deepEqual(childTypes(oneLine), ['Box', 'Badge'])
 })
 
 test('RichRow led by an icon of its own: a named icon button that opens the item, disabled with nothing to open', async () => {
@@ -480,25 +403,72 @@ test('RichRow led by an icon of its own: a named icon button that opens the item
   assert.deepEqual([shown.find({ type: 'IconButton' })?.label, shown.find({ type: 'IconButton' })?.disabled], ['ISML', true])
 })
 
-test('PlainRow is Orca’s own list item, in its list: an icon, a title, a description and its pills', async () => {
+test('a row’s time sits on its title’s line, before its pills and held with them, in place of the line under the title', async () => {
+  const shown = await draw(() => (
+    <Stack gap="sm">
+      <RichRow title="TypeError: alpha is undefined" at={0} pills={[{ label: '4×', tone: 'attention' }]} actions={[{ icon: 'check', label: 'Mark seen', onPress: noop }]} onPress={noop} />
+      <PlainList label="Seen">
+        <PlainRow title="TypeError: gamma is undefined" at={0} pills={[{ label: '2×', tone: 'off' }]} onPress={noop} />
+      </PlainList>
+    </Stack>
+  ))
+  for (const title of ['TypeError: alpha is undefined', 'TypeError: gamma is undefined']) {
+    const item = shown.find(rowOf(title))
+    assert.ok(item, title)
+    // The title's line is the item's first child: the title's box, then the time and the pill held
+    // together (the kit lists the rows that hold no wrapping line).
+    const titleText = shown.find({ type: 'Text', text: title })
+    assert.ok(titleText)
+    const line = parentOf(parentOf(titleText.path))
+    assert.equal(parentOf(line), item.path, `${title}: the title's line is in the list item`)
+    const held = shown.findAll({ type: 'Row' }).find((row) => parentOf(row.path) === line)
+    assert.ok(held, `${title}: the time and the pill held together on the title's line`)
+    const time = shown.findAll({ type: 'RelativeTime' }).find((each) => each.path.startsWith(`${item.path}/`))
+    assert.ok(time && parentOf(time.path) === held.path, `${title}: the time on the title's line`)
+    assert.deepEqual([time.props.muted, time.props.format], [true, 'short'])
+    const badge = shown.findAll({ type: 'Badge' }).find((each) => each.path.startsWith(`${item.path}/`))
+    assert.ok(badge && parentOf(badge.path) === held.path, `${title}: the pill beside it`)
+    // Nothing under the title's line: the time is in its place.
+    assert.equal(shown.findAll({ type: 'Text' }).filter((each) => parentOf(each.path) === item.path).length, 0, `${title}: no line under the title`)
+  }
+  shown.unmount()
+})
+
+/** The path of the element that holds `path`'s element. */
+function parentOf(path: string): string {
+  return path.slice(0, path.lastIndexOf('/'))
+}
+
+test('PlainRow is Orca’s own list item, in its list: an icon, its title with its pills on one line, its description under them', async () => {
   let opened = 0
   const shown = await draw(() => (
     <PlainList label="Environments">
       <PlainRow icon="warning" title="Staging" description="No usable credentials" pills={[{ label: 'Incomplete', tone: 'attention' }]} />
-      <PlainRow icon="check" title="Sandbox" pills={[{ label: 'Ready', tone: 'ok' }]} onPress={() => opened++} />
+      <PlainRow icon="check" title="Sandbox" pills={[{ label: 'Ready', tone: 'ok' }]} current onPress={() => opened++} />
     </PlainList>
   ))
   assert.equal(shown.find({ type: 'List' })?.label, 'Environments')
   const rows = shown.findAll({ type: 'ListItem' })
-  assert.deepEqual(rows.map((row) => [row.label, row.props.description, row.props.icon]), [
-    ['Staging', 'No usable credentials', 'warning'],
-    ['Sandbox', undefined, 'check']
+  // The title is drawn in the item, not as its title, which Orca cuts and puts the pills under.
+  assert.deepEqual(rows.map((row) => [row.label, row.text, row.props.icon]), [
+    [undefined, 'Staging Incomplete No usable credentials', 'warning'],
+    [undefined, 'Sandbox Ready', 'check']
   ])
+  const list = shown.tree()
+  const staging = childOf(list, 0)
+  assert.deepEqual(childTypes(staging), ['Row', 'Text'], 'the title’s line, then the description under it')
+  assert.deepEqual(childTypes(childOf(staging, 0)), ['Box', 'Badge'], 'the pill on the title’s line, at its right')
+  const description = shown.find({ type: 'Text', text: 'No usable credentials' })
+  assert.deepEqual([description?.props.muted, description?.props.truncate], [true, true])
+  assert.equal(shown.find({ type: 'Text', text: 'Staging' })?.props.truncate, undefined, 'the title wraps, never cut')
   assert.deepEqual(shown.findAll({ type: 'Badge' }).map((badge) => [badge.text, badge.props.tone]), [
     ['Incomplete', 'warning'],
     ['Ready', 'success']
   ])
-  await shown.press({ type: 'ListItem', label: 'Sandbox' })
+  // The row chosen still reads as chosen: Orca tints the item, and its title is bold.
+  assert.equal(shown.find(rowOf('Sandbox'))?.props.current, true)
+  assert.equal(shown.find({ type: 'Text', text: 'Sandbox' })?.props.weight, 'semibold')
+  await shown.press(rowOf('Sandbox'))
   assert.equal(opened, 1)
   // Orca refuses a list item outside a list: the block is always drawn in its PlainList.
   assert.deepEqual(shown.refusals, [])
@@ -799,16 +769,41 @@ async function costOf(component: () => OrcaNode): Promise<{ bytes: number; nodes
   return cost
 }
 
-test('each new block, with its longest texts, costs what it is held to: a rich row 17 nodes, a plain row 6', async () => {
+test('each new block, with its longest texts, costs what it is held to: a rich row 19 nodes, a plain row 12', async () => {
   const rich = await costOf(() => fullRichRow('one'))
   assert.equal(rich.nodes, RICH_ROW_NODES, `rich row: ${rich.nodes} nodes`)
-  // S11 measured 16 with the pills under the title; the line holding the title and its pills is one more.
-  assert.equal(RICH_ROW_NODES, 17)
+  // S11 measured 16 with a link title and the pills under it; the line holding the title and its
+  // pills is one more, and the list and list item that open the row, in place of the link, two more.
+  assert.equal(RICH_ROW_NODES, 19)
   assert.ok(rich.nodes <= RICH_ROW_MAX_NODES, `today's fullest rich row, ${rich.nodes} nodes, is within the ceiling`)
   // A plain row is drawn in its list, which costs one node of its own.
   const list = await costOf(() => <PlainList label={LONGEST_LABEL}>{fullPlainRow('one')}</PlainList>)
   assert.equal(list.nodes - 1, PLAIN_ROW_NODES, `plain row: ${list.nodes - 1} nodes`)
-  assert.equal(PLAIN_ROW_NODES, 6)
+  // S11 measured 6 for Orca's list item with its title and description as props and the pills
+  // under them; the title's line (the title in its box, the pills held together) and the
+  // description drawn in the item make it 12.
+  assert.equal(PLAIN_ROW_NODES, 12)
+  // A row with an action of its own, with two pills and a time: the action takes the description's
+  // place, so it costs no more. A row is pressed or holds an action, never both.
+  const acted = await costOf(() => (
+    <PlainList label={LONGEST_LABEL}>
+      <PlainRow
+        title={LONGEST}
+        at={0}
+        pills={[
+          { label: LONGEST_LABEL, tone: 'failed' },
+          { label: LONGEST_LABEL, tone: 'attention' }
+        ]}
+        current
+        action={{ icon: 'delete', label: LONGEST_LABEL, onPress: noop }}
+      />
+    </PlainList>
+  ))
+  assert.ok(acted.nodes - 1 <= PLAIN_ROW_NODES, `plain row with an action: ${acted.nodes - 1} nodes`)
+  // @ts-expect-error a pressed row holds no other control
+  void (<PlainRow title="x" onPress={noop} action={{ icon: 'delete', label: 'x', onPress: noop }} />)
+  // @ts-expect-error the action takes the description's place
+  void (<PlainRow title="x" description="y" action={{ icon: 'delete', label: 'x', onPress: noop }} />)
   const header = await costOf(() => (
     <ViewHeader
       title={LONGEST}
@@ -856,8 +851,34 @@ test('one growing list of rich rows at their ceiling, a full plain list and a sh
   // The most a view may draw at once: one growing list of rich rows at the ceiling, a full plain
   // list and the short fixed one.
   const fullest = { nodes: 1 + ceiling.nodes + plain.nodes + fixed.nodes, bytes: ceiling.bytes + plain.bytes + fixed.bytes }
-  assert.equal(fullest.nodes, 3904)
+  // 4,284 nodes: rich rows at 30 would make it 4,504, past the budget, so the ceiling is 28.
+  assert.equal(fullest.nodes, 4284)
+  assert.equal(RICH_ROW_MAX_NODES, 28)
   assert.ok(fullest.nodes <= VIEW_BUDGET.nodes && fullest.bytes <= VIEW_BUDGET.bytes, `${fullest.nodes} nodes, ${fullest.bytes} bytes`)
   // A second growing list of rich rows at the ceiling would not fit: why a view draws one at most.
   assert.ok(fullest.nodes + ceiling.nodes > VIEW_BUDGET.nodes, `${fullest.nodes + ceiling.nodes} nodes`)
+})
+
+test('the old blocks are gone: ui.tsx exports none, and no module of src/ names one', () => {
+  const removed = ['Group', 'LabelledRow', 'ListRow']
+  const exported = Object.keys(ui)
+  for (const name of removed) assert.ok(!exported.includes(name), `ui.tsx still exports ${name}`)
+  const root = join(import.meta.dirname, '..')
+  const offenders: string[] = []
+  const walk = (folder: string) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const path = join(folder, entry.name)
+      if (entry.isDirectory()) walk(path)
+      else if (/\.tsx?$/.test(entry.name)) {
+        const text = readFileSync(path, 'utf8')
+        // An import of one from the blocks, or one drawn as an element.
+        for (const name of removed) {
+          const imported = new RegExp(`import\\s*\\{[^}]*\\b${name}\\b[^}]*\\}\\s*from\\s*'[./]*(panel/)?ui'`)
+          if (imported.test(text) || new RegExp(`<${name}[\\s/>]`).test(text)) offenders.push(`${relative(root, path).split(sep).join('/')}: ${name}`)
+        }
+      }
+    }
+  }
+  walk(root)
+  assert.deepEqual(offenders, [])
 })

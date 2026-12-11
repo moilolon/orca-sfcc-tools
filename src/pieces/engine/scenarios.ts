@@ -112,7 +112,8 @@ export const scenarios: PieceScenarios = {
   engineFailed: { requests: requests([], 'failed') },
   /**
    * Both storefronts' paths name a cartridge the checkout does not hold: nothing is told missing
-   * along them, so the view is clean, and one notice says why.
+   * along them, so nothing is listed: one notice says why, and the empty state under it says only
+   * that nothing else was found.
    */
   engineUnchecked: { requests: requests([], 'ready', { unchecked: { affected: 2, storefronts: 2 } }) },
   /** 1,000 problems in 200 files: a page drawn, *Show more* under it. */
