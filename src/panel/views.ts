@@ -11,6 +11,9 @@ export const VIEW_KEY = 'view'
 /** The persisted atom holding whether the setup view's key suffixes are unfolded. */
 export const SUFFIXES_OPEN_KEY = 'setupSuffixesOpen'
 
+/** The persisted atom holding which sections of the setup view are folded away, by section. */
+export const SETUP_FOLDED_KEY = 'setupFolded'
+
 /** The persisted atom holding the view whose `render` threw last, so the next open avoids it. */
 export const FAILED_VIEW_KEY = 'viewFailed'
 

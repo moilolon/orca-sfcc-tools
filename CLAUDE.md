@@ -91,7 +91,7 @@ Changing it needs the owner's yes.
       whether a value is one its setting takes, and the code of a refusal: `suffix_invalid` (up to
       16 letters, digits, `.`, `-` or `_`; empty turns the environment off as before),
       `ref_invalid` (`validRef` of `src/core/git-ref.ts`, the one rule, which the engine's
-      `git.ts` takes too, never a copy; the empty one too, the switch being what turns the ref off), `interval_invalid`,
+      `git.ts` takes too, never a copy; the empty one too, *Read metadata* being what turns the ref off), `interval_invalid`,
       `log_files_invalid` (none, or one not offered), `b2c_path_invalid` (a control character, or
       past 1,024 characters), `setting_invalid`, `setting_unknown`. A write carries the token of the
       scope the view showed (`core.status`, a salted hash of the scope, never the scope) and is
@@ -213,26 +213,41 @@ Changing it needs the owner's yes.
       within `DISPOSE_BOUND_MS`, then core's own handlers, logging only piece ids and codes;
       `src/panel/panel.tsx` draws a bar with one view per delivered piece of
       `src/panel/sections.ts` that has one, the status line and the setup view (the whole panel
-      while no piece has a view; when the file lists other sandboxes under `configs`, a `Select`
-      of *dw.json keys* or one name, and a notice back to the plain keys for a name no longer
-      listed, its option cut to `NOTICE_MAX_CHARS` by `sandboxNotListedLabel`; the plain keys'
-      option shows the name the file gives them at its top level (`CoreStatus.sandbox.plain`),
-      `<name> (dw.json keys)` when an entry of `configs` has the same name, and the notice's button
-      goes back to it by that name, `sandboxPlainLabel`; and the plugin's settings: the key
-      suffixes as three text fields in a `Collapsible` of the environments, folded away, its state
-      a persisted atom (`SUFFIXES_OPEN_KEY`); the errors'
-      interval as a `Select` and their log files as `Checkbox`es; the metadata ref as a `Switch`
-      and a text field that keeps the ref while it is off; under b2c, while it is not found (slow
-      to answer is not missing: a notice with *Check again*) or a path is set, a text field for its path: empty with no example path until one is saved, then
-      the path saved (the home folder as `~`), still editable, and emptied and saved, `b2c` on
-      PATH again; the one place the panel shows a path, the one the person typed. A text field
-      (`TextField` of `ui.tsx`) keeps a draft while typing and sends it only on Enter or its
+      while no piece has a view). The setup view is drawn with the blocks in Orca's style: a
+      header (*Setup*, the workspace worked on as its subtitle, the refresh as its icon, which the
+      status line then leaves out) and a `Section` per part, each folding, which are folded kept in
+      a persisted atom (`SETUP_FOLDED_KEY`): *Workspace* (why it is the one, the state of its
+      dw.json, a notice to fix it, the line on settings that cannot be kept or set now); the
+      environments (`Environments (4)`, rich rows of one line led by nothing: the name and the
+      state as a pill beside it, said once, why it is not ready under them; then the key suffixes
+      as three text fields in a `Section` nested in it, folded away, its
+      state a persisted atom, `SUFFIXES_OPEN_KEY`); *Sandbox* when the
+      file lists other sandboxes under `configs`, a `Select` of *dw.json keys* or one name (its
+      label hidden: the section's title names it), and a
+      notice back to the plain keys for a name no longer listed, its option cut to
+      `NOTICE_MAX_CHARS` by `sandboxNotListedLabel`; the plain keys' option shows the name the
+      file gives them at its top level (`CoreStatus.sandbox.plain`), `<name> (dw.json keys)` when
+      an entry of `configs` has the same name, and the notice's button goes back to it by that
+      name, `sandboxPlainLabel`; *b2c CLI* (its state; under it, while it is not found (slow to
+      answer is not missing: a notice with *Check again*) or a path is set, a text field for its
+      path: empty with no example path until one is saved, then the path saved (the home folder
+      as `~`), still editable, and emptied and saved, `b2c` on PATH again; the one place the
+      panel shows a path, the one the person typed); *Errors* (*Read errors*, the interval, a
+      `Select` on one line with its label, and *Log files*, `Checkbox`es under their label, the
+      system's `error` file named *System errors*); *Analysis* (*Read metadata*, a `Select` of
+      *Read* or *Do not read*, and *Metadata location*, a text field that keeps the ref while it is
+      not read, each on one line with its label); the pieces (`Pieces (n)`,
+      rich rows of one line, each led by the piece's icon as its
+      bar button, which opens its view the same way (named *Open <piece>*; disabled for a piece
+      with no view), the state beside the name). A control has one label (`Control`). A text field
+      (`TextField` of `ui.tsx`), its label, the field and *Save* on one line, keeps a draft while
+      typing and sends it only on Enter or its
       *Save* button, with the token of the scope shown; drafts and refusals belong to that token
       and go when another comes; a value refused leaves the control on the value kept and says why
       under it (`settings_scope_changed`: the setup is read again); with nowhere to keep them, or
       a project that cannot be told now (`unknown`, `stale`), one line says so, with *Check again*
       when Orca may answer, and the project's controls are disabled;
-      every label is held to `LABEL_MAX_CHARS`, a test of both languages), knowing no piece by name; `src/panel/ui.tsx` holds the blocks
+      every label is held to `LABEL_MAX_CHARS`, a test of both languages. The shell knows no piece by name; `src/panel/ui.tsx` holds the blocks
       every view is built from (see *Panel look*); `src/panel/navigation.ts` keeps the view
       open and gives a view `openSetup()`, for a notice whose fix is in the setup view;
       `src/panel/checks.ts` merges core's check
@@ -566,7 +581,7 @@ Changing it needs the owner's yes.
       per storefront; to get paths, it commits a site archive or points `metadataRef` at a ref
       that holds one. There is no setting for the path. `metadataRef` defaults to
       `origin/data/metadata` (`DEFAULT_METADATA_REF` of `checkout.ts`, the settings' default
-      too, a test keeps them equal; the worker reads the ref of the settings while their switch,
+      too, a test keeps them equal; the worker reads the ref of the settings while their choice,
       `readMetadataRef`, is on, and none while it is off, the ref kept for when it is on again).
       Each index is built and configured with its own workspace's project's settings
       (`Entry.applied`): a change heard because the plugin moved to another project leaves the
@@ -582,7 +597,7 @@ Changing it needs the owner's yes.
       dropped, quietly, where a typed ref that no longer exists keeps its last good data and says
       `ref_not_found`. It is told from a typed ref by its value alone, since a project with
       nothing kept reads the default; any other ref that does not exist says `ref_not_found` as
-      before. Only the setup view's switch turns the ref off: its field always holds a ref. Metadata (custom attributes per object type, site
+      before. Only the setup view's *Read metadata* turns the ref off: its field always holds a ref. Metadata (custom attributes per object type, site
       preferences as `SitePreferences`', custom object types) is merged from `meta/*.xml` of the
       checkout and of the ref, per type and attribute: the checkout's definition wins where both
       have one, and each attribute says its `source`. Resolution: `*/` the first cartridge of
@@ -1214,30 +1229,80 @@ Changing it needs the owner's yes.
 
 ## Panel look
 
-The panel is one column in Orca's sidebar, often under 320 px wide. At the top, a bar of buttons,
-one per delivered piece with `hasView` and then *Setup*; it wraps onto a second line when
-narrow. Under it, the status line: one chip per environment (`SBX`, `DEV`, `STG`, `PRD`), each a
-small ghost button with an icon for its state (check ready, warning incomplete, minus not
-configured), its state in the tooltip, opening *Setup*; a `b2c` chip only when `b2c` is missing
-(a cross) or slow to answer (a warning; its version is in *Setup*, never here); and, only when something is wrong, a badge saying what
-in two or three words with a button to *Setup*. Then the open view: the piece's
-`render(locale)`, or *Setup*. A piece not delivered is not shown; one with no view (`isml`) is
-only listed in *Setup*. Write a view only with the blocks of `src/panel/ui.tsx` and Orca's own
-components; there is no DOM or CSS, and nothing is drawn with text characters (no `●`, `→` as a
-control, ASCII boxes).
+The panel is one column in Orca's sidebar, often under 320 px wide, drawn after Orca's own tabs
+(sessions, files, source control) as far as a components panel can (spike S11). At the top, a bar
+of buttons, one per delivered piece with `hasView` and then *Setup*; it wraps onto a second line
+when narrow (Orca's segmented control is not offered to a panel, and an underline `Tabs` strip of
+six would scroll the panel sideways). Under it, the status line: one chip per environment (`SBX`,
+`DEV`, `STG`, `PRD`), each a small ghost button with an icon for its state (check ready, warning
+incomplete, minus not configured), its state in the tooltip, opening *Setup*; a `b2c` chip only
+when `b2c` is missing (a cross) or slow to answer (a warning; its version is in *Setup*, never
+here); only when something is wrong, a badge saying what in two or three words with a button to
+*Setup*; and the refresh, while a piece's view is open (*Setup* has it in its header). Then the
+open view: the piece's `render(locale)`, or *Setup*. A piece not delivered is not shown; one with
+no view (`isml`) is only listed in *Setup*. Write a view only with the blocks of
+`src/panel/ui.tsx` and Orca's own components; there is no DOM or CSS, and nothing is drawn with
+text characters (no `●`, `→` as a control, ASCII boxes).
 
 - **Understood at a glance:** state first, the action beside what it acts on, and no paragraph
-  under a group. One line of guidance only in an empty state.
-- **Which block:** `Group` for each part of a view, with a short title and an optional action;
-  `LabelledRow` for one fact (label left, a text or a `StateBadge` right); `ListRow` for an item
-  of a list (a `StateMark`, a name, an optional second line: a muted text, or a `Text` holding a
-  `RelativeTime` or a `Code` path; a short note; its own small buttons after the note; with
-  `onPress` its name is a link that opens the item); `Actions` for the buttons of a view or
-  group; `Empty` when there is nothing, with one line on what brings something; `ShowMore` at
-  the end of a long list; `MaskedText` for a masked or normalised text, its placeholders (`#`,
-  `<code>`, `<host>`, `***`) drawn as code; `TextField` for a value typed and kept only on Enter
-  or its *Save* button (Orca's `Input` reports every key and has no blur), with its refusal
-  under it.
+  under a section. One line of guidance only in an empty state.
+- **Which block** (the blocks in Orca's style, phase 12): `ViewHeader` at the top of a view, its
+  title, a muted subtitle of what it is about (the workspace, the session) and its actions as
+  named icons (`IconAction`), a section's actions among them; `Section` for each part of a view,
+  folding (`Collapsible`), its count written in its title (`Workspaces (3)`, `sectionTitle`),
+  never actions of its own (a folded section has no room for them: they go in the header), which
+  are folded kept in an atom; `RichRow` for the items that matter most in a view and for any row
+  whose state belongs on its own line (a lead, `RowLead`: a state mark, an icon of its own as a
+  named icon button, disabled with nothing to open since a button that does nothing is never
+  drawn (Orca has no icon outside a button, a list item, a callout or a tree item), or nothing
+  when its pills say the state, so a state is never said twice; a link title with its pills on
+  the same line at its right, a muted subtitle under them, its actions as named icons: one line
+  for a row with no subtitle; the title is never cut, the line wraps and the pills go under the
+  title together);
+  `PlainRow` for every other list (Orca's `ListItem`: an icon, a title, a muted description, its
+  pills under them, as Orca draws a list item's children under its title with no place beside
+  it), always inside a `PlainList` (Orca refuses a `ListItem` outside a `List`); `Control` for
+  one setting or fact with its one label, small and muted, lighter than the section's title:
+  beside it for a state or a value (label left, a text or a `StateBadge` right); for a `Select`,
+  on one line in the section's label column (`column`), the `Select` filling the rest of the line,
+  the shape of a `TextField`, so the controls of a section are one shape and start at one place,
+  and the control goes under its label when the line cannot hold both; above it for `Checkbox`es
+  (the control's own label hidden in every shape); a refusal under it;
+  no `Switch` in the setup view: Orca's switch always draws its own label, heavy and bright, and
+  has no `labelHidden` (one is dropped with a warning), so a toggle there is a `Select` of its two
+  choices (*Read metadata*: *Read*, *Do not read*); and a control the section's title already names
+  (the sandbox choice under *Sandbox*) shows no label of its own, its label hidden. Never a label
+  stacked on a section's title of the same weight. A path in a row is its subtitle, cut by
+  `truncate`, with the file's name as the title, so a name is never cut in two. Shared by both
+  generations: `Actions` for the buttons of a view or section; `Empty` when there is nothing,
+  with one line on what brings something; `ShowMore` at the end of a long list; `MaskedText` for
+  a masked or normalised text, its placeholders (`#`, `<code>`, `<host>`, `***`) drawn as code;
+  `TextField` for a value typed and kept only on Enter or its *Save* button (Orca's `Input`
+  reports every key and has no blur): its label, the field and *Save* on one line, which wraps so
+  the field and *Save* go under the label together, never apart (`FIELD_MIN_WIDTH`), its refusal
+  under them. The label stands in a column of its own (`labelColumn`): every control on one line
+  of a view shares one (in the setup view the suffixes, *Read errors*, *Read metadata*, *Metadata
+  location* and the b2c path when it shows; `setupColumn`), `labelColumnWidth` of their labels in
+  the language drawn, so every control starts at one place down the view and ends at one right
+  edge. Orca measures no text for a panel, and a `Box` takes a width only in pixels or a percent,
+  so the width is estimated from the characters, an upper estimate (`LABEL_CHAR_PX`, 9.5 px where
+  Orca's small text measured about 8.5, plus `LABEL_SLACK_PX` a label; at 7.5 a label broke inside
+  a word). The column is a least width (`minWidth`), held to `LABEL_COLUMN_MAX_PX` (160 px, both
+  its least and its most for a label past it): a label wider than its estimate but under the cap
+  pushes its control rather than break a word, a label past the cap wraps at its spaces inside the
+  column (*Metadata location*, *Ubicación de metadatos*), no label's longest word comes near the
+  cap, and a test holds every label of both languages, its longest word first, to the column it
+  gets. Both languages reach the cap, so a line needs 160 + 4 + `FIELD_MIN_WIDTH` (152) = 316 px
+  of the panel's width, which Orca's default right sidebar (350 px) holds; narrower, every
+  control goes under its label alike, and nothing overflows sideways. A `Row` has one gap for both directions and a `Box` pads only all
+  sides or both of an axis, so the room beside the control is the column's own (`LABEL_GAP_PX`
+  past the label's estimate), and the line's gap, `CONTROL_GAP`, is what parts the label from the
+  control gone under it.
+- **The old blocks, until 12.2:** the pieces' views are still drawn with `Group` (a titled part,
+  an optional action beside its title), `LabelledRow` (one fact, label left, value right) and
+  `ListRow` (a mark, a name, a second line, a short note, small buttons). They stay in
+  `src/panel/ui.tsx` only until phase 12.2 moves every piece's view to the blocks above, and are
+  removed with it; no new view uses them.
 - **Problems, the notice pattern:** `Notice` for a problem the status line does not say: an
   icon by its tone (`NOTICE_ICONS`), a title of a few words (`Upload stopped`), at most one line
   on why, and one button that fixes it or leads to the fix (`Retry`, `Deploy all`, `Open setup`,
@@ -1258,9 +1323,18 @@ control, ASCII boxes).
   shape (a script's lines: its multiple selection holds the breakpoint lines, so they are
   highlighted, and a check column marks them too; a plain click selects only the row clicked,
   which `toggledLine` turns into setting or removing that one); `Collapsible` for what is
-  folded away (workspaces of other projects, seen errors, an adapter's own words, the key
-  suffixes); `Switch`, `Select` and `Checkbox` for a setting that is a toggle, a choice among a
-  few or some of a few, each with its own label.
+  folded away (workspaces of other projects, seen errors, an adapter's own words), through
+  `Section` in a view on the new blocks; `Select` and `Checkbox` for a setting that is a toggle or
+  a choice among a few, or some of a few, each with its one label (`Control`); `Switch` only where
+  its own label, drawn heavy, may stand as the control's one label.
+- **Row costs** (S11): a `RichRow` costs up to 17 nodes today (`RICH_ROW_NODES`: S11 measured 16
+  with the pills under the title, the line holding the title and its pills is one more) and may
+  never cost more than 30 (`RICH_ROW_MAX_NODES`, the ceiling a change of the block is held to); a
+  `PlainRow` with two pills costs 6 (`PLAIN_ROW_NODES`); a test holds each with its longest texts.
+  A view draws at most one list of rich rows that can grow (paged to `MAX_ROWS`), and every other
+  such list in it uses plain rows; a short fixed list (the setup view's four environments and its
+  pieces) may be rich rows too. One growing list at the ceiling, a full list of plain rows and ten
+  fixed rich rows fit `VIEW_BUDGET` (3,904 nodes of 4,500); a second growing rich list does not.
 - **A detail in place of a list:** an item with more than a row can say (an error) opens its
   detail in place of the list, with a back button (`collapse`) at its top and the bar still
   above. Orca gives a components panel no second window, dialog or editor tab to put it in. The
@@ -1308,12 +1382,20 @@ control, ASCII boxes).
   the only sign: a mark sits beside words that say the same, a badge holds them, a notice leads
   with the icon of its tone, and each status chip has its own icon. Orca's `Button` ignores a
   warning tone, so a state goes in a badge or an icon, not in a button's colour.
-- **Spacing:** a view is a `Stack gap="md"` of groups; inside a group rows are `gap="xs"`. No
-  `Card` in a view and nothing nested in a card: the panel is already the frame. No `Heading`
-  in a view (the bar names it) and no `Separator` between groups.
-- **Words:** a label of 24 characters or fewer, a badge of one or two words, a group title of
-  three, a notice title of a few words, a note of about 12 characters (`uploading…`, `3×`); long
-  names are cut by `truncate`, never by code. Monospace (`Code`) only for code, paths and code
+- **Spacing:** one rhythm, from the widest to the narrowest (the constants of `ui.tsx`): a view
+  is a `Stack` of `VIEW_GAP` (`md`), its header, then its sections, which stand that far apart;
+  a section nested in another (`sections` of `Section`) stands `VIEW_GAP` from the rows before it
+  too, and adds nothing after it, so every section is as far from what comes before it, nested or
+  not; what a section holds stands `SECTION_PADDING` (`sm`) under its title and above the next one;
+  its rows and controls `SECTION_GAP` (`sm`) apart; a control's label `CONTROL_GAP` (`xs`) from
+  its control, so it reads as belonging to it rather than to the control before. No `Card`
+  in a view and nothing nested in a card: the panel is already the frame. No `Heading` in a view
+  (the header's title is a `Text`) and no `Separator` between sections.
+- **Words:** a label of 24 characters or fewer, a pill or a badge of one or two words, a section
+  title of three, a notice title of a few words, a note of about 12 characters (`uploading…`, `3×`); a
+  row's title, its pills and a field's label wrap, never cut; other long names (a subtitle, a
+  header's title, the label and the text value of a `Control` beside it) are cut by `truncate`,
+  never by code. Monospace (`Code`) only for code, paths and code
   versions, inside a `Text` so it wraps. Every text in English and Spanish in the piece's
   `i18n.ts`; the Spanish one is often longer, so check it wraps.
 - **Never** a host, a path, a credential or a value of `dw.json`, in any block (the names of its
