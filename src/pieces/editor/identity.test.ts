@@ -1,6 +1,8 @@
-// The notice of a file not named: it says that saving names the file exactly where a save does
-// (an editor of a workspace, whatever left it unnamed), and keeps the old words where it does not
-// (an editor with no workspace).
+// The notice of a file not named: with a workspace it says to save, with none it keeps the old
+// words. The frame's half of a save is checked here: a flush and a matching `editor.saved` post
+// name the file. A save that names nothing although the notice says to save is pinned here for a
+// frame whose workspace is not the tab's, and in worker.test.ts for a workspace not local and a
+// file outside the workspace's folder.
 import { assert, test } from 'orca/testing'
 import { t } from '../../core/i18n'
 import { NOTICE_MAX_CHARS } from '../../panel/ui'
@@ -29,9 +31,11 @@ test('the words say that saving names the file, in both languages, on one notice
     assert.ok(text.length <= NOTICE_MAX_CHARS, `${text} is ${text.length} characters`)
 })
 
-test('in a workspace every way of not naming the file says to save, and the save names it', async () => {
+test('in a workspace the notice says to save, and a flush with a matching saved post names the file', async () => {
   const ways: [string, () => Promise<EditorLocated>][] = [
-    // Unsaved edits or a new file; a walk cut short (one copy found, answered null): the same answer.
+    // Unsaved edits, a new file, or a walk cut short (one copy found, answered null). With no
+    // edits (the cut walk) the tab has nothing to save: that a save of it sends `editor.flush` and
+    // `editor.save.before` is Orca's behaviour, not verified; this checks the frame once they come.
     ['no file holds the text', async () => null],
     ['the request failed', async () => Promise.reject(new Error('timeout'))]
   ]
@@ -45,6 +49,22 @@ test('in a workspace every way of not naming the file says to save, and the save
     assert.equal(await client.saved({ workspaceId: 'w', path: 'app_custom/cartridge/templates/default/home.isml', hash: hashText(TEXT) }, () => TEXT), 'own', why)
     assert.deepEqual(identity.value, { state: 'identified', workspaceId: 'w', path: 'app_custom/cartridge/templates/default/home.isml' }, why)
   }
+})
+
+test('a frame whose workspace is not the tab’s: the notice says to save, and the tab’s save names nothing', async () => {
+  // The frame reads the focused workspace ('w'); the tab's save is posted with the tab's ('tab').
+  let asked = 0
+  const { identity, client } = editor('w', async () => {
+    asked++
+    return null
+  })
+  await client.locate(TEXT)
+  assert.equal(identity.value.state, 'unknown')
+  assert.equal(notNamedNotice('w'), 'notIdentifiedSave', 'today the notice says to save')
+  client.flushed(TEXT)
+  assert.equal(await client.saved({ workspaceId: 'tab', path: 'app_custom/cartridge/templates/default/home.isml', hash: hashText(TEXT) }, () => TEXT), 'other')
+  assert.equal(identity.value.state, 'unknown', 'the save names nothing')
+  assert.equal(asked, 1, 'another workspace’s save does not even ask again')
 })
 
 test('with no workspace a save names nothing, and the notice does not say to save', async () => {

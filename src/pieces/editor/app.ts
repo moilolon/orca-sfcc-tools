@@ -182,7 +182,9 @@ async function main(kind: EditorKind): Promise<void> {
         onChoose: (path) => void client.choose(model.text(), path)
       })
     } else if (current.state === 'unknown') {
-      // A save names the file in a workspace (locate-client.ts): the notice says so there.
+      // With a workspace the notice says to save: a save names a file of a local workspace, inside
+      // its folder, in a frame whose workspace is the tab's (`notNamedNotice` of identity.ts says
+      // which cases it does not).
       showNotice(notice, { text: word(notNamedNotice(workspaceId)) })
     }
   })

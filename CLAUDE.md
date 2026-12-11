@@ -927,13 +927,21 @@ Changing it needs the owner's yes.
       editor takes the path only when Orca flushed it (`editor.flush`) within `OWN_SAVE_MS` with
       that text and the saves gathered for that flush name one file (`locate-client.ts`); an
       identical copy in another cartridge is never named by another tab's save. Identical files:
-      a picker in a notice, the choice kept per workspace and hash (`editor.choose`). Not named: a one-line notice, which says
-      that saving names the file (`notNamedNotice` of `identity.ts`; with no workspace a save names
-      nothing, and the notice does not say it), and `identity.ts` says so to the features that read other files (7.2). The command
-      `editor.openInEditor` ("SFCC: Open in SFCC editor", `Alt+Shift+E`; `Mod+Alt+E` is AltGr
-      text on Windows, so Orca never matches it on a Spanish layout) opens the file last saved in
-      the focused workspace in the editor: no host call gives the focused tab's path. The errors',
-      the debugger's and the problems' jumps open their file with `inEditor`. The piece has no panel view.
+      a picker in a notice, the choice kept per workspace and hash (`editor.choose`). Not named: a
+      one-line notice, and `identity.ts` says so to the features that read other files (7.2). With
+      a workspace the notice says to save (`notNamedNotice` of `identity.ts`; with none it does
+      not, a save naming nothing): a save names the file only for a file of a local workspace,
+      inside its folder, in a frame whose workspace (`workspace.readContext`) is the tab's. The
+      frame cannot tell three cases from unsaved edits, where the notice says to save and a save
+      names nothing: a workspace that is not local (`workspaceOfSave` keeps only local ones), a
+      file outside the workspace's folder (`recordSave` answers null) and a frame whose workspace
+      is not the tab's. A save of a tab with no edits (a walk cut short, its text already on disk)
+      relies on Orca sending `editor.flush` and `editor.save.before` for it, which is not verified.
+      The command `editor.openInEditor` ("SFCC: Open in SFCC editor", `Alt+Shift+E`; `Mod+Alt+E` is
+      AltGr text on Windows, so Orca never matches it on a Spanish layout) opens the file last
+      saved in the focused workspace in the editor: no host call gives the focused tab's path. The
+      errors', the debugger's and the problems' jumps open their file with `inEditor`. The piece
+      has no panel view.
       **The language features** (`features/`, phase 7.2) ask the engine through the worker
       (`requests.ts`: `engine.complete`, `.hover`, `.definition`, `.references`, `.signature`,
       `.problems`, and the editor's own `editor.open`) and draw the answers. `features.ts` routes

@@ -15,6 +15,7 @@ import { createWorkspaces } from '../../core/workspaces'
 import { hashText, Locator, MAX_CANDIDATES, OPEN_WINDOW_MS } from './locate'
 import type { EditorLocated } from './protocol'
 import { createEditorPiece, hashOf, OPEN_COMMAND, workspaceOfSave } from './worker'
+import { notNamedNotice } from './identity'
 import { bridgedOrca } from '../../core/bridge'
 import { EVENT_WAIT_MS, storedSettings, throughOrca } from '../../core/test-support'
 
@@ -205,6 +206,34 @@ test('a save is posted with its path and the hash of its text, as Orca’s tab n
     await worker.deactivate()
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a workspace not local, and a file outside the workspace’s folder: the frame’s notice says to save, and a save posts nothing', async () => {
+  const root = workspace()
+  const outside = mkdtempSync(join(tmpdir(), 'sfcc-editor-outside-'))
+  try {
+    const { worker, locate, REMOTE } = await mount(root)
+    // A frame of the remote workspace: its locate answers null, so the frame's notice says to save.
+    assert.equal(await locate({ text: HOME, workspaceId: REMOTE.id }), null)
+    assert.equal(notNamedNotice(REMOTE.id), 'notIdentifiedSave', 'today the notice says to save')
+    // Its tab's save: `workspaceOfSave` keeps only local workspaces, so nothing is posted.
+    await worker.hooks.fire('editor.save.before', { workspaceId: REMOTE.id, path: 'cartridges/app_one/cartridge/templates/default/home.isml', text: HOME })
+    await worker.hooks.fire('editor.save.before', { workspaceId: `repo-1::${REMOTE.path}`, path: 'home.isml', text: HOME })
+    // A file outside the workspace's folder, in a tab of the local workspace: no file of it holds the
+    // text, so the notice says to save; `recordSave` answers null for its path, so nothing is posted.
+    const file = join(outside, 'elsewhere.isml')
+    writeFileSync(file, '<div>elsewhere</div>\n')
+    assert.equal(await locate({ text: '<div>elsewhere</div>\n' }), null)
+    assert.equal(notNamedNotice('identity:wt2:shop'), 'notIdentifiedSave', 'today the notice says to save')
+    await worker.hooks.fire('editor.save.before', { workspaceId: `repo-1::${root}`, path: file, text: '<div>elsewhere</div>\n' })
+    await worker.hooks.fire('editor.save.before', { workspaceId: 'identity:wt2:shop', path: '../elsewhere.isml', text: '<div>elsewhere</div>\n' })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.deepEqual(worker.posts, [], 'no save is posted: no editor is named')
+    await worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
   }
 })
 
