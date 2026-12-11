@@ -253,6 +253,40 @@ test('each workspace says whether its project has a configuration file: the view
   sandbox.dispose()
 })
 
+test('a folder whose check does not answer in time counts as it last answered, and as having a file when it never did', async () => {
+  const { b2c, fake, host, sandbox, timers } = await start()
+  const DOCS = { id: 'w-docs', kind: 'worktree' as const, name: 'Docs', path: 'C:/work/docs', branch: 'main', hostId: 'local', projectId: 'p-docs' }
+  const NEW = { id: 'w-new', kind: 'worktree' as const, name: 'New', path: 'C:/work/new', branch: 'main', hostId: 'local', projectId: 'p-new' }
+  host.state.listed = [{ ...SHOP, projectId: 'p-shop' }, { ...FIX, projectId: 'p-shop' }, DOCS]
+  /** The status while some checks hang: it answers once their bound passes, never later. */
+  const configured = async () => {
+    let answer: SandboxStatus | undefined
+    void fake.request('sandbox.status').then((value) => (answer = value))
+    // Each bound is set once the step before it ended: the clock moves until the status answers.
+    for (let step = 0; step < 20 && !answer; step++) await timers.advance(HOST_TIMEOUT_MS)
+    assert.ok(answer, 'the status answers within its bounds')
+    return answer.workspaces.map((w) => [w.id, w.configured])
+  }
+  b2c.configured = new Set([FIX.path])
+  assert.deepEqual(await configured(), [
+    [SHOP.id, true],
+    [FIX.id, true],
+    [DOCS.id, false]
+  ])
+  // Every folder stops answering: each keeps what it last said, the shop's workspaces listed still.
+  b2c.unanswered = new Set([SHOP.path, FIX.path, DOCS.path, NEW.path])
+  await timers.advance(31_000)
+  host.state.listed = [{ ...SHOP, projectId: 'p-shop' }, { ...FIX, projectId: 'p-shop' }, DOCS, NEW]
+  assert.deepEqual(await configured(), [
+    [SHOP.id, true],
+    [FIX.id, true],
+    [DOCS.id, false],
+    // Never answered: listed, rather than dropped for a slow drive.
+    [NEW.id, true]
+  ])
+  sandbox.dispose()
+})
+
 test('a code version is named by its workspace’s branch or name, and nothing else: no setting is read', async () => {
   // As an earlier version left a prefix and ticket keys in storage, for the project of both.
   const projects = storedSettings(coreStorage({ 'core.settings': { 'project:shop': { codeVersionPrefix: 'shop_', ticketKeys: ['ABC'] } } }), () => 'project:shop')

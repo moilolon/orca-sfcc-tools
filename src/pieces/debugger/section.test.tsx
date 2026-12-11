@@ -51,7 +51,7 @@ test('idle: the state, a start button, and an empty list of breakpoints that say
   assert.ok(target.find({ type: 'Button', text: 'Start' }))
   assert.equal(target.find({ type: 'EmptyState' })?.props.description, 'Set them in the editor: F9, or a click beside a line.')
   assert.equal(target.find({ type: 'Button', text: 'Continue' }), null, 'nothing to continue')
-  assert.equal(target.find({ type: 'IconButton', label: 'Remove all breakpoints' }), null, 'nothing to remove')
+  assert.equal(target.find({ type: 'Button', text: 'Remove all breakpoints' }), null, 'nothing to remove')
   // No list of scripts and no script's lines: breakpoints are set in the editor.
   assert.equal(target.find({ type: 'Tree' }), null)
   assert.equal(target.find({ type: 'Table' }), null)
@@ -71,7 +71,12 @@ test('attached: each breakpoint a row with whether the sandbox set it, told apar
   assert.equal(target.find(rowOf('pageHelpers.js:7'))?.text.endsWith('cartridges/app_example/cartridge/scripts/helpers/pageHelpers.js'), true)
   assert.ok(target.find({ type: 'Badge', text: 'Not set' }), 'a refused line says so, in words')
   assert.equal(target.findAll({ type: 'Badge', text: 'Set' }).length, 3)
-  await target.press({ type: 'IconButton', label: 'Remove all breakpoints' })
+  // Removing them all is with the breakpoints, in words, never a bare icon in the view's header.
+  assert.equal(target.find({ type: 'IconButton', label: 'Remove all breakpoints' }), null)
+  const removeAll = target.find({ type: 'Button', text: 'Remove all breakpoints' })
+  const list = target.find({ type: 'Collapsible', label: 'Breakpoints (4)' })
+  assert.ok(removeAll && list && removeAll.path.startsWith(`${list.path}/`), 'in the Breakpoints section')
+  await target.press({ type: 'Button', text: 'Remove all breakpoints' })
   assert.equal(requested(target, 'debugger.clearBreakpoints').length, 1)
 })
 

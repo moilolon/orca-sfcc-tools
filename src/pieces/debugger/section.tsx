@@ -17,6 +17,7 @@ import {
   ErrorState,
   folding,
   MAX_ROWS,
+  memo,
   Notice,
   NoticeLine,
   PAGE_SIZE,
@@ -264,6 +265,15 @@ export function shortNames(paths: readonly string[]): Record<string, string> {
   return names
 }
 
+/**
+ * The short names of the files with breakpoints, computed again only when the breakpoints change:
+ * `shortNames` compares every path with every other, and a draw never pays for it twice.
+ */
+const breakpointNames = memo(
+  () => [read(state)?.breakpoints],
+  () => shortNames((read(state)?.breakpoints ?? []).map((file) => file.path))
+)
+
 function verifiedOf(verified: boolean | null): { tone: StateTone; note: MessageKey } {
   if (verified === true) return { tone: 'ok', note: 'verified' }
   if (verified === false) return { tone: 'attention', note: 'notVerified' }
@@ -459,11 +469,13 @@ function breakpointKey(path: string, line: number): string {
 /**
  * The debugged workspace's breakpoints, a row each: its file's short name and its line, its path
  * under them, whether the session set it. A row pressed shows its actions under the list: open
- * its file in the editor at that line, or remove it. They are set in the editor.
+ * its file in the editor at that line, or remove it. They are set in the editor; *Remove all
+ * breakpoints* is the section's last line, with the breakpoints it removes, never in the header,
+ * where it would read as ending the session.
  */
 function Breakpoints({ current }: { current: DebuggerState }) {
   const files = current.breakpoints
-  const names = shortNames(files.map((file) => file.path))
+  const names = breakpointNames()
   const rows = files.flatMap((file) => file.lines.map((each) => ({ file, line: each.line, verified: each.verified })))
   const shown = read(shownBreakpoints)
   const picked = read(pickedBreakpoint)
@@ -498,6 +510,13 @@ function Breakpoints({ current }: { current: DebuggerState }) {
         onPress={() => set(shownBreakpoints, shown + PAGE_SIZE)}
       />
       {chosen ? <BreakpointActions file={chosen.file} line={chosen.line} /> : null}
+      {rows.length > 0 ? (
+        <Actions>
+          <Button size="xs" variant="ghost" icon="delete" onPress={() => void clearAll()}>
+            {text('removeAll')}
+          </Button>
+        </Actions>
+      ) : null}
     </Section>
   )
 }
@@ -534,7 +553,7 @@ function View({ current }: { current: DebuggerState }): OrcaNode {
   const halted = current.status === 'halted'
   return (
     <Stack gap={VIEW_GAP}>
-      <ViewHeader title={text('title')} actions={current.breakpoints.length > 0 ? [{ icon: 'delete', label: text('removeAll'), onPress: () => void clearAll() }] : []} />
+      <ViewHeader title={text('title')} />
       {failure ? <Notice tone="failed" title={text('requestFailed')} detail={wordReason(locale, failure)} action={{ label: text('dismiss'), icon: 'close', onPress: () => set(problem, null) }} /> : null}
       <SessionPart current={current} working={read(busy)} />
       {halted ? <Paused /> : null}

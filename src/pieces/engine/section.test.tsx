@@ -277,3 +277,33 @@ test('a flood of worker posts: at most one list asked at a time, one more after 
   // The new answer drew once; the one asked after it, the same, drew nothing.
   assert.equal(draws - before, 1)
 })
+
+test('the widest list: 100 files of one problem each, the longest names, under the size budget by Orca’s measure', async () => {
+  // A file's row is a rich row and each problem a plain row: a file of one problem is the most
+  // rows per problem the list draws.
+  const listOf = scenarios.engineMany.requests?.['engine.problems.list'] as (input: unknown) => ProblemsList
+  const base = listOf({ severity: 'all', search: '', limit: MAX_ROWS })
+  const name = (i: number) => `cartridges/app_a_rather_long_cartridge_name/cartridge/scripts/helpers/generated/aVeryLongModuleName${String(i).padStart(3, '0')}.js`
+  const page = Array.from({ length: MAX_ROWS }, (_, i) => ({
+    path: name(i),
+    counts: { error: 0, warning: 1, info: 0 },
+    problems: [{ code: 'resource_partial' as const, severity: 'warning' as const, start: 0, end: 8, line: 10_000 + i, column: 5, args: { key: `label.a.rather.long.resource.key.${i}`, bundle: 'checkout', storefronts: 'GardenShop, GardenOutlet' } }],
+    more: 0
+  }))
+  const list: ProblemsList = { ...base, counts: { error: 0, warning: MAX_ROWS, info: 0 }, files: MAX_ROWS, matching: { problems: MAX_ROWS, files: MAX_ROWS, listable: MAX_ROWS }, page }
+  panel = await mount(panelModule, {
+    host: orcaHost({ capabilities: CAPABILITIES, requests: { 'core.status': () => READY_STATUS, 'engine.problems.list': () => list } }),
+    locale: 'es',
+    persisted: { plugin: { view: 'engine' } }
+  })
+  assert.deepEqual(panel.errors, [])
+  for (;;) {
+    const more = panel.findAll({ type: 'Button' }).find((button) => /^Mostrar \d+ más$/.test(button.text))
+    if (!more) break
+    await panel.press(more)
+  }
+  assert.equal(problemRows(panel).length, MAX_ROWS)
+  const cost = treeCost(panel.tree())
+  console.log(`problems, the widest list: ${MAX_ROWS} files of one problem, ${Math.round(cost.bytes / 1024)} KiB and ${cost.nodes} nodes by Orca's measure`)
+  assert.ok(cost.bytes < VIEW_BUDGET.bytes && cost.nodes < VIEW_BUDGET.nodes, JSON.stringify(cost))
+})

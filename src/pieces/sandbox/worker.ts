@@ -166,12 +166,16 @@ export function startSandbox(ctx: PieceContext, timers: Timers = REAL_TIMERS, li
 
   /** Whether a workspace's folder has a configuration file, asked of b2c at most every CONFIG_TTL_MS. */
   const configured = new Map<string, { at: number; has: Promise<boolean> }>()
+  /** The last answer each folder gave, for a check that does not answer in time. */
+  const lastConfigured = new Map<string, boolean>()
   function hasConfig(workspace: Listing['workspaces'][number]): Promise<boolean> {
     if (!isLocal(workspace)) return Promise.resolve(false)
     const known = configured.get(workspace.path)
     if (known && timers.now() - known.at < CONFIG_TTL_MS) return known.has
     if (configured.size > 1_000) configured.clear()
+    if (lastConfigured.size > 1_000) lastConfigured.clear()
     const has = b2c.hasConfig(workspace.path).catch(() => false)
+    void has.then((value) => void lastConfigured.set(workspace.path, value))
     configured.set(workspace.path, { at: timers.now(), has })
     return has
   }
@@ -189,12 +193,18 @@ export function startSandbox(ctx: PieceContext, timers: Timers = REAL_TIMERS, li
 
   /**
    * The projects with a configuration file: those with a workspace whose folder (or its main
-   * checkout's) has one. Asked side by side, each within HOST_TIMEOUT_MS: a folder that does not
-   * answer (a network drive gone) counts as having none, and never holds the status. Only whether
+   * checkout's) has one. Asked side by side, each within HOST_TIMEOUT_MS, so a folder that does not
+   * answer (a network drive gone) never holds the status: it counts as it last answered, and as
+   * having one when it never did, so a slow folder never takes its workspace off the list. Only whether
    * the file exists is asked, never what it holds; a workspace on another machine is never asked.
    */
   async function projectsWithConfig(listed: Listing): Promise<Set<string>> {
-    const answers = await Promise.all(listed.workspaces.map(async (workspace) => ((await bounded(hasConfig(workspace), false)) ? projectKey(workspace) : null)))
+    const answers = await Promise.all(
+      listed.workspaces.map(async (workspace) => {
+        const has = await bounded<boolean | null>(hasConfig(workspace), null)
+        return (has ?? lastConfigured.get(workspace.path) ?? true) ? projectKey(workspace) : null
+      })
+    )
     return new Set(answers.filter((key): key is string => key !== null))
   }
 
