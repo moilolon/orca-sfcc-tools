@@ -180,11 +180,10 @@ export function NoticeLine({ tone, text, action }: { tone: StateTone; text: stri
  * when they do not fit (a narrow panel, a long label), the field and its button go under the label
  * together, never apart (`FIELD_MIN_WIDTH`). `error` is said under them, in the failed colour.
  *
- * The label stands in a column of its own (`labelColumn`, `labelColumnWidth`): the fields of one
- * group are given one width, that of their longest label in the language drawn, so their inputs
- * start at one place and end at one *Save*; a field alone takes its own label's width. The column
- * keeps `LABEL_GAP_PX` free after its text, so on one line the label stands clear of the input,
- * while the line's gap, `CONTROL_GAP`, is what parts them when the input and *Save* go under it.
+ * The label stands in a column of its own (`labelColumn`, `labelColumnWidth`): the controls of one
+ * section are given one width, that of their longest label in the language drawn, so their inputs
+ * start at one place and end at one right edge; a field alone takes its own label's width. The
+ * line is `fieldLine`'s, which a `Control` with a `column` draws too.
  */
 export function TextField({
   label,
@@ -210,24 +209,17 @@ export function TextField({
   onChange: (value: string) => void
   onSave: (value: string) => void
 }) {
-  // A Row has one gap for both directions, so the room beside the input is the column's own: the
-  // label wraps inside `column - LABEL_GAP_PX`, and the gap of the line, `CONTROL_GAP`, is only what
-  // parts the label from the input and *Save* gone under it, nearer than the control before.
-  const column = labelColumn ?? labelColumnWidth([label])
-  const line = (
-    <Row align="center" gap={CONTROL_GAP} wrap>
-      <Box width={column} shrink={false}>
-        <Box maxWidth={Math.max(column - LABEL_GAP_PX, 0)}>{controlLabel(label)}</Box>
+  const line = fieldLine(
+    label,
+    labelColumn ?? labelColumnWidth([label]),
+    <>
+      <Box grow minWidth={0}>
+        <Input label={label} labelHidden value={value} maxLength={maxLength} invalid={!!error} disabled={disabled} onChange={onChange} onSubmit={onSave} />
       </Box>
-      <Box direction="row" align="center" gap="xs" grow minWidth={FIELD_MIN_WIDTH}>
-        <Box grow minWidth={0}>
-          <Input label={label} labelHidden value={value} maxLength={maxLength} invalid={!!error} disabled={disabled} onChange={onChange} onSubmit={onSave} />
-        </Box>
-        <Button size="xs" variant="outline" disabled={disabled || !dirty} onPress={() => onSave(value)}>
-          {saveLabel}
-        </Button>
-      </Box>
-    </Row>
+      <Button size="xs" variant="outline" disabled={disabled || !dirty} onPress={() => onSave(value)}>
+        {saveLabel}
+      </Button>
+    </>
   )
   if (!error) return line
   return (
@@ -657,23 +649,59 @@ export const CONTROL_GAP: Gap = 'xs'
 export const FIELD_MIN_WIDTH = 176
 
 /**
- * The width a small label's character is taken to need, in pixels. Orca measures no text for a
- * panel and a `Box` takes a width only in pixels or a percent, so a label's column is estimated from
- * its characters, on the wide side, so a label fits on one line in its column.
+ * The width a small label's character is taken to need, in pixels: an upper estimate. Orca measures
+ * no text for a panel and a `Box` takes a width only in pixels or a percent, so a label's column is
+ * estimated from its characters, on the wide side: Orca's small text measured about 8.5 px a
+ * character in the loaded panel (an English label of 11 characters did not fit 7.5).
  */
-export const LABEL_CHAR_PX = 7.5
-/** The room a label's column keeps after its text, before the input beside it (with `CONTROL_GAP`, about `md`). */
+export const LABEL_CHAR_PX = 9.5
+/** The slack every label is given past its characters' estimate, in pixels. */
+export const LABEL_SLACK_PX = 6
+/** The room a label's column keeps after its text, before the control beside it (with `CONTROL_GAP`, about `md`). */
 export const LABEL_GAP_PX = 8
-/** The widest a label's text is given in its column; a longer label wraps inside it, never cut. */
-export const LABEL_TEXT_MAX_PX = 160
+
+/** The width a label or a word of `characters` is taken to need, its slack included (`LABEL_CHAR_PX`). */
+export function labelTextWidth(characters: number): number {
+  return Math.ceil(characters * LABEL_CHAR_PX + LABEL_SLACK_PX)
+}
+
+/** The longest word of a label, in characters. */
+export function longestWord(label: string): number {
+  return label.split(/\s+/).reduce((most, word) => Math.max(most, [...word].length), 0)
+}
 
 /**
- * The width of the label column of a group of text fields: the longest of `labels` (in the language
- * drawn) as `LABEL_CHAR_PX` a character, at most `LABEL_TEXT_MAX_PX`, plus `LABEL_GAP_PX`.
+ * The label column of the controls of one section: the longest of `labels` in the language drawn,
+ * by `labelTextWidth`, plus `LABEL_GAP_PX`. It is a least width, never a limit: a label wider than
+ * its estimate pushes its control to the right rather than wrap, so no word is ever broken, and the
+ * controls line up whenever the estimate is wide enough, which it is meant to be. No cap: a label is
+ * never made to wrap by its column, only by a line too narrow for it.
  */
 export function labelColumnWidth(labels: readonly string[]): number {
-  const longest = labels.reduce((most, label) => Math.max(most, [...label].length), 0)
-  return Math.ceil(Math.min(longest * LABEL_CHAR_PX, LABEL_TEXT_MAX_PX)) + LABEL_GAP_PX
+  return labels.reduce((most, label) => Math.max(most, labelTextWidth([...label].length)), 0) + LABEL_GAP_PX
+}
+
+/**
+ * A control on one line with its label: the label in its column (at least `column` wide, shared by
+ * the controls of a section, so they start at one place) and the control filling the rest of the
+ * line to its right edge. A Row has one gap for both directions and a Box pads only all its sides
+ * or both of an axis, so the room beside the control is the column's own (`LABEL_GAP_PX` past the
+ * label's estimate), and the line's gap, `CONTROL_GAP`, is only what parts the label from the
+ * control gone under it when the line cannot hold both (`FIELD_MIN_WIDTH`). The column may grow
+ * past `column` to its label's width, and shrink back to it when a line too narrow for the label
+ * alone makes it wrap at its spaces.
+ */
+function fieldLine(label: string, column: number, control: OrcaNode): OrcaNode {
+  return (
+    <Row align="center" gap={CONTROL_GAP} wrap>
+      <Box minWidth={column}>
+        {controlLabel(label)}
+      </Box>
+      <Box direction="row" align="center" gap="xs" grow minWidth={FIELD_MIN_WIDTH}>
+        {control}
+      </Box>
+    </Row>
+  )
 }
 
 function controlLabel(label: string): OrcaNode {
@@ -695,12 +723,43 @@ function controlError(error: string): OrcaNode {
 /**
  * One setting or fact with its one label, small and muted, lighter than the section's title above
  * it. `beside`: a state or a value read at a glance, the label on the left and the value on the
- * right (a text, cut when it does not fit; a `StateBadge`). Otherwise the label is above the control
- * (a `Select` with its own label hidden, a list of `Checkbox`es), `CONTROL_GAP` from it, closer than
- * the control before. A refusal is said under it, in the failed tone. A `Switch` needs no block:
- * Orca draws its label beside it. A text field is a `TextField`, its label beside it.
+ * right (a text, cut when it does not fit; a `StateBadge`). `column`: a control on one line, the
+ * label in the section's label column and the control (a `Select` with its own label hidden)
+ * filling the rest of the line, as a `TextField`, so the controls of a section have one shape and
+ * start at one place; when the line is too narrow, the control goes under its label. Otherwise the
+ * label is above the control (a list of `Checkbox`es), `CONTROL_GAP` from it, closer than the
+ * control before. A refusal is said under it, in the failed tone. The setup view uses no `Switch`:
+ * Orca's always draws its own label, heavy and bright, and has no `labelHidden`.
  */
-export function Control({ label, beside = false, error, children }: { label: string; beside?: boolean; error?: string; children?: OrcaNode }) {
+export function Control({
+  label,
+  beside = false,
+  column,
+  error,
+  children
+}: {
+  label: string
+  beside?: boolean
+  column?: number
+  error?: string
+  children?: OrcaNode
+}) {
+  if (column !== undefined) {
+    const line = fieldLine(
+      label,
+      column,
+      <Box grow minWidth={0}>
+        {children}
+      </Box>
+    )
+    if (!error) return line
+    return (
+      <Stack gap={CONTROL_GAP}>
+        {line}
+        {controlError(error)}
+      </Stack>
+    )
+  }
   if (!beside) {
     return (
       <Stack gap={CONTROL_GAP}>

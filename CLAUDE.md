@@ -233,9 +233,11 @@ Changing it needs the owner's yes.
       path: empty with no example path until one is saved, then the path saved (the home folder
       as `~`), still editable, and emptied and saved, `b2c` on PATH again; the one place the
       panel shows a path, the one the person typed); *Errors* (*Read errors*, the interval, a
-      `Select`, and *Log files*, `Checkbox`es, the system's `error` file named *System errors*);
-      *Analysis* (*Read metadata*, a `Select` of *Read* or *Do not read* under its label, and
-      *Metadata location*, a text field that keeps the ref while it is not read); the pieces (`Pieces (n)`, rich rows of one line, each led by the piece's icon as its
+      `Select` on one line with its label, and *Log files*, `Checkbox`es under their label, the
+      system's `error` file named *System errors*); *Analysis* (*Read metadata*, a `Select` of
+      *Read* or *Do not read*, and *Metadata location*, a text field that keeps the ref while it is
+      not read, each on one line with its label in one shared column); the pieces (`Pieces (n)`,
+      rich rows of one line, each led by the piece's icon as its
       bar button, which opens its view the same way (named *Open <piece>*; disabled for a piece
       with no view), the state beside the name). A control has one label (`Control`). A text field
       (`TextField` of `ui.tsx`), its label, the field and *Save* on one line, keeps a draft while
@@ -1261,8 +1263,11 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   pills under them, as Orca draws a list item's children under its title with no place beside
   it), always inside a `PlainList` (Orca refuses a `ListItem` outside a `List`); `Control` for
   one setting or fact with its one label, small and muted, lighter than the section's title:
-  beside it for a state or a value (label left, a text or a `StateBadge` right), above it for any
-  other control (a `Select`, `Checkbox`es; the control's own label hidden), a refusal under it;
+  beside it for a state or a value (label left, a text or a `StateBadge` right); for a `Select`,
+  on one line in the section's label column (`column`), the `Select` filling the rest of the line,
+  the shape of a `TextField`, so the controls of a section are one shape and start at one place,
+  and the control goes under its label when the line cannot hold both; above it for `Checkbox`es
+  (the control's own label hidden in every shape); a refusal under it;
   no `Switch` in the setup view: Orca's switch always draws its own label, heavy and bright, and
   has no `labelHidden` (one is dropped with a warning), so a toggle there is a `Select` of its two
   choices (*Read metadata*: *Read*, *Do not read*); and a control the section's title already names
@@ -1275,16 +1280,20 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   `TextField` for a value typed and kept only on Enter or its *Save* button (Orca's `Input`
   reports every key and has no blur): its label, the field and *Save* on one line, which wraps so
   the field and *Save* go under the label together, never apart (`FIELD_MIN_WIDTH`), its refusal
-  under them. The label stands in a column of its own (`labelColumn`): the fields of a group (the
-  key suffixes) share one, `labelColumnWidth` of their labels in the language drawn, so their
-  inputs start at one place and end at one *Save*; a field alone takes its own label's. Orca
-  measures no text for a panel, and a `Box` takes a width only in pixels or a percent, so the
-  width is estimated from the characters (`LABEL_CHAR_PX`, on the wide side; at most
-  `LABEL_TEXT_MAX_PX`, past which the label wraps in it, never cut). A `Row` has one gap for both
-  directions and a `Box` pads only all sides or both of an axis, so the room beside the input is
-  the column's own (`LABEL_GAP_PX` after the label's text, which is held in an inner box that
-  much narrower), and the line's gap, `CONTROL_GAP`, is what parts the label from the input and
-  *Save* gone under it.
+  under them. The label stands in a column of its own (`labelColumn`): the controls on one line
+  of a section (the key suffixes; *Read metadata* and *Metadata location*) share one,
+  `labelColumnWidth` of their labels in the language drawn, so their controls start at one place
+  and end at one right edge; a control alone takes its own label's. Orca measures no text for a
+  panel, and a `Box` takes a width only in pixels or a percent, so the width is estimated from the
+  characters, an upper estimate (`LABEL_CHAR_PX`, 9.5 px where Orca's small text measured about
+  8.5, plus `LABEL_SLACK_PX` a label; at 7.5 a label broke inside a word). The column is a least
+  width (`minWidth`), never a limit on the label's text, and has no cap: a label wider than its
+  estimate pushes its control rather than break, a label wraps only at its spaces and only when the
+  line is too narrow for it, and a test holds every label of both languages, its longest word
+  first, to the column it gets. A `Row` has one gap for both directions and a `Box` pads only all
+  sides or both of an axis, so the room beside the control is the column's own (`LABEL_GAP_PX`
+  past the label's estimate), and the line's gap, `CONTROL_GAP`, is what parts the label from the
+  control gone under it.
 - **The old blocks, until 12.2:** the pieces' views are still drawn with `Group` (a titled part,
   an optional action beside its title), `LabelledRow` (one fact, label left, value right) and
   `ListRow` (a mark, a name, a second line, a short note, small buttons). They stay in

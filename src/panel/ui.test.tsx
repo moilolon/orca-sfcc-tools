@@ -12,8 +12,10 @@ import {
   FIELD_MIN_WIDTH,
   LABEL_CHAR_PX,
   LABEL_GAP_PX,
-  LABEL_TEXT_MAX_PX,
+  LABEL_SLACK_PX,
   labelColumnWidth,
+  labelTextWidth,
+  longestWord,
   Group,
   LabelledRow,
   ListRow,
@@ -607,6 +609,28 @@ test('Control: a state or a value beside its label; any other control under its 
   assert.deepEqual([label?.props.size, label?.props.muted, label?.props.weight], ['sm', true, undefined])
   assert.equal(shown.find({ type: 'Text', text: 'That interval is not offered.' })?.props.tone, 'danger')
   assert.equal(shown.find({ type: 'Select' })?.props.labelHidden, true)
+  shown.unmount()
+  // In a column: one line as a text field's, the label in the column and the control filling the
+  // rest of the line; it goes under the label when the line cannot hold both.
+  shown = await draw(() => (
+    <Control label="Read errors" column={labelColumnWidth(['Read errors'])} error="That interval is not offered.">
+      <Select label="Read errors" labelHidden value="0" options={[{ value: '0', label: 'Only when asked' }]} />
+    </Control>
+  ))
+  const outer = shown.tree()
+  assert.ok(outer && typeof outer === 'object' && outer.type === 'Stack')
+  assert.deepEqual(outer.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Row', 'Text'])
+  const line = outer.children?.[0]
+  assert.ok(line && typeof line === 'object')
+  assert.deepEqual([line.props?.gap, line.props?.wrap], [CONTROL_GAP, true])
+  const [labelBox, controlBox] = line.children ?? []
+  assert.ok(labelBox && typeof labelBox === 'object' && controlBox && typeof controlBox === 'object')
+  assert.equal(labelBox.props?.minWidth, labelColumnWidth(['Read errors']))
+  assert.deepEqual([controlBox.props?.grow, controlBox.props?.minWidth], [true, FIELD_MIN_WIDTH])
+  const fill = controlBox.children?.[0]
+  assert.ok(fill && typeof fill === 'object' && fill.props?.grow === true)
+  assert.deepEqual(fill.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Select'])
+  assert.equal(shown.find({ type: 'Text', text: 'That interval is not offered.' })?.props.tone, 'danger')
 })
 
 test('TextField: its label, the field and Save on one line; the field and Save go under it together', async () => {
@@ -617,14 +641,13 @@ test('TextField: its label, the field and Save on one line; the field and Save g
   // As close to its label as any control is, also once the field and Save wrap under it.
   assert.equal(line.props?.gap, CONTROL_GAP)
   assert.deepEqual(line.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Box', 'Box'])
-  // The label stands in its own column: as wide as its label needs, kept from shrinking, the text
-  // held LABEL_GAP_PX short of it so the input beside it stands clear.
+  // The label stands in its own column, at least as wide as its label is estimated to need with
+  // room after it, never a limit on its text: a label wider than its estimate pushes its input
+  // rather than break a word.
   const column = line.children?.[0]
   assert.ok(column && typeof column === 'object')
-  assert.deepEqual([column.props?.width, column.props?.shrink], [labelColumnWidth(['Metadata location']), false])
-  const inner = column.children?.[0]
-  assert.ok(inner && typeof inner === 'object' && inner.type === 'Box')
-  assert.equal(inner.props?.maxWidth, (column.props?.width as number) - LABEL_GAP_PX)
+  assert.deepEqual([column.props?.minWidth, column.props?.width, column.props?.maxWidth], [labelColumnWidth(['Metadata location']), undefined, undefined])
+  assert.deepEqual(column.children?.map((child) => (typeof child === 'object' && child ? child.type : child)), ['Text'])
   // The field and its button are one box, which keeps a width of its own: when the line cannot
   // hold it beside the label, it goes under the label whole.
   const group = line.children?.[1]
@@ -646,16 +669,21 @@ test('TextField: its label, the field and Save on one line; the field and Save g
   assert.equal(shown.find({ type: 'Input' })?.props.invalid, true)
 })
 
-test('labelColumnWidth: the longest label of a group, on the wide side, with room after it', () => {
+test('labelColumnWidth: the longest label of a group, an upper estimate with slack, and room after it', () => {
   // Wider for a longer label, whatever the order, counted in characters (an accent is one).
   assert.equal(labelColumnWidth(['Staging', 'Development', 'Production']), labelColumnWidth(['Development']))
   assert.equal(labelColumnWidth(['Producción']), labelColumnWidth(['Production']))
   assert.ok(labelColumnWidth(['Development']) > labelColumnWidth(['Staging']))
-  assert.equal(labelColumnWidth(['Development']), Math.ceil(11 * LABEL_CHAR_PX) + LABEL_GAP_PX)
-  // A whole number of pixels, as a Box takes; a long label is held to the widest, and wraps in it.
+  assert.equal(labelColumnWidth(['Development']), Math.ceil(11 * LABEL_CHAR_PX + LABEL_SLACK_PX) + LABEL_GAP_PX)
+  // An upper estimate: wider than the 8.5 px a character Orca's small text measured, with slack;
+  // Development in particular, which broke inside the word at 7.5 px a character.
+  assert.ok(LABEL_CHAR_PX >= 9.5 && LABEL_SLACK_PX > 0)
+  assert.ok(labelTextWidth(11) >= 11 * 8.5 + 6)
+  // A whole number of pixels, as a Box takes; no cap: a long label gets its whole estimate.
   assert.ok(Number.isInteger(labelColumnWidth(['Ubicación de metadatos'])))
-  assert.equal(labelColumnWidth(['W'.repeat(LABEL_MAX_CHARS * 2)]), LABEL_TEXT_MAX_PX + LABEL_GAP_PX)
+  assert.equal(labelColumnWidth(['Ubicación de metadatos']), labelTextWidth(22) + LABEL_GAP_PX)
   assert.equal(labelColumnWidth([]), LABEL_GAP_PX)
+  assert.deepEqual([longestWord('Ubicación de metadatos'), longestWord('b2c path'), longestWord('')], [9, 4, 0])
 })
 
 test('TextField: a group shares one label column; beside the input the label has more room than under it', async () => {
@@ -674,15 +702,13 @@ test('TextField: a group shares one label column; beside the input the label has
   assert.equal(lines.length, 3)
   for (const line of lines) {
     assert.ok(typeof line === 'object' && line !== null)
-    // Every input starts at the same place: each label's column is the group's one width.
+    // Every input starts at the same place: each label's column is the group's one least width,
+    // which keeps LABEL_GAP_PX past the longest label's estimate; under it, the input and Save are
+    // parted from the label by the line's gap alone, narrower than between two controls.
     const first = line.children?.[0]
     assert.ok(first && typeof first === 'object')
-    assert.equal(first.props?.width, column)
-    // Beside the input, the column keeps room after its label's text; under it, the input and Save
-    // are parted from the label by the line's gap alone, narrower than between two controls.
-    const inner = first.children?.[0]
-    assert.ok(inner && typeof inner === 'object')
-    assert.equal(inner.props?.maxWidth, column - LABEL_GAP_PX)
+    assert.equal(first.props?.minWidth, column)
+    assert.ok(column - LABEL_GAP_PX >= labelTextWidth(Math.max(...fields.map((field) => field.length))))
     assert.equal(line.props?.gap, CONTROL_GAP)
   }
   const scale: readonly Gap[] = ['none', 'xs', 'sm', 'md', 'lg']
@@ -785,8 +811,8 @@ test('each new block, with its longest texts, costs what it is held to: a rich r
   ))
   const field = await costOf(() => <TextField label={LONGEST_LABEL} value={LONGEST} error={LONGEST} dirty saveLabel={LONGEST_LABEL} onChange={noop} onSave={noop} />)
   // Their own cost, whatever they hold: a header 9 nodes, a section 2, a control 8 beside and 5
-  // above (its label and its refusal), a text field 13 with its refusal (its label in a column of two boxes).
-  assert.deepEqual([header.nodes, section.nodes, beside.nodes, above.nodes, field.nodes], [9, 2, 8, 5, 13])
+  // above (its label and its refusal), a text field 12 with its refusal (its label in a column).
+  assert.deepEqual([header.nodes, section.nodes, beside.nodes, above.nodes, field.nodes], [9, 2, 8, 5, 12])
   for (const [name, cost] of Object.entries({ rich, list, header, section, beside, above, field })) assert.ok(cost.bytes < 2048, `${name}: ${cost.bytes} bytes`)
 })
 

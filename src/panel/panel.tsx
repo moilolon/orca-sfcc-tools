@@ -413,7 +413,7 @@ function ErrorReads({ current, busy }: { current: CoreStatus; busy: boolean }) {
   const options = ERRORS_INTERVALS.map((minutes) => ({ value: String(minutes), label: minutes === 0 ? text('errorsIntervalOff') : text('errorsIntervalEvery', { minutes }) }))
   return (
     <SetupPart name="errors" title={text('errorsGroup')}>
-      <Control label={text('errorsInterval')} error={refusalOf('errorsInterval')}>
+      <Control label={text('errorsInterval')} column={labelColumnWidth([text('errorsInterval')])} error={refusalOf('errorsInterval')}>
         <Select
           label={text('errorsInterval')}
           labelHidden
@@ -442,16 +442,19 @@ function ErrorReads({ current, busy }: { current: CoreStatus; busy: boolean }) {
 }
 
 /**
- * Whether the engine reads the metadata ref, a choice under its label as the others (Orca's switch
- * always draws its own label, heavy and bright), and where: the field keeps it while it is not read.
+ * Whether the engine reads the metadata ref, a choice (Orca's switch always draws its own label,
+ * heavy and bright), and where: the field keeps it while it is not read. Both on one line with their
+ * labels, in one label column.
  */
 function Metadata({ current, busy }: { current: CoreStatus; busy: boolean }) {
   const own = current.settings
   if (!own) return null
   const disabled = settingsDisabled(current, busy)
+  // One label column for the two, so the choice and the field start at one place.
+  const column = labelColumnWidth([text('readMetadataRef'), text('metadataRef')])
   return (
     <SetupPart name="analysis" title={text('metadataGroup')}>
-      <Control label={text('readMetadataRef')} error={refusalOf('readMetadataRef')}>
+      <Control label={text('readMetadataRef')} column={column} error={refusalOf('readMetadataRef')}>
         <Select
           label={text('readMetadataRef')}
           labelHidden
@@ -466,7 +469,7 @@ function Metadata({ current, busy }: { current: CoreStatus; busy: boolean }) {
           }}
         />
       </Control>
-      <SettingText name="metadataRef" label={text('metadataRef')} kept={own.values.metadataRef} maxLength={MAX_REF} disabled={disabled} />
+      <SettingText name="metadataRef" label={text('metadataRef')} kept={own.values.metadataRef} maxLength={MAX_REF} disabled={disabled} labelColumn={column} />
     </SetupPart>
   )
 }
