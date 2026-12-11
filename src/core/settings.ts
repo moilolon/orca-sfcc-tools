@@ -103,7 +103,7 @@ export function checkSetting(key: string, value: unknown): SettingCheck {
     case 'readMetadataRef':
       return typeof value === 'boolean' ? { ok: true, value } : refused('setting_invalid')
     case 'metadataRef':
-      // Off is the switch's: the field always holds a ref.
+      // Off is `readMetadataRef`'s: the field always holds a ref.
       return text !== null && validRef(text) ? { ok: true, value: text } : refused('ref_invalid')
     case 'errorsInterval':
       return typeof value === 'number' && ERRORS_INTERVALS.includes(value) ? { ok: true, value } : refused('interval_invalid')
