@@ -376,14 +376,19 @@ test('the forget is disabled while an action runs, as the delete is', async () =
   const { panel } = await show(stuck, { 'sandbox.refresh': () => new Promise<SandboxStatus>((resolve) => (answer = resolve)) })
   assert.equal(icon(panel, 'Forget ws-old-checkout')?.props.disabled, false)
   const pressed = panel.press({ type: 'IconButton', label: 'Refresh' })
-  await new Promise((resolve) => setTimeout(resolve, 0))
-  assert.equal(icon(panel, 'Forget ws-old-checkout')?.props.disabled, true)
+  // The view draws the request's wait on its own time: wait for it, bounded, rather than a tick.
+  await drawn(() => icon(panel, 'Forget ws-old-checkout')?.props.disabled === true, 'the forget waits')
   assert.equal(icon(panel, 'Delete ws-old-promo')?.props.disabled, true)
   answer(stuck)
   await pressed
-  await new Promise((resolve) => setTimeout(resolve, 0))
-  assert.equal(icon(panel, 'Forget ws-old-checkout')?.props.disabled, false)
+  await drawn(() => icon(panel, 'Forget ws-old-checkout')?.props.disabled === false, 'the forget is back')
 })
+
+/** Waits until `check` holds, at most two seconds, then asserts it: a draw may take more than a tick. */
+async function drawn(check: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.ok(check(), what)
+}
 
 test('the rows of both lists of versions lead alike: nothing leads them, their action at the end of the title’s line', async () => {
   const { panel } = await show({
