@@ -330,10 +330,12 @@ test('a version whose dw.json is gone, or names another sandbox, is listed as no
   assert.ok(panel.find(rowOf('ws-old-checkout')))
   assert.ok(panel.find({ type: 'Badge', text: 'Not deletable' }))
   assert.equal(button(panel, 'Forget version'), null, 'nothing on one press')
-  // The row itself is not pressed: pressing it does nothing; its forget is an action of its own.
+  // The row itself is not pressed: it has no press handler, so the test panel refuses a press on
+  // it, and its forget is an action of its own.
   const row = panel.find(rowOf('ws-old-checkout'))
-  assert.equal(row?.props.onPress, undefined)
-  await panel.press(rowOf('ws-old-checkout')).catch(() => undefined)
+  assert.ok(row)
+  assert.equal(row.props.onPress, undefined)
+  await assert.rejects(panel.press(rowOf('ws-old-checkout')), (error) => error instanceof Error && error.message === 'press: the ListItem has no onPress')
   assert.equal(button(panel, 'Forget version'), null, 'a press on the row chooses nothing')
   assert.deepEqual(drops, [])
   const forget = icon(panel, 'Forget ws-old-checkout')
