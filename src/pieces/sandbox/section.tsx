@@ -395,7 +395,7 @@ function StuckPart({ current, locale, busy }: { current: SandboxStatus; locale: 
             title={version}
             pills={[{ label: w('noteConfigGone'), tone: 'attention' }]}
             current={picked === version}
-            action={{ icon: 'remove', label: w('forgetTooltip', { name: version }), disabled: busy, onPress: () => set(chosenStuck, version) }}
+            action={{ icon: 'close', label: w('forgetTooltip', { name: version }), disabled: busy, onPress: () => set(chosenStuck, version) }}
           />
         ))}
       </PlainList>
