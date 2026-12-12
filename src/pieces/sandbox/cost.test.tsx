@@ -102,8 +102,9 @@ test('the fullest view: every list drawn to its cap, the longest names, a failed
   // A choice waiting to be confirmed in each list.
   await panel.press({ type: 'IconButton', label: `Upload from ${long(1)}` })
   await panel.press({ type: 'IconButton', label: `Delete ${status.leftovers[1].codeVersion}` })
+  await panel.press({ type: 'IconButton', label: `Forget ${status.stuckDeletes[2]}` })
   assert.deepEqual(panel.errors, [])
-  assert.ok(panel.find({ type: 'Button', text: 'Deploy and upload' }) && panel.find({ type: 'Button', text: 'Delete version' }))
+  assert.ok(panel.find({ type: 'Button', text: 'Deploy and upload' }) && panel.find({ type: 'Button', text: 'Delete version' }) && panel.find({ type: 'Button', text: 'Forget version' }))
   const cost = treeCost(panel.tree())
   console.log(`sandbox at the cap: ${Math.round(cost.bytes / 1024)} KiB and ${cost.nodes} nodes by Orca's measure`)
   assert.ok(cost.bytes < VIEW_BUDGET.bytes && cost.nodes < VIEW_BUDGET.nodes, JSON.stringify(cost))

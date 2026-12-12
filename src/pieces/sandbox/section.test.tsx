@@ -1,14 +1,16 @@
 // The sandbox view over stubbed requests: what each state draws; only the workspaces of projects
 // with a dw.json listed, the owner first; picking one by hand (its upload action, then the
 // confirming button); a refused action as a compact notice with the one button that helps; a role
-// that is not ready in one line; the versions left behind chosen by their row and then confirmed;
-// and the changes the worker posts.
+// that is not ready in one line; the versions left behind deleted, and those that cannot be
+// deleted forgotten, by the action at their row's end and then the confirming button; and the
+// changes the worker posts.
 import { messages as pieceMessages } from './i18n'
-import { NOTICE_MAX_CHARS } from '../../panel/ui'
+import { NOTICE_MAX_CHARS, PLAIN_ROW_NODES } from '../../panel/ui'
+import { treeCost } from '../../panel/panel'
 import { afterEach, assert, mount, test, type TestPanel } from 'orca/testing'
 import { refusedAnswer } from '../../core/refusal'
 import type { SandboxStatus } from './protocol'
-import { DEPLOYING, FAILED, IDLE, UPLOADING, WATCHING } from './scenarios'
+import { DEPLOYING, FAILED, IDLE, scenarios, UPLOADING, WATCHING } from './scenarios'
 import { section } from './section'
 import { orcaHost } from '../../core/test-support'
 import { row as rowOf } from '../../panel/testing'
@@ -316,7 +318,7 @@ test('every row left behind starts at one place: nothing leads it, its delete at
   assert.ok(panel.find({ type: 'Badge', text: 'Hidden project' }), 'its pill says why')
 })
 
-test('a version whose dw.json is gone, or names another sandbox, is listed as not deletable, and only forgotten by its row and then the confirming button', async () => {
+test('a version whose dw.json is gone, or names another sandbox, is listed as not deletable, and only forgotten by its row’s forget and then the confirming button', async () => {
   const drops: unknown[] = []
   const { panel } = await show({ ...WATCHING, stuckDeletes: ['ws-old-checkout'] }, {
     'sandbox.dropDelete': (input: { codeVersion: string }) => {
@@ -328,12 +330,116 @@ test('a version whose dw.json is gone, or names another sandbox, is listed as no
   assert.ok(panel.find(rowOf('ws-old-checkout')))
   assert.ok(panel.find({ type: 'Badge', text: 'Not deletable' }))
   assert.equal(button(panel, 'Forget version'), null, 'nothing on one press')
-  await panel.press(rowOf('ws-old-checkout'))
+  // The row itself is not pressed: it has no press handler, so the test panel refuses a press on
+  // it, and its forget is an action of its own.
+  const row = panel.find(rowOf('ws-old-checkout'))
+  assert.ok(row)
+  assert.equal(row.props.onPress, undefined)
+  await assert.rejects(panel.press(rowOf('ws-old-checkout')), (error) => error instanceof Error && error.message === 'press: the ListItem has no onPress')
+  assert.equal(button(panel, 'Forget version'), null, 'a press on the row chooses nothing')
   assert.deepEqual(drops, [])
+  const forget = icon(panel, 'Forget ws-old-checkout')
+  assert.ok(forget)
+  assert.equal(forget.props.icon, 'remove', 'a minus takes it off the list: never the bin of a delete')
+  await panel.press(forget)
+  assert.deepEqual(drops, [])
+  assert.equal(panel.find(rowOf('ws-old-checkout'))?.props.current, true, 'the row chosen reads as chosen')
+  assert.equal(button(panel, 'Forget version')?.props.icon, 'remove')
+  await panel.press({ type: 'Button', text: 'Cancel' })
+  assert.equal(button(panel, 'Forget version'), null)
+  await panel.press(icon(panel, 'Forget ws-old-checkout')!)
   await panel.press({ type: 'Button', text: 'Forget version' })
+  // The same request as before the forget was an action.
   assert.deepEqual(drops, [{ codeVersion: 'ws-old-checkout' }])
   assert.equal(panel.find({ type: 'Collapsible', label: 'Cannot delete (1)' }), null, 'the answer is drawn')
   assert.deepEqual(panel.errors, [])
+})
+
+test('a version that cannot be deleted is forgotten in Spanish too, by its named forget', async () => {
+  const drops: unknown[] = []
+  const { panel } = await show({ ...WATCHING, stuckDeletes: ['ws-old-checkout'] }, {
+    'sandbox.dropDelete': (input: { codeVersion: string }) => {
+      drops.push(input)
+      return WATCHING
+    }
+  }, 'es')
+  assert.ok(panel.find({ type: 'Collapsible', label: 'No se pueden borrar (1)' }))
+  assert.equal(icon(panel, 'Forget ws-old-checkout'), null)
+  await panel.press(icon(panel, 'Olvidar ws-old-checkout')!)
+  await panel.press({ type: 'Button', text: 'Olvidar versión' })
+  assert.deepEqual(drops, [{ codeVersion: 'ws-old-checkout' }])
+})
+
+test('the forget is disabled while an action runs, as the delete is', async () => {
+  let answer: (value: SandboxStatus) => void = () => undefined
+  const stuck: SandboxStatus = { ...WATCHING, stuckDeletes: ['ws-old-checkout'], leftovers: [{ workspaceId: 'w-old', codeVersion: 'ws-old-promo', checkable: true }] }
+  const { panel } = await show(stuck, { 'sandbox.refresh': () => new Promise<SandboxStatus>((resolve) => (answer = resolve)) })
+  assert.equal(icon(panel, 'Forget ws-old-checkout')?.props.disabled, false)
+  const pressed = panel.press({ type: 'IconButton', label: 'Refresh' })
+  // The view draws the request's wait on its own time: wait for it, bounded, rather than a tick.
+  await drawn(() => icon(panel, 'Forget ws-old-checkout')?.props.disabled === true, 'the forget waits')
+  assert.equal(icon(panel, 'Delete ws-old-promo')?.props.disabled, true)
+  answer(stuck)
+  await pressed
+  await drawn(() => icon(panel, 'Forget ws-old-checkout')?.props.disabled === false, 'the forget is back')
+})
+
+/** Waits until `check` holds, at most two seconds, then asserts it: a draw may take more than a tick. */
+async function drawn(check: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.ok(check(), what)
+}
+
+test('the rows of both lists of versions lead alike: nothing leads them, their action at the end of the title’s line', async () => {
+  const { panel } = await show({
+    ...WATCHING,
+    leftovers: [{ workspaceId: 'w-old', codeVersion: 'ws-old-promo', checkable: true }],
+    stuckDeletes: ['ws-old-checkout']
+  })
+  const lead = (title: string) => {
+    const item = panel.find(rowOf(title))
+    const text = panel.find({ type: 'Text', text: title })
+    assert.ok(item && text, title)
+    return { icon: item.props.icon, pressed: item.props.onPress, title: text.path.slice(item.path.length) }
+  }
+  assert.deepEqual(lead('ws-old-checkout'), lead('ws-old-promo'))
+  assert.equal(lead('ws-old-checkout').icon, undefined, 'nothing leads a row')
+  const actionPlace = (label: string, title: string) => {
+    const action = icon(panel, label)!
+    const titleLine = panel.find({ type: 'Text', text: title })!.path.split('/').slice(0, -2).join('/')
+    assert.ok(action.path.startsWith(`${titleLine}/`), `${label} is on the title’s line`)
+    return action.path.slice(titleLine.length).replace(/#\d+/g, '#').split('/').length
+  }
+  assert.equal(actionPlace('Forget ws-old-checkout', 'ws-old-checkout'), actionPlace('Delete ws-old-promo', 'ws-old-promo'), 'both actions stand alike')
+  // Each row, by Orca's measure, costs as the other and within a plain row's nodes.
+  const costOf = (title: string) => treeCost(listItemOf(panel.tree(), title)).nodes
+  assert.equal(costOf('ws-old-checkout'), costOf('ws-old-promo'))
+  assert.ok(costOf('ws-old-checkout') <= PLAIN_ROW_NODES, `${costOf('ws-old-checkout')} nodes`)
+})
+
+/** The list item of the drawn tree whose texts hold `title`. */
+function listItemOf(tree: unknown, title: string): unknown {
+  const holds = (node: unknown): boolean =>
+    node === title || (Array.isArray(node) ? node.some(holds) : typeof node === 'object' && node !== null ? Object.values(node).some(holds) : false)
+  const stack: unknown[] = [tree]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (Array.isArray(node)) stack.push(...node)
+    else if (typeof node === 'object' && node !== null) {
+      if ((node as { type?: unknown }).type === 'ListItem' && holds(node)) return node
+      stack.push(...Object.values(node))
+    }
+  }
+  assert.fail(`no list item holds ${title}`)
+}
+
+test('the scenario of a version that cannot be deleted still draws its row and its forget', async () => {
+  const scenario = scenarios.sandboxDeleteConfigGone
+  const { panel } = await show((scenario.requests!['sandbox.status'] as () => SandboxStatus)())
+  assert.deepEqual(panel.errors, [])
+  assert.ok(panel.find(rowOf('ws-old-checkout')))
+  assert.ok(icon(panel, 'Forget ws-old-checkout'))
+  assert.ok(panel.find({ text: pieceMessages.en.stuckGuidance }))
 })
 
 test('a version left behind in a hidden project is shown, and cannot be chosen', async () => {
