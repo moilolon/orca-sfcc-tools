@@ -29,6 +29,27 @@ updates:
             update-types:
                 - "version-update:semver-major"
 
+    # What builds the project site (TypeDoc and the TypeScript it reads), a package of its own:
+    # `npm run docs` and `npm run docs:check` say whether an update is safe to merge
+    - package-ecosystem: "npm"
+      directory: "/pages/toolchain"
+      assignees:
+          - "moilolon"
+      schedule:
+          interval: "weekly"
+          day: "monday"
+      open-pull-requests-limit: 5
+      # package.json holds exact versions (no ^ or ~): every update rewrites it, not only the lockfile
+      versioning-strategy: "increase"
+      commit-message:
+          prefix: "chore"
+          include: "scope"
+      ignore:
+          # TypeDoc reads TypeScript 6: 7 has no compiler API, changed by hand when TypeDoc takes it
+          - dependency-name: "typescript"
+            update-types:
+                - "version-update:semver-major"
+
     - package-ecosystem: "github-actions"
       directory: "/"
       assignees:
