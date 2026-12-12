@@ -1386,7 +1386,8 @@ text characters (no `●`, `→` as a control, ASCII boxes).
   description under it; a row not pressed may hold one action, a named icon at the end of its
   title's line after its pills, in the description's place (`RowAction`), so it costs no more (the
   Sandbox view's two lists of versions: *Left behind* deletes by a bin, *Cannot delete* forgets by
-  a minus, `remove`, as forgetting deletes nothing on the sandbox), and a row of its list with
+  a cross, `close`, as forgetting deletes nothing on the sandbox and a minus is too faint to read
+  as an action), and a row of its list with
   none leads alike (a version left behind in a hidden project)), always inside
   a `PlainList` (Orca refuses a `ListItem` outside a `List`). Both draw the title's line the same way (`titleLine`): the title left-aligned, never
   cut, in a box of at least `TITLE_MIN_PX` (120 px) that grows to the rest of the line, and its

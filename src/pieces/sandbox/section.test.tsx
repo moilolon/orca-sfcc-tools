@@ -340,7 +340,7 @@ test('a version whose dw.json is gone, or names another sandbox, is listed as no
   assert.deepEqual(drops, [])
   const forget = icon(panel, 'Forget ws-old-checkout')
   assert.ok(forget)
-  assert.equal(forget.props.icon, 'remove', 'a minus takes it off the list: never the bin of a delete')
+  assert.equal(forget.props.icon, 'close', 'a cross takes it off the list: never the bin of a delete')
   await panel.press(forget)
   assert.deepEqual(drops, [])
   assert.equal(panel.find(rowOf('ws-old-checkout'))?.props.current, true, 'the row chosen reads as chosen')
