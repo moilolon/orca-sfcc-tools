@@ -12,7 +12,7 @@ import { startFeatures } from './features/dom'
 import { startCommands } from './commands/dom'
 import { attachDebug } from './debug/attach'
 import { guessLanguage, languageOfPath, LEXERS } from './highlight/language'
-import { IdentityStore } from './identity'
+import { IdentityStore, notNamedNotice } from './identity'
 import { LocateClient } from './locate-client'
 import { messages } from './i18n'
 import { EditorModel } from './surface/model'
@@ -182,7 +182,10 @@ async function main(kind: EditorKind): Promise<void> {
         onChoose: (path) => void client.choose(model.text(), path)
       })
     } else if (current.state === 'unknown') {
-      showNotice(notice, { text: word('notIdentified') })
+      // With a workspace the notice says to save: a save names a file of a local workspace, inside
+      // its folder, in a frame whose workspace is the tab's (`notNamedNotice` of identity.ts says
+      // which cases it does not).
+      showNotice(notice, { text: word(notNamedNotice(workspaceId)) })
     }
   })
   async function locate(): Promise<void> {
