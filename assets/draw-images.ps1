@@ -91,6 +91,49 @@ function Draw-Cover($g, $cover, [int]$extra) {
   $g.ResetTransform()
 }
 
+# A capture of the interface inside the window's hollow (930,176, 520x700, as the cover leaves it):
+# fitted to the hollow's width, what overflows at the bottom cut off, the corners rounded. $file is
+# relative to screenshots/ next to this script. A shorter capture leaves the sheet's colour below.
+function Draw-Screenshot($g, [string]$file = 'cover.png', [float]$x = 930, [float]$y = 176, [float]$w = 520, [float]$h = 700, [float]$r = 14) {
+  $path = Join-Path (Join-Path $assets 'screenshots') $file
+  if (-not (Test-Path $path)) { throw "Missing capture: $path" }
+  $bytes = [System.IO.File]::ReadAllBytes($path)
+  $stream = New-Object System.IO.MemoryStream (, $bytes)
+  $image = [System.Drawing.Image]::FromStream($stream)
+  $scale = $w / $image.Width
+  $shown = [Math]::Min($h, $image.Height * $scale)
+  $attributes = New-Object System.Drawing.Imaging.ImageAttributes
+  $attributes.SetWrapMode([System.Drawing.Drawing2D.WrapMode]::TileFlipXY)
+  $clip = New-RoundedPath $x $y $w $h $r
+  $state = $g.Save()
+  $g.SetClip($clip)
+  Fill-Rounded $g $sheet $x $y $w $h $r
+  $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+  $destination = New-Object System.Drawing.RectangleF $x, $y, $w, $shown
+  $g.DrawImage($image, [System.Drawing.Rectangle]::Round($destination), 0, 0, $image.Width, [int][Math]::Round($shown / $scale), [System.Drawing.GraphicsUnit]::Pixel, $attributes)
+  $g.Restore($state)
+  $attributes.Dispose(); $clip.Dispose(); $image.Dispose(); $stream.Dispose()
+}
+
+# The gallery of a plugin: one image per view, composed as the cover. On the left the view's title
+# and text, on the right the window with the panel's capture (screenshots/panel/<Name>.png), 1600x1000,
+# in screenshots/<Name>.png. $views: one @{ Name; Title; Text = @('...') } per view, where Name is the
+# file name without extension (the manifest's screenshots[].path names the same file).
+function Save-Gallery($cover, $views) {
+  $folder = Join-Path $assets 'screenshots'
+  foreach ($view in $views) {
+    $script:galleryPanel = "panel/$($view.Name).png"
+    $page = @{ Accent = $cover.Accent; AccentDark = $cover.AccentDark; Glyph = $cover.Glyph; Title = $view.Title; Text = $view.Text }
+    $page.Picture = { param($g) Draw-Screenshot $g $script:galleryPanel }
+    $canvas = New-Canvas 1600 1000
+    Draw-Cover $canvas[1] $page 0
+    $canvas[1].Dispose()
+    $canvas[0].Save((Join-Path $folder "$($view.Name).png"), [System.Drawing.Imaging.ImageFormat]::Png)
+    $canvas[0].Dispose()
+    Write-Output "screenshots/$($view.Name).png written"
+  }
+}
+
 function Save-Images($cover) {
   $canvas = New-Canvas 1600 1000
   Draw-Cover $canvas[1] $cover 0
