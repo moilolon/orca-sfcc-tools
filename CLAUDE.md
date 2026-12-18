@@ -1344,36 +1344,48 @@ Changing it needs the owner's yes.
 - The plugin guide of the installed Orca: `orca skills get orca-plugin-authoring`.
 - `assets/draw-images.ps1` (`powershell -NoProfile -File assets/draw-images.ps1`) draws the README
   cover (`cover.png`), the icon (`icon.png`, also the project's icon in Orca, drawn from shapes),
-  the GitHub social preview (`social-preview.png`, uploaded by hand in Settings) and the gallery
-  of the manifest's `screenshots` (`assets/screenshots/<view>-dark.png`, 1600x1000, by
-  `Save-Gallery`). The cover and the gallery carry captures of the real panel
-  (`Draw-Screenshot`): `assets/screenshots/cover.png`, a copy of `panel/errors-dark.png`, and
-  `assets/screenshots/panel/<view>-dark.png`. The base is shared by every repo (the one in
+  the GitHub social preview (`social-preview.png`, uploaded by hand in Settings) and the gallery,
+  one image per tab and theme (`assets/screenshots/<tab>-<light|dark>.png`, 1600x1000, by
+  `Save-Gallery`; the window and ground are dark in all, the capture inside is in its own theme).
+  The README shows the five tabs (Sandbox, Errors, Debugger, Problems, Setup), each a `<picture>`
+  of its pair; the manifest's `screenshots` holds six, Orca's maximum: Sandbox, Errors and
+  Debugger in both themes. The cover and the gallery carry captures of the real panel
+  (`Draw-Screenshot`): `assets/screenshots/cover.png`, a copy of `panel/sandbox-dark.png`, and
+  `assets/screenshots/panel/<tab>-<light|dark>.png`. The base is shared by every repo (the one in
   `moilolon/workbench`); only the repo's own part changes here. It is saved as UTF-8 with BOM, or
   PowerShell 5.1 breaks the accents; redraw it when what it shows changes.
-- **Gallery captures:** taken with `orca plugin shot local.sfcc-tools --theme dark --out <file>`
-  (no `--width`: the panel comes out 614x1282; `--height` is only for editors) while Orca's
-  window is minimized, on the real workspace the plugin is loaded for (the owner decided on
-  2026-12-18 that what the panel shows is not sensitive), the views Errors, Problems and Setup.
-  Never press anything that writes (upload, deploy, start or stop, *Read now*, *Save*): only
-  move between views.
-    - **Write the PNGs outside the repository** and copy them in afterwards: Orca watches the
-      development folder, so a file written into the checkout reloads the plugin and restarts its
-      worker, and the panel then shows skeletons, "Indexing the checkout" or a sandbox read that
-      "took too long" until the worker settles (a minute or two).
-    - What was observed with Orca 1.4.309, not a rule of Orca: `--theme light` was applied
-      (`themeApplied` true) but left the panel's dark ground, so the gallery is dark only; an
-      `--act` run does not show its effects in its own capture and they are undone soon after.
-      A view is taken by an `--act` run that presses the bar's button, then a few seconds'
-      wait and a run without `--act` that is the capture. Look at every capture: one taken too
-      soon shows another view or a loading state.
-    - Per view, with `<v>` Errors, Problems or Setup and `<n>` its lower-case name:
-      `orca plugin shot local.sfcc-tools --theme dark --act '[{"press":{"text":"<v>"}}]' --out <scratch>/tmp.png`,
-      a wait of about 6 s, then
-      `orca plugin shot local.sfcc-tools --theme dark --out <scratch>/panel/<n>-dark.png`.
-      The Sandbox view was left out once its read said "b2c took too long": retrying it is an
-      action, and the Debugger one has nothing to show with no breakpoints.
-    - Then copy them to `assets/screenshots/panel/`, `panel/errors-dark.png` to
+- **Gallery captures:** taken with `orca plugin shot local.sfcc-tools --out <file>` (no
+  `--width`: the panel comes out 614x1282; `--height` is only for editors) while Orca's window is
+  minimized, on the real workspace the plugin is loaded for (the owner decided on 2026-12-18 that
+  what the panel shows is not sensitive), the five tabs in each theme. Never press anything that
+  writes (upload, deploy, start or stop, *Retry*, *Read now*, *Save*, *Remove*): only move between
+  tabs. Both themes are taken the same way, and the two of a tab must show the same content.
+    - **`--theme` is not used:** in Orca 1.4.309 `--theme light` is reported applied
+      (`themeApplied` true) but leaves the panel's dark ground. Each theme is taken with Orca
+      itself set to that theme (the owner changes it), and the result's `theme` says which it is.
+    - **Write the PNGs outside the repository, and take them all before writing anything in it:**
+      Orca watches the development folder, so a file written into the checkout reloads the plugin
+      and restarts its worker, and the panel then shows skeletons, "Indexing the checkout" or a
+      sandbox read that "took too long" until the worker settles (a minute or two). Copy them in
+      afterwards.
+    - An `--act` run does not show its effects in its own capture and they are undone soon after
+      (observed, not a rule of Orca). A tab is taken by an `--act` run that presses the bar's
+      button, then a run without `--act` that is the capture:
+
+      ```text
+      orca plugin shot local.sfcc-tools --act '[{"press":{"text":"<Tab>"}}]' --out <scratch>/tmp.png
+      orca plugin shot local.sfcc-tools --out <scratch>/<tab>-<theme>.png
+      ```
+
+    - Take the second run about 3 s after the act, then look at it (observed with Orca 1.4.309):
+      the highlighted button of the bar and the body come back from the act at different moments,
+      so a capture taken too soon or too late shows the Sandbox body under another tab's button,
+      or the tab's body under Sandbox's. Both must be the tab's, with the `SBX`, `DEV`, `STG` and
+      `PRD` chips painted and no skeleton; if not, take it again, leaving a little time between
+      tries.
+    - Sandbox needs its read to have answered (a state and *Checked*, not "b2c took too long")
+      and Debugger needs a breakpoint, set in the editor, or it shows nothing.
+    - Then copy them to `assets/screenshots/panel/`, `panel/sandbox-dark.png` to
       `assets/screenshots/cover.png`, and redraw with `draw-images.ps1`.
 
 ## Panel look

@@ -1,10 +1,11 @@
 ﻿# Draws the README cover (assets/cover.png, 1600x1000), the icon (assets/icon.png, 256x256, which
 # Orca shows as the project's icon), the GitHub social preview (assets/social-preview.png,
-# 1280x640, uploaded by hand in Settings) and the gallery (assets/screenshots/<view>-dark.png,
-# 1600x1000), all dark. The cover and the gallery carry captures of the real panel
-# (assets/screenshots/cover.png and assets/screenshots/panel/<view>-dark.png, taken with
-# `orca plugin shot local.sfcc-tools` while Orca's window is minimized: see CLAUDE.md); the icon
-# is drawn from shapes.
+# 1280x640, uploaded by hand in Settings) and the gallery: one image per tab and per theme
+# (assets/screenshots/<tab>-<light|dark>.png, 1600x1000). The window and the ground are dark in all
+# of them; the panel's capture inside it is in its own theme. The cover and the gallery carry
+# captures of the real panel (assets/screenshots/cover.png, the Sandbox tab in dark, and
+# assets/screenshots/panel/<tab>-<light|dark>.png): CLAUDE.md says how they are taken. The icon is
+# drawn from shapes.
 # Run from the repository root: powershell -NoProfile -File assets/draw-images.ps1
 Add-Type -AssemblyName System.Drawing
 
@@ -171,7 +172,7 @@ $cover = @{
   Accent = '#D9466B'
   AccentDark = '#7A1F3A'
   Title = 'SFCC Tools'
-  Text = @('Salesforce Commerce Cloud in Orca:', 'ISML, cartridge upload', 'and the new errors of your sandbox.')
+  Text = @('Salesforce Commerce Cloud in Orca:', 'ISML, cartridge upload, the sandbox', 'and the new errors of its log.')
 }
 
 $cover.Glyph = {
@@ -197,9 +198,25 @@ $cover.Picture = {
 
 Save-Images $cover
 
-# The gallery of the manifest: one image per view, with the capture of assets/screenshots/panel/<Name>.png.
-Save-Gallery $cover @(
-  @{ Name = 'errors-dark'; Title = 'Log errors'; Text = @('What the sandbox log has that', 'you have not seen yet, each', 'with when and how many times.') },
-  @{ Name = 'problems-dark'; Title = 'Code problems'; Text = @('Missing templates, keys and', 'attributes, file by file,', 'with their line to open.') },
-  @{ Name = 'setup-dark'; Title = 'Set up in one view'; Text = @('Each environment ready or not,', 'the key suffix of its dw.json,', 'and the workspace it reads.') }
+# The gallery: every tab in both themes, with the capture of assets/screenshots/panel/<Name>.png. The
+# sheet under a capture shorter than the window is the panel's own ground in that theme (below).
+$tabs = @(
+  @{ Tab = 'sandbox'; Captures = @('panel/sandbox-light.png', 'panel/sandbox-dark.png'); Title = 'Sandbox'; Text = @('Whether the sandbox runs, with', 'start and stop, and which workspace', 'uploads to which code version.') },
+  @{ Tab = 'errors'; Captures = @('panel/errors-light.png', 'panel/errors-dark.png'); Title = 'Log errors'; Text = @('What the sandbox log has that', 'you have not seen yet, each', 'with when and how many times.') },
+  @{ Tab = 'debugger'; Captures = @('panel/debugger-light.png', 'panel/debugger-dark.png'); Title = 'Debugger'; Text = @('The session and the breakpoints', 'you set in the editor, each one', 'to open at its line or remove.') },
+  @{ Tab = 'problems'; Captures = @('panel/problems-light.png', 'panel/problems-dark.png'); Title = 'Code problems'; Text = @('Missing templates, keys and', 'attributes, file by file,', 'with their line to open.') },
+  @{ Tab = 'setup'; Captures = @('panel/setup-light.png', 'panel/setup-dark.png'); Title = 'Set up in one view'; Text = @('Each environment ready or not,', 'the key suffix of its dw.json,', 'and the workspace it reads.') }
 )
+foreach ($tab in $tabs) {
+  foreach ($file in $tab.Captures) {
+    if (-not (Test-Path (Join-Path $assets "screenshots/$file"))) { throw "Missing capture: $file" }
+  }
+}
+foreach ($theme in @(@{ Name = 'light'; Ground = '#FAFAFA' }, @{ Name = 'dark'; Ground = '#292C33' })) {
+  # A child scope: the base's $sheet stays as it is, and what Draw-Screenshot reads while this runs
+  # is the panel's ground in the theme drawn.
+  & {
+    $sheet = Get-Color $theme.Ground
+    Save-Gallery $cover ($tabs | ForEach-Object { @{ Name = "$($_.Tab)-$($theme.Name)"; Title = $_.Title; Text = $_.Text } })
+  }
+}
