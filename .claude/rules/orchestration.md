@@ -33,6 +33,8 @@ workbench's templates: change it there, not here. What is particular to this rep
     - *Fixer*: corrects what the reviewer or a failing check found.
 - A worker that finds a problem outside its task reports it and does not fix it; the coordinator
   opens a new task or asks.
+- A worker closes only the processes it started itself, by their PID. It never kills a process by
+  name (`taskkill /IM`, `Stop-Process -Name`, `pkill`): that would close the owner's programs.
 
 ## The brief
 
