@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "sfcc-tools",
   "name": "SFCC Tools",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "license": "MIT",
   "description": "Salesforce Commerce Cloud work in Orca: cartridge upload, sandbox status, the new errors of each log and a debugger, over the official b2c CLI. An editor for ISML and scripts that completes and explains as you type, and a list of what would fail: missing attributes, templates and keys, and refused route chains.",
   "repository": "https://github.com/moilolon/orca-sfcc-tools",
@@ -12,8 +12,25 @@
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/cover.png",
-    "alt": "The plugin name beside a panel with the sandbox status, the upload of each cartridge, the new errors of the log and a line of ISML"
+    "alt": "The plugin name beside the Errors view of the panel: the sandbox's new errors of the log, each with when it was last seen and how many times"
   },
+  "screenshots": [
+    {
+      "path": "assets/screenshots/errors-dark.png",
+      "alt": "The Errors view: the sandbox's 35 new log errors, each with its text, when it was last seen and how many times, and a button to read the log now",
+      "caption": "New errors of the log"
+    },
+    {
+      "path": "assets/screenshots/problems-dark.png",
+      "alt": "The Problems view: counts of errors and warnings, a notice about names not confirmed and the files with the missing templates and resource keys to open",
+      "caption": "Code problems"
+    },
+    {
+      "path": "assets/screenshots/setup-dark.png",
+      "alt": "The Setup view: the workspace that is read, its dw.json state, the four environments each ready, and the key suffix of development, staging and production",
+      "caption": "Set up in one view"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.259"
   },
