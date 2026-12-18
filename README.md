@@ -42,7 +42,7 @@ Captured from the panel itself, with Orca loading the plugin on a real SFCC work
 **Set up in one view.** The workspace it reads, each environment ready or not, and the key suffix of each.
 
 <p align="center">
-  <img src="assets/screenshots/setup-dark.png" alt="The Setup view: the workspace that is read, its dw.json state, the four environments each ready, and the key suffix of each one" width="820">
+  <img src="assets/screenshots/setup-dark.png" alt="The Setup view: the workspace that is read, its dw.json state, the four environments each ready, and the key suffix of development, staging and production" width="820">
 </p>
 
 ---

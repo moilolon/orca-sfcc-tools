@@ -199,7 +199,7 @@ Save-Images $cover
 
 # The gallery of the manifest: one image per view, with the capture of assets/screenshots/panel/<Name>.png.
 Save-Gallery $cover @(
-  @{ Name = 'errors-dark'; Title = 'New errors of the log'; Text = @('What the sandbox log has that', 'you have not seen yet, each', 'with when and how many times.') },
+  @{ Name = 'errors-dark'; Title = 'Log errors'; Text = @('What the sandbox log has that', 'you have not seen yet, each', 'with when and how many times.') },
   @{ Name = 'problems-dark'; Title = 'Code problems'; Text = @('Missing templates, keys and', 'attributes, file by file,', 'with their line to open.') },
   @{ Name = 'setup-dark'; Title = 'Set up in one view'; Text = @('Each environment ready or not,', 'the key suffix of its dw.json,', 'and the workspace it reads.') }
 )

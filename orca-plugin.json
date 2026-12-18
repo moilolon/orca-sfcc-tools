@@ -27,7 +27,7 @@
     },
     {
       "path": "assets/screenshots/setup-dark.png",
-      "alt": "The Setup view: the workspace that is read, its dw.json state, the four environments each ready, and the key suffix of each one",
+      "alt": "The Setup view: the workspace that is read, its dw.json state, the four environments each ready, and the key suffix of development, staging and production",
       "caption": "Set up in one view"
     }
   ],
