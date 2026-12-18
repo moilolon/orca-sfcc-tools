@@ -199,7 +199,7 @@ $cover.Picture = {
 Save-Images $cover
 
 # The gallery: every tab in both themes, with the capture of assets/screenshots/panel/<Name>.png. The
-# sheet under a capture shorter than the window is the panel's own ground in that theme.
+# sheet under a capture shorter than the window is the panel's own ground in that theme (below).
 $tabs = @(
   @{ Tab = 'sandbox'; Captures = @('panel/sandbox-light.png', 'panel/sandbox-dark.png'); Title = 'Sandbox'; Text = @('Whether the sandbox runs, with', 'start and stop, and which workspace', 'uploads to which code version.') },
   @{ Tab = 'errors'; Captures = @('panel/errors-light.png', 'panel/errors-dark.png'); Title = 'Log errors'; Text = @('What the sandbox log has that', 'you have not seen yet, each', 'with when and how many times.') },
@@ -213,6 +213,10 @@ foreach ($tab in $tabs) {
   }
 }
 foreach ($theme in @(@{ Name = 'light'; Ground = '#FAFAFA' }, @{ Name = 'dark'; Ground = '#292C33' })) {
-  $sheet = Get-Color $theme.Ground
-  Save-Gallery $cover ($tabs | ForEach-Object { @{ Name = "$($_.Tab)-$($theme.Name)"; Title = $_.Title; Text = $_.Text } })
+  # A child scope: the base's $sheet stays as it is, and what Draw-Screenshot reads while this runs
+  # is the panel's ground in the theme drawn.
+  & {
+    $sheet = Get-Color $theme.Ground
+    Save-Gallery $cover ($tabs | ForEach-Object { @{ Name = "$($_.Tab)-$($theme.Name)"; Title = $_.Title; Text = $_.Text } })
+  }
 }

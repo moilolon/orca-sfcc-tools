@@ -1370,11 +1370,19 @@ Changing it needs the owner's yes.
       afterwards.
     - An `--act` run does not show its effects in its own capture and they are undone soon after
       (observed, not a rule of Orca). A tab is taken by an `--act` run that presses the bar's
-      button, `orca plugin shot local.sfcc-tools --act '[{"press":{"text":"<Tab>"}}]' --out
-      <scratch>/tmp.png`, then a wait of a few seconds and a run without `--act`, which is the
-      capture: `orca plugin shot local.sfcc-tools --out <scratch>/<tab>-<theme>.png`. Look at every
-      capture: one taken too soon shows another tab's body under the highlighted button, or a
-      loading state; take it again.
+      button, then a run without `--act` that is the capture:
+
+      ```text
+      orca plugin shot local.sfcc-tools --act '[{"press":{"text":"<Tab>"}}]' --out <scratch>/tmp.png
+      orca plugin shot local.sfcc-tools --out <scratch>/<tab>-<theme>.png
+      ```
+
+    - Take the second run at once, then look at it (observed with Orca 1.4.309): the highlighted
+      button of the bar and the body come back from the act at different moments, so a capture
+      taken a few seconds later, or a second one, shows the Sandbox body under another tab's
+      button, or the tab's body under Sandbox's. Both must be the tab's, with the `SBX`, `DEV`,
+      `STG` and `PRD` chips painted and no skeleton; if not, take it again, leaving a little time
+      between tries (a delay of about 3 s after the act worked in light).
     - Sandbox needs its read to have answered (a state and *Checked*, not "b2c took too long")
       and Debugger needs a breakpoint, set in the editor, or it shows nothing.
     - Then copy them to `assets/screenshots/panel/`, `panel/sandbox-dark.png` to
