@@ -8,7 +8,7 @@
 [![No build](https://img.shields.io/badge/TypeScript-no%20build-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](#-how-it-works)
 [![Salesforce Commerce Cloud](https://img.shields.io/badge/Salesforce-Commerce%20Cloud-00A1E0?style=for-the-badge)](https://developer.salesforce.com/docs/commerce/b2c-commerce/overview)
 
-<img src="assets/cover.png" alt="The plugin name beside a panel with the sandbox status, the upload of each cartridge, the new errors of the log and a line of ISML" width="820">
+<img src="assets/cover.png" alt="The plugin name beside the Errors view of the panel: the sandbox's new errors of the log, each with when it was last seen and how many times" width="820">
 
 </div>
 
@@ -20,6 +20,30 @@ What it takes to work on a Salesforce Commerce Cloud project from
 [Orca](https://github.com/stablyai/orca), in one plugin. An **SFCC** panel holds a view per
 piece, a line with whether each environment of the workspace's `dw.json` is ready, and a setup
 view that says what is missing and how to fix it.
+
+---
+
+## 🖼️ A look
+
+Captured from the panel itself, with Orca loading the plugin on a real SFCC workspace.
+
+**New errors of the log.** What the sandbox's log has that you have not seen, one row per error, with when and how many times.
+
+<p align="center">
+  <img src="assets/screenshots/errors-dark.png" alt="The Errors view: the sandbox's 35 new log errors, each with its text, when it was last seen and how many times, and a button to read the log now" width="820">
+</p>
+
+**Code problems.** What would fail, file by file: missing templates, resource keys and attributes, each at its line.
+
+<p align="center">
+  <img src="assets/screenshots/problems-dark.png" alt="The Problems view: counts of errors and warnings, a notice about names not confirmed and the files with the missing templates and resource keys to open" width="820">
+</p>
+
+**Set up in one view.** The workspace it reads, each environment ready or not, and the key suffix of each.
+
+<p align="center">
+  <img src="assets/screenshots/setup-dark.png" alt="The Setup view: the workspace that is read, its dw.json state, the four environments each ready, and the key suffix of each one" width="820">
+</p>
 
 ---
 

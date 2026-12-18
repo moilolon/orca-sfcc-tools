@@ -1,6 +1,10 @@
 ﻿# Draws the README cover (assets/cover.png, 1600x1000), the icon (assets/icon.png, 256x256, which
-# Orca shows as the project's icon) and the GitHub social preview (assets/social-preview.png,
-# 1280x640, uploaded by hand in Settings), all dark and from shapes.
+# Orca shows as the project's icon), the GitHub social preview (assets/social-preview.png,
+# 1280x640, uploaded by hand in Settings) and the gallery (assets/screenshots/<view>-dark.png,
+# 1600x1000), all dark. The cover and the gallery carry captures of the real panel
+# (assets/screenshots/cover.png and assets/screenshots/panel/<view>-dark.png, taken with
+# `orca plugin shot local.sfcc-tools` while Orca's window is minimized: see CLAUDE.md); the icon
+# is drawn from shapes.
 # Run from the repository root: powershell -NoProfile -File assets/draw-images.ps1
 Add-Type -AssemblyName System.Drawing
 
@@ -187,55 +191,15 @@ $cover.Glyph = {
 
 $cover.Picture = {
   param($g)
-  $ok = Get-Color '#78C88C'
-  $warn = Get-Color '#E6B95A'
-  $bad = Get-Color '#EB6E6E'
-  $label = Get-Color '#A0A8B6'
-  $accent = Get-Color '#D9466B'
-
-  # The sandbox: its light, its name and the active code version.
-  Fill-Rounded $g $sheet 930 176 520 96 16
-  Fill-Rounded $g $ok 956 212 24 24 12
-  Draw-Lines $g 998 208 220 @(1, 0.6) 20
-  Fill-Rounded $g $accent 1310 206 116 36 18
-
-  # The upload: a row per cartridge, with how much of it is uploaded.
-  Fill-Rounded $g $sheet 930 290 520 250 16
-  Write-Text $g 'Cartridges' 'Segoe UI Semibold' 18 $label 956 308
-  $done = @(1, 1, 1, 0.45)
-  for ($i = 0; $i -lt $done.Count; $i++) {
-    $y = 356 + $i * 44
-    Fill-Rounded $g $line 956 $y 22 22 6
-    Fill-Rounded $g $line 994 ($y + 7) 190 8 4
-    Fill-Rounded $g (Get-Color '#1A1D24') 1214 ($y + 5) 210 12 6
-    $color = if ($done[$i] -eq 1) { $ok } else { $accent }
-    Fill-Rounded $g $color 1214 ($y + 5) (210 * $done[$i]) 12 6
-  }
-
-  # The new errors of the log, each with how many times it showed up.
-  Fill-Rounded $g $sheet 930 558 520 190 16
-  Write-Text $g 'Errors' 'Segoe UI Semibold' 18 $label 956 576
-  $levels = @($bad, $warn, $bad)
-  $widths = @(0.9, 0.7, 0.8)
-  for ($i = 0; $i -lt $levels.Count; $i++) {
-    $y = 624 + $i * 38
-    Fill-Rounded $g $levels[$i] 956 $y 18 18 9
-    Fill-Rounded $g $line 990 ($y + 5) (300 * $widths[$i]) 8 4
-    Fill-Rounded $g (Get-Color '#1A1D24') 1372 ($y - 2) 52 22 11
-  }
-
-  # A line of ISML.
-  Fill-Rounded $g $sheet 930 766 520 110 16
-  $x = 956
-  foreach ($token in @(@('#7AA2F7', 96), @('#E6B95A', 70), @('#78C88C', 150), @('#7AA2F7', 30))) {
-    Fill-Rounded $g (Get-Color $token[0]) $x 796 $token[1] 14 7
-    $x += $token[1] + 12
-  }
-  $x = 986
-  foreach ($token in @(@('#7AA2F7', 70), @('#E6B95A', 54), @('#78C88C', 110))) {
-    Fill-Rounded $g (Get-Color $token[0]) $x 830 $token[1] 14 7
-    $x += $token[1] + 12
-  }
+  # The capture of the panel inside the window (assets/screenshots/cover.png).
+  Draw-Screenshot $g
 }
 
 Save-Images $cover
+
+# The gallery of the manifest: one image per view, with the capture of assets/screenshots/panel/<Name>.png.
+Save-Gallery $cover @(
+  @{ Name = 'errors-dark'; Title = 'New errors of the log'; Text = @('What the sandbox log has that', 'you have not seen yet, each', 'with when and how many times.') },
+  @{ Name = 'problems-dark'; Title = 'Code problems'; Text = @('Missing templates, keys and', 'attributes, file by file,', 'with their line to open.') },
+  @{ Name = 'setup-dark'; Title = 'Set up in one view'; Text = @('Each environment ready or not,', 'the key suffix of its dw.json,', 'and the workspace it reads.') }
+)

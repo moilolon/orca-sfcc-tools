@@ -1342,12 +1342,39 @@ Changing it needs the owner's yes.
       or customer data, in code, tests, fixtures, commit messages or pull requests. Fixtures are
       invented, with hosts under `example.com`. Never open or copy a real `dw.json`.
 - The plugin guide of the installed Orca: `orca skills get orca-plugin-authoring`.
-- `assets/draw-images.ps1` (`powershell -NoProfile -File assets/draw-images.ps1`) draws, from
-  shapes, the README cover (`cover.png`), the icon (`icon.png`, also the project's icon in Orca)
-  and the GitHub social preview (`social-preview.png`, uploaded by hand in Settings). The base is
-  shared by every repo (the one in `moilolon/workbench`); only the repo's own part changes here.
-  It is saved as UTF-8 with BOM, or PowerShell 5.1 breaks the accents; redraw it when what it
-  shows changes.
+- `assets/draw-images.ps1` (`powershell -NoProfile -File assets/draw-images.ps1`) draws the README
+  cover (`cover.png`), the icon (`icon.png`, also the project's icon in Orca, drawn from shapes),
+  the GitHub social preview (`social-preview.png`, uploaded by hand in Settings) and the gallery
+  of the manifest's `screenshots` (`assets/screenshots/<view>-dark.png`, 1600x1000, by
+  `Save-Gallery`). The cover and the gallery carry captures of the real panel
+  (`Draw-Screenshot`): `assets/screenshots/cover.png`, a copy of `panel/errors-dark.png`, and
+  `assets/screenshots/panel/<view>-dark.png`. The base is shared by every repo (the one in
+  `moilolon/workbench`); only the repo's own part changes here. It is saved as UTF-8 with BOM, or
+  PowerShell 5.1 breaks the accents; redraw it when what it shows changes.
+- **Gallery captures:** taken with `orca plugin shot local.sfcc-tools --theme dark --out <file>`
+  (no `--width`: the panel comes out 614x1282; `--height` is only for editors) while Orca's
+  window is minimized, on the real workspace the plugin is loaded for (the owner decided on
+  2026-12-18 that what the panel shows is not sensitive), the views Errors, Problems and Setup.
+  Never press anything that writes (upload, deploy, start or stop, *Read now*, *Save*): only
+  move between views.
+    - **Write the PNGs outside the repository** and copy them in afterwards: Orca watches the
+      development folder, so a file written into the checkout reloads the plugin and restarts its
+      worker, and the panel then shows skeletons, "Indexing the checkout" or a sandbox read that
+      "took too long" until the worker settles (a minute or two).
+    - What was observed with Orca 1.4.309, not a rule of Orca: `--theme light` was applied
+      (`themeApplied` true) but left the panel's dark ground, so the gallery is dark only; an
+      `--act` run does not show its effects in its own capture and they are undone soon after.
+      A view is taken by an `--act` run that presses the bar's button, then a few seconds'
+      wait and a run without `--act` that is the capture. Look at every capture: one taken too
+      soon shows another view or a loading state.
+    - Per view, with `<v>` Errors, Problems or Setup and `<n>` its lower-case name:
+      `orca plugin shot local.sfcc-tools --theme dark --act '[{"press":{"text":"<v>"}}]' --out <scratch>/tmp.png`,
+      a wait of about 6 s, then
+      `orca plugin shot local.sfcc-tools --theme dark --out <scratch>/panel/<n>-dark.png`.
+      The Sandbox view was left out once its read said "b2c took too long": retrying it is an
+      action, and the Debugger one has nothing to show with no breakpoints.
+    - Then copy them to `assets/screenshots/panel/`, `panel/errors-dark.png` to
+      `assets/screenshots/cover.png`, and redraw with `draw-images.ps1`.
 
 ## Panel look
 
