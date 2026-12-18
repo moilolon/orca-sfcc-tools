@@ -25,24 +25,51 @@ view that says what is missing and how to fix it.
 
 ## 🖼️ A look
 
-Captured from the panel itself, with Orca loading the plugin on a real SFCC workspace.
+Captured from the panel itself, with Orca loading the plugin on a real SFCC workspace, in light and dark.
 
-**New errors of the log.** What the sandbox's log has that you have not seen, one row per error, with when and how many times.
+**Sandbox.** Whether the sandbox runs, with start and stop, and which workspace uploads to which code version.
 
 <p align="center">
-  <img src="assets/screenshots/errors-dark.png" alt="The Errors view: the sandbox's 35 new log errors, each with its text, when it was last seen and how many times, and a button to read the log now" width="820">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/sandbox-dark.png">
+  <img src="assets/screenshots/sandbox-light.png" alt="The Sandbox tab: the sandbox stopped, with its Start button, and the workspace that can upload to it" width="820">
+</picture>
+</p>
+
+**Log errors.** What the sandbox's log has that you have not seen, one row per error, with when and how many times.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/errors-dark.png">
+  <img src="assets/screenshots/errors-light.png" alt="The Errors tab: the sandbox's 35 new log errors, each with its text, when it was last seen and how many times, and a button to read the log now" width="820">
+</picture>
+</p>
+
+**Debugger.** The session and the breakpoints you set in the editor, each one to open at its line or remove.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/debugger-dark.png">
+  <img src="assets/screenshots/debugger-light.png" alt="The Debugger tab: the session not started and one breakpoint, Account.js line 40, with a button to remove all" width="820">
+</picture>
 </p>
 
 **Code problems.** What would fail, file by file: missing templates, resource keys and attributes, each at its line.
 
 <p align="center">
-  <img src="assets/screenshots/problems-dark.png" alt="The Problems view: counts of errors and warnings, a notice about names not confirmed and the files with the missing templates and resource keys to open" width="820">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/problems-dark.png">
+  <img src="assets/screenshots/problems-light.png" alt="The Problems tab: counts of errors and warnings, a notice about names not confirmed and the files with the missing templates and resource keys to open" width="820">
+</picture>
 </p>
 
 **Set up in one view.** The workspace it reads, each environment ready or not, and the key suffix of each.
 
 <p align="center">
-  <img src="assets/screenshots/setup-dark.png" alt="The Setup view: the workspace that is read, its dw.json state, the four environments each ready, and the key suffix of development, staging and production" width="820">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/setup-dark.png">
+  <img src="assets/screenshots/setup-light.png" alt="The Setup tab: the workspace that is read, its dw.json state, the four environments each ready, and the key suffix of development, staging and production" width="820">
+</picture>
 </p>
 
 ---

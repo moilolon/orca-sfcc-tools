@@ -12,23 +12,44 @@
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/cover.png",
-    "alt": "The plugin name beside the Errors view of the panel: the sandbox's new errors of the log, each with when it was last seen and how many times"
+    "alt": "The plugin name beside the Sandbox tab of the panel: the sandbox's state, its Start button and the workspace that can upload to it"
   },
   "screenshots": [
     {
+      "path": "assets/screenshots/sandbox-light.png",
+      "alt": "The Sandbox tab: the sandbox stopped, with its Start button, and the workspace that can upload to it",
+      "caption": "Sandbox state and uploads",
+      "theme": "light"
+    },
+    {
+      "path": "assets/screenshots/sandbox-dark.png",
+      "alt": "The Sandbox tab: the sandbox stopped, with its Start button, and the workspace that can upload to it",
+      "caption": "Sandbox state and uploads",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshots/errors-light.png",
+      "alt": "The Errors tab: the sandbox's 35 new log errors, each with its text, when it was last seen and how many times",
+      "caption": "New errors of the log",
+      "theme": "light"
+    },
+    {
       "path": "assets/screenshots/errors-dark.png",
-      "alt": "The Errors view: the sandbox's 35 new log errors, each with its text, when it was last seen and how many times, and a button to read the log now",
-      "caption": "New errors of the log"
+      "alt": "The Errors tab: the sandbox's 35 new log errors, each with its text, when it was last seen and how many times",
+      "caption": "New errors of the log",
+      "theme": "dark"
     },
     {
-      "path": "assets/screenshots/problems-dark.png",
-      "alt": "The Problems view: counts of errors and warnings, a notice about names not confirmed and the files with the missing templates and resource keys to open",
-      "caption": "Code problems"
+      "path": "assets/screenshots/debugger-light.png",
+      "alt": "The Debugger tab: the session not started and one breakpoint, Account.js line 40, to open or remove",
+      "caption": "Debugger and breakpoints",
+      "theme": "light"
     },
     {
-      "path": "assets/screenshots/setup-dark.png",
-      "alt": "The Setup view: the workspace that is read, its dw.json state, the four environments each ready, and the key suffix of development, staging and production",
-      "caption": "Set up in one view"
+      "path": "assets/screenshots/debugger-dark.png",
+      "alt": "The Debugger tab: the session not started and one breakpoint, Account.js line 40, to open or remove",
+      "caption": "Debugger and breakpoints",
+      "theme": "dark"
     }
   ],
   "engines": {
