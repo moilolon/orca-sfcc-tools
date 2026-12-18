@@ -1377,12 +1377,12 @@ Changing it needs the owner's yes.
       orca plugin shot local.sfcc-tools --out <scratch>/<tab>-<theme>.png
       ```
 
-    - Take the second run at once, then look at it (observed with Orca 1.4.309): the highlighted
-      button of the bar and the body come back from the act at different moments, so a capture
-      taken a few seconds later, or a second one, shows the Sandbox body under another tab's
-      button, or the tab's body under Sandbox's. Both must be the tab's, with the `SBX`, `DEV`,
-      `STG` and `PRD` chips painted and no skeleton; if not, take it again, leaving a little time
-      between tries (a delay of about 3 s after the act worked in light).
+    - Take the second run about 3 s after the act, then look at it (observed with Orca 1.4.309):
+      the highlighted button of the bar and the body come back from the act at different moments,
+      so a capture taken too soon or too late shows the Sandbox body under another tab's button,
+      or the tab's body under Sandbox's. Both must be the tab's, with the `SBX`, `DEV`, `STG` and
+      `PRD` chips painted and no skeleton; if not, take it again, leaving a little time between
+      tries.
     - Sandbox needs its read to have answered (a state and *Checked*, not "b2c took too long")
       and Debugger needs a breakpoint, set in the editor, or it shows nothing.
     - Then copy them to `assets/screenshots/panel/`, `panel/sandbox-dark.png` to

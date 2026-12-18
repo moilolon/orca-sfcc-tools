@@ -8,7 +8,7 @@
 [![No build](https://img.shields.io/badge/TypeScript-no%20build-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](#-how-it-works)
 [![Salesforce Commerce Cloud](https://img.shields.io/badge/Salesforce-Commerce%20Cloud-00A1E0?style=for-the-badge)](https://developer.salesforce.com/docs/commerce/b2c-commerce/overview)
 
-<img src="assets/cover.png" alt="The plugin name beside the Errors view of the panel: the sandbox's new errors of the log, each with when it was last seen and how many times" width="820">
+<img src="assets/cover.png" alt="The plugin name beside the Sandbox tab of the panel: the sandbox's state, its Start button and the workspace that can upload to it" width="820">
 
 </div>
 
